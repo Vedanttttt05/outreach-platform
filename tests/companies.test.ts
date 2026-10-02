@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import { buildMergePatch, prepareCompany } from '../src/services/companies.js';
+
+describe('prepareCompany', () => {
+  it('cleans names, websites, emails and phones', () => {
+    expect(
+      prepareCompany({
+        name: '  ACME IT SOLUTIONS PRIVATE LIMITED ',
+        source: 'OVERPASS',
+        website: 'www.acmeit.in/contact',
+        emails: ['Info@AcmeIT.in; hr@acmeit.in', 'bad-email'],
+        phone: '+91 20 1234 5678; 020 1234 5678',
+        techStack: ['TypeScript', 'typescript', 'Go'],
+      }),
+    ).toEqual({
+      name: 'Acme IT Solutions Private Limited',
+      normalizedName: 'acme it solutions',
+      source: 'OVERPASS',
+      website: 'https://www.acmeit.in',
+      domain: 'acmeit.in',
+      description: null,
+      address: null,
+      phone: '+91 20 1234 5678; 020 1234 5678',
+      githubOrg: null,
+      techStack: ['TypeScript', 'Go'],
+      discoveredEmails: ['info@acmeit.in', 'hr@acmeit.in'],
+    });
+  });
+
+  it('derives githubOrg from a GitHub website', () => {
+    expect(prepareCompany({ name: 'Acme Labs', source: 'GITHUB', website: 'https://github.com/acme-labs' })).toMatchObject({
+      website: 'https://github.com/acme-labs',
+      domain: null,
+      githubOrg: 'acme-labs',
+    });
+  });
+
+  it('skips nameless and excluded large companies', () => {
+    expect(prepareCompany({ name: ' Pvt. Ltd. ', source: 'OVERPASS' })).toBeNull();
+    expect(prepareCompany({ name: 'Tata Consultancy Services', source: 'OVERPASS', website: 'https://www.tcs.com' })).toBeNull();
+  });
+});
+
+describe('buildMergePatch', () => {
+  const existing = {
+    website: 'https://acme.in',
+    domain: 'acme.in',
+    description: null,
+    address: 'Baner, Pune',
+    phone: null,
+    githubOrg: null,
+    techStack: ['Go'],
+    discoveredEmails: ['info@acme.in'],
+    cityId: 3,
+  };
+  const incoming = prepareCompany({
+    name: 'Acme Infotech',
+    source: 'GEOAPIFY',
+    website: 'https://other-site.in',
+    description: 'Custom software',
+    address: 'Somewhere else',
+    phone: '+91 98765 43210',
+    emails: ['info@acme.in', 'careers@acme.in'],
+    techStack: ['go', 'TypeScript'],
+  })!;
+
+  it('fills gaps and unions lists without overwriting existing values', () => {
+    expect(buildMergePatch(existing, incoming, 3)).toEqual({
+      description: 'Custom software',
+      phone: '+91 98765 43210',
+      techStack: ['Go', 'TypeScript'],
+      discoveredEmails: ['info@acme.in', 'careers@acme.in'],
+    });
+  });
+
+  it('attaches a city only to companies that have none', () => {
+    expect(buildMergePatch({ ...existing, cityId: null }, incoming, 3).cityId).toBe(3);
+    expect(buildMergePatch(existing, incoming, 7).cityId).toBeUndefined();
+  });
+
+  it('returns an empty patch when nothing is new', () => {
+    const same = prepareCompany({ name: 'Acme', source: 'OVERPASS', website: 'https://acme.in' })!;
+    expect(buildMergePatch(existing, same, 3)).toEqual({});
+  });
+});

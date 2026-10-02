@@ -1,0 +1,9 @@
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    include: ['tests/**/*.test.ts'],
+    // env.ts validates on import: give tests a valid config. Real env vars win over .env, so this is safe.
+    env: { DATABASE_URL: 'postgresql://test:test@localhost:5432/test', LOG_LEVEL: 'silent' },
+  },
+});
