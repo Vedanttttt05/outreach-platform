@@ -1,0 +1,109 @@
+import { existsSync } from 'node:fs';
+import { z } from 'zod';
+
+// Real environment variables always win over .env (loadEnvFile never overrides).
+if (existsSync('.env')) process.loadEnvFile('.env');
+
+/** Treat empty strings (e.g. `HUNTER_API_KEY=`) as "not set". */
+const blankToUndefined = (value: unknown) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+const optionalString = z.preprocess(blankToUndefined, z.string().trim().optional());
+const optionalInt = z.preprocess(blankToUndefined, z.coerce.number().int().optional());
+const intWithDefault = (fallback: number) =>
+  z.preprocess(blankToUndefined, z.coerce.number().int().default(fallback));
+const boolWithDefault = (fallback: boolean) =>
+  z.preprocess(blankToUndefined, z.stringbool().default(fallback));
+
+const isValidTimeZone = (tz: string) => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const envSchema = z
+  .object({
+    DATABASE_URL: z
+      .string({ error: 'DATABASE_URL is required' })
+      .regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// connection string'),
+
+    // Mail settings are only required by commands that send or read mail (see requireMailConfig).
+    GMAIL_USER: z.preprocess(blankToUndefined, z.email().optional()),
+    // Google shows app passwords as "abcd efgh ijkl mnop"; spaces are not part of the password.
+    GMAIL_APP_PASSWORD: optionalString.transform((v) => v?.replace(/\s+/g, '')),
+    SENDER_NAME: optionalString,
+    RESUME_PATH: optionalString,
+    GITHUB_PROFILE_URL: z.preprocess(blankToUndefined, z.url().optional()),
+
+    DAILY_LIMIT: intWithDefault(25).pipe(z.number().min(1)),
+    MIN_DELAY_SEC: intWithDefault(120).pipe(z.number().min(0)),
+    MAX_DELAY_SEC: intWithDefault(300).pipe(z.number().min(0)),
+    DRY_RUN: boolWithDefault(true),
+    TIMEZONE: z
+      .preprocess(blankToUndefined, z.string().default('Asia/Kolkata'))
+      .refine(isValidTimeZone, 'must be a valid IANA time zone, e.g. Asia/Kolkata'),
+
+    OLLAMA_URL: z.preprocess(blankToUndefined, z.url().default('http://localhost:11434')),
+    OLLAMA_MODEL: z.preprocess(blankToUndefined, z.string().default('llama3.1:8b')),
+
+    MIN_SCORE: intWithDefault(5),
+    AUTO_APPROVE_MIN_SCORE: optionalInt,
+
+    GEOAPIFY_API_KEY: optionalString,
+    FOURSQUARE_API_KEY: optionalString,
+    HUNTER_API_KEY: optionalString,
+    HUNTER_MONTHLY_LIMIT: intWithDefault(25).pipe(z.number().min(0)),
+    GITHUB_TOKEN: optionalString,
+
+    LOG_LEVEL: z.preprocess(
+      blankToUndefined,
+      z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
+    ),
+  })
+  .refine((e) => e.MIN_DELAY_SEC <= e.MAX_DELAY_SEC, {
+    message: 'MIN_DELAY_SEC must be <= MAX_DELAY_SEC',
+    path: ['MIN_DELAY_SEC'],
+  });
+
+export type Env = z.infer<typeof envSchema>;
+
+function loadEnv(): Env {
+  const result = envSchema.safeParse(process.env);
+  if (!result.success) {
+    const details = result.error.issues
+      .map((issue) => `  - ${issue.path.join('.') || '(root)'}: ${issue.message}`)
+      .join('\n');
+    // The logger depends on env, so report directly and stop before anything else runs.
+    console.error(`Invalid environment configuration (check your .env):\n${details}`);
+    process.exit(1);
+  }
+  return Object.freeze(result.data);
+}
+
+export const env = loadEnv();
+
+export interface MailConfig {
+  user: string;
+  appPassword: string;
+  senderName: string;
+  resumePath: string;
+}
+
+/** Mail credentials, validated on demand so non-mail commands work without them. */
+export function requireMailConfig(): MailConfig {
+  const missing = (['GMAIL_USER', 'GMAIL_APP_PASSWORD', 'SENDER_NAME', 'RESUME_PATH'] as const).filter(
+    (key) => !env[key],
+  );
+  if (missing.length > 0) {
+    throw new Error(`Missing mail configuration in .env: ${missing.join(', ')}`);
+  }
+  return {
+    user: env.GMAIL_USER!,
+    appPassword: env.GMAIL_APP_PASSWORD!,
+    senderName: env.SENDER_NAME!,
+    resumePath: env.RESUME_PATH!,
+  };
+}
