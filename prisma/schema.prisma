@@ -93,6 +93,8 @@ model Company {
   hasCareersPage     Boolean       @default(false)
   mentionsInternship Boolean       @default(false)
   githubOrg          String?
+  /// Emails seen during discovery (OSM tags, GitHub org profile). Enrichment filters and ranks them.
+  discoveredEmails   String[]      @default([])
   score              Int           @default(0)
   enrichedAt         DateTime?
   discoveredAt       DateTime      @default(now())
