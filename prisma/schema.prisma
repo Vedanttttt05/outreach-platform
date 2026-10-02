@@ -1,0 +1,162 @@
+// Cold-email outreach data model.
+// Docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum CompanySource {
+  OVERPASS
+  GEOAPIFY
+  FOURSQUARE
+  MCA
+  GITHUB
+  CSV
+  MANUAL
+}
+
+enum EmailSource {
+  SCRAPED_SITE
+  GITHUB_PROFILE
+  HUNTER
+  PATTERN_GUESS
+  CSV
+}
+
+enum Confidence {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum LeadStatus {
+  NEW
+  READY
+  SENT
+  FOLLOWUP_1
+  FOLLOWUP_2
+  REPLIED
+  BOUNCED
+  UNSUBSCRIBED
+  REJECTED
+}
+
+enum EmailType {
+  INITIAL
+  FOLLOWUP_1
+  FOLLOWUP_2
+}
+
+/// A location that discovery runs against. Added via `npm run city:add`.
+model City {
+  id               Int       @id @default(autoincrement())
+  name             String    @unique
+  state            String?
+  country          String?
+  lat              Float
+  lng              Float
+  bboxSouth        Float
+  bboxWest         Float
+  bboxNorth        Float
+  bboxEast         Float
+  radiusKm         Int       @default(15)
+  active           Boolean   @default(true)
+  lastDiscoveredAt DateTime?
+  createdAt        DateTime  @default(now())
+
+  companies Company[]
+}
+
+model Company {
+  id                 Int           @id @default(autoincrement())
+  name               String
+  normalizedName     String
+  domain             String?       @unique
+  website            String?
+  description        String?
+  address            String?
+  phone              String?
+  /// Visible homepage text captured during enrichment (truncated), used for personalization.
+  homepageText       String?
+  /// Null for companies imported from CSV / added manually.
+  cityId             Int?
+  source             CompanySource
+  techStack          String[]      @default([])
+  matchedKeywords    String[]      @default([])
+  hasCareersPage     Boolean       @default(false)
+  mentionsInternship Boolean       @default(false)
+  githubOrg          String?
+  score              Int           @default(0)
+  enrichedAt         DateTime?
+  discoveredAt       DateTime      @default(now())
+
+  city  City?  @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  leads Lead[]
+
+  @@unique([normalizedName, cityId])
+  @@index([cityId])
+  @@index([enrichedAt])
+  @@index([score])
+}
+
+model Lead {
+  id               Int         @id @default(autoincrement())
+  companyId        Int?
+  name             String?
+  /// Always stored lowercase.
+  email            String      @unique
+  role             String?
+  emailSource      EmailSource
+  confidence       Confidence
+  personalizedLine String?
+  subject          String?
+  notes            String?
+  status           LeadStatus  @default(NEW)
+  /// Message-ID of the initial email (thread root).
+  messageId        String?
+  /// Message-ID of the most recent email we sent (used for In-Reply-To).
+  lastMessageId    String?
+  lastContactedAt  DateTime?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  company   Company?   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  emailLogs EmailLog[]
+
+  @@index([status])
+  @@index([companyId])
+}
+
+/// One row per email actually sent. The (leadId, type) constraint makes sending idempotent.
+model EmailLog {
+  id        Int       @id @default(autoincrement())
+  leadId    Int
+  type      EmailType
+  subject   String
+  body      String
+  messageId String    @unique
+  sentAt    DateTime  @default(now())
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Restrict)
+
+  @@unique([leadId, type])
+  @@index([sentAt])
+}
+
+/// Monthly call counter for free-tier quotas (e.g. Hunter).
+model ApiUsage {
+  id       Int    @id @default(autoincrement())
+  provider String
+  /// Format: YYYY-MM
+  month    String
+  count    Int    @default(0)
+
+  @@unique([provider, month])
+}
