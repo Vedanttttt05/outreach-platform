@@ -1,0 +1,156 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { prisma, type City } from '../db/client.js';
+import { getActiveCities, getCityOrThrow } from '../services/cities.js';
+import { upsertCompany } from '../services/companies.js';
+import { createSources, isSourceName, SOURCE_NAMES, type Source, type SourceName } from '../sources/index.js';
+import { errorMessage, UserError } from '../utils/errors.js';
+import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
+import { createLogger } from '../utils/logger.js';
+import { renderTable } from '../utils/table.js';
+
+const log = createLogger('discover');
+
+export interface DiscoverOptions {
+  /** Limit to one (active) city; default: all active cities. */
+  city?: string;
+  /** Limit to one source; default: every enabled source. */
+  source?: SourceName;
+  /** data.gov.in company master CSV for the MCA source. */
+  mcaFile?: string;
+}
+
+export interface DiscoverResult {
+  city: string;
+  source: string;
+  found: number;
+  created: number;
+  merged: number;
+  unchanged: number;
+  skipped: number;
+  status: string;
+}
+
+async function resolveCities(cityName: string | undefined): Promise<City[]> {
+  if (cityName) {
+    const city = await getCityOrThrow(cityName);
+    if (!city.active) {
+      throw new UserError(`"${city.name}" is disabled. Enable it with: npm run city:enable -- "${city.name}"`);
+    }
+    return [city];
+  }
+  const cities = await getActiveCities();
+  if (cities.length === 0) throw new UserError('No active cities. Add one first: npm run city:add -- "Pune"');
+  return cities;
+}
+
+function selectSources(options: DiscoverOptions, activeCities: readonly City[]): Source[] {
+  const sources = createSources({ cities: activeCities, mcaFile: options.mcaFile });
+  if (options.source) {
+    const source = sources.find((s) => s.name === options.source)!;
+    if (!source.isEnabled()) throw new UserError(`Source "${source.name}" needs ${source.requirement}.`);
+    return [source];
+  }
+  for (const source of sources.filter((s) => !s.isEnabled())) {
+    log.info(`Skipping ${source.name}: ${source.requirement} not set`);
+  }
+  return sources.filter((s) => s.isEnabled());
+}
+
+/**
+ * Runs every selected source for every selected city and stores the results.
+ * A failing source is logged and skipped; the others still run.
+ */
+export async function discover(options: DiscoverOptions = {}): Promise<DiscoverResult[]> {
+  const cities = await resolveCities(options.city);
+  const activeCities = options.city ? await getActiveCities() : cities;
+  const sources = selectSources(options, activeCities);
+  const results: DiscoverResult[] = [];
+
+  for (const city of cities) {
+    let succeeded = 0;
+    for (const source of sources) {
+      if (shutdownSignal.aborted) return results;
+      const result: DiscoverResult = {
+        city: city.name,
+        source: source.name,
+        found: 0,
+        created: 0,
+        merged: 0,
+        unchanged: 0,
+        skipped: 0,
+        status: 'ok',
+      };
+      try {
+        log.info(`${city.name}: running ${source.name}...`);
+        const companies = await source.discover(city);
+        result.found = companies.length;
+        for (const company of companies) result[await upsertCompany(company, city.id)]++;
+        succeeded++;
+      } catch (error) {
+        if (error instanceof UserError) throw error; // bad input (e.g. MCA file) affects every city
+        result.status = `failed: ${errorMessage(error)}`;
+        log.error({ city: city.name, source: source.name, reason: errorMessage(error) }, 'Source failed; continuing');
+        log.debug({ err: error }, 'Source failure details');
+      }
+      results.push(result);
+    }
+    if (succeeded > 0) {
+      await prisma.city.update({ where: { id: city.id }, data: { lastDiscoveredAt: new Date() } });
+    }
+  }
+  return results;
+}
+
+// ─── CLI ────────────────────────────────────────────────────────────────────
+
+const USAGE = `Usage:
+  npm run discover                                      all active cities, all enabled sources
+  npm run discover -- --city "Pune"                     one city
+  npm run discover -- --source overpass                 one source: ${SOURCE_NAMES.join(', ')}
+  npm run discover -- --source mca --file data/mca.csv  import a data.gov.in company master CSV`;
+
+function parseCli(): DiscoverOptions | null {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      options: {
+        city: { type: 'string' },
+        source: { type: 'string' },
+        file: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    });
+  } catch (error) {
+    throw new UserError(`${errorMessage(error)}\n\n${USAGE}`);
+  }
+
+  const { city, source, file, help } = parsed.values;
+  if (help) return null;
+  if (source !== undefined && !isSourceName(source)) {
+    throw new UserError(`Unknown source "${source}". Valid sources: ${SOURCE_NAMES.join(', ')}`);
+  }
+  if (source === 'mca' && !file) throw new UserError(`The mca source needs --file <path.csv>.\n\n${USAGE}`);
+
+  // npm runs scripts from the project root; resolve relative paths against where npm was invoked.
+  const mcaFile = file ? resolve(process.env.INIT_CWD ?? process.cwd(), file) : undefined;
+  if (mcaFile && !existsSync(mcaFile)) throw new UserError(`MCA file not found: ${mcaFile}`);
+
+  return { city, source, mcaFile };
+}
+
+if (isMainModule(import.meta.url)) {
+  runMain(async () => {
+    const options = parseCli();
+    if (!options) {
+      console.log(USAGE);
+      return;
+    }
+    const results = await discover(options);
+    console.log(`\n${renderTable(results)}`);
+    const created = results.reduce((sum, r) => sum + r.created, 0);
+    const merged = results.reduce((sum, r) => sum + r.merged, 0);
+    log.info(`Done: ${created} new companies, ${merged} updated.`);
+  });
+}
