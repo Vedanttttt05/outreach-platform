@@ -11,7 +11,8 @@ Built with Node.js, TypeScript, PostgreSQL and Prisma. It deliberately avoids Go
 scraping, LinkedIn scraping and cloud LLMs. Discovery uses OpenStreetMap (plus optional free-tier APIs),
 and personalization runs on a local [Ollama](https://ollama.com) model.
 
-> **Status:** under active development. Phase 1 is done: schema, config, and city management.
+> **Status:** under active development. Done so far: schema, config, city management, and company
+> discovery. Enrichment, personalization, review, sending and follow-ups are next.
 
 ## Requirements
 
@@ -59,14 +60,70 @@ City names are case-insensitive in every command. `city:remove` refuses when a c
 so lead history (and the "never email the same person twice" guarantee) is never lost. Disable the
 city instead.
 
+## Discovering companies
+
+```bash
+npm run discover                                      # every active city, every enabled source
+npm run discover -- --city "Pune"                     # one city
+npm run discover -- --source overpass                 # one source
+npm run discover -- --source mca --file data/mca.csv  # import a data.gov.in company master CSV
+```
+
+The target is small IT, software, web and app development companies and agencies. Each source
+returns raw companies. These are cleaned and de-duplicated, then stored without overwriting anything
+already known. Re-running discovery is safe: existing companies only get their empty fields filled in.
+
+| Source | Needs | What it does |
+|---|---|---|
+| `overpass` | nothing | OpenStreetMap via the Overpass API, inside the city's bounding box. Finds places whose name matches the keyword list, or tagged `office=it/company/software/telecommunication` or `craft=software`. One query per 10 s. Retries move to a mirror when the main server is busy. |
+| `geoapify` | `GEOAPIFY_API_KEY` | Geoapify Places (office and commercial-building categories) within `radiusKm` of the city center. Only names matching the keywords are kept. Free plan: 3,000 credits/day; one city costs at most 250. |
+| `foursquare` | `FOURSQUARE_API_KEY` | Foursquare Places search for "software company", "web development", "IT services" and "app development" near the city center. Keeps keyword names and software/IT categories, and drops retail-only places. Uses the 2025+ API, so the key must be a **service key**. |
+| `mca` | `--file` | A "Company Master Data" CSV you download from [data.gov.in](https://data.gov.in). Keeps active companies with keyword names, registered in the last 8 years, whose registered address mentions a saved city. Old city names such as Bangalore and Bombay are understood. Both known header styles are supported. |
+| `github` | `GITHUB_TOKEN` | GitHub organizations whose profile location is the city. Requires a website, skips student clubs, colleges and communities, and stores the org's top repo languages and public email. |
+
+Sources without their key are skipped with a log line. A failing source doesn't stop the others.
+
+**Getting keys (all optional, all free tiers):**
+[Geoapify](https://myprojects.geoapify.com) API key ·
+[Foursquare](https://foursquare.com/developers) service API key ·
+GitHub [personal access token](https://github.com/settings/tokens) (no scopes needed: it only reads public data).
+
+**MCA data:** on data.gov.in, search for "Company Master Data" and download the CSV for your state.
+Save it in `data/`, which is git-ignored, and run it with `--source mca --file`. The file is
+scanned once per run, so large state files are fine.
+
+### De-duplication
+
+Names are normalized (lowercase, punctuation removed, and `pvt`, `ltd`, `private limited`, `llp`,
+`opc` dropped), so "ACME INFOTECH PRIVATE LIMITED" and "Acme Infotech Pvt. Ltd." are the same company.
+A company is matched by normalized name within the same city, then by website domain anywhere. Matching
+records are merged. Empty fields are filled in, tech stacks and found emails are combined, and existing
+values are never overwritten.
+
+### What gets filtered out
+
+Most of these live in [`src/config/keywords.ts`](src/config/keywords.ts), so you can tune them:
+
+- **Not employers:** shops (computer and printer-ink shops are often called "...Infotech"), bus stops,
+  roads, IT parks ("Rajiv Gandhi Infotech Park"), campuses, colleges and training institutes.
+- **Large companies:** an editable domain list (TCS, Infosys, IBM, Accenture...). Their info@ inboxes
+  don't answer cold internship emails.
+- **Social or directory links used as websites** (Facebook, LinkedIn, Justdial, IndiaMART...): discarded.
+  Shared hosts such as `sites.google.com/view/x` keep the URL, but the host is never stored as the company's domain.
+- **GitHub orgs** without a website, or that look like clubs, colleges or communities.
+
+Emails found during discovery (OSM tags, GitHub org profiles) are stored on the company as
+`discoveredEmails`. Enrichment will filter and rank them together with the emails it crawls.
+
 ## Configuration
 
 All configuration comes from `.env` and is validated on startup with zod. Invalid values stop the command
 with a list of what is wrong. See [`.env.example`](.env.example) for every option. Optional API keys can
 stay empty; those sources are skipped and logged.
 
-Targeting keywords (company-name patterns, and later the scoring terms) live in
-[`src/config/keywords.ts`](src/config/keywords.ts) so you can tune them without touching logic.
+Targeting rules live in [`src/config/keywords.ts`](src/config/keywords.ts): the company-name
+keywords, OSM tags, API categories and queries, exclusion lists and city aliases. Website host rules
+are in [`src/config/domains.ts`](src/config/domains.ts). Tune either without touching logic.
 
 ## Logs
 
@@ -76,6 +133,7 @@ Set `LOG_LEVEL=debug` for more detail.
 ## Development
 
 ```bash
+npm test                                    # vitest unit tests
 npm run typecheck
 npm run db:migrate:dev -- --name <change>   # after editing prisma/schema.prisma
 npm run db:studio                           # browse data
@@ -88,9 +146,12 @@ prisma/
   schema.prisma          data model (City, Company, Lead, EmailLog, ApiUsage)
   migrations/
 src/
-  config/                env validation (env.ts), editable keyword lists (keywords.ts)
+  config/                env validation, targeting keywords, website host rules
   db/                    Prisma client (driver adapter: pg)
-  services/              geocoder (Nominatim), cities
+  sources/               discovery sources: overpass, geoapify, foursquare, mca, github
+  services/              geocoder (Nominatim), cities, companies (normalize, dedupe, merge)
+  jobs/                  discover
   cli/                   interactive commands (city.ts)
-  utils/                 logger, retry/backoff, rate limiter, HTTP, lifecycle/shutdown
+  utils/                 logger, HTTP, retry/backoff, rate limiter, normalization, city matching, lifecycle
+tests/                   vitest unit tests
 ```
