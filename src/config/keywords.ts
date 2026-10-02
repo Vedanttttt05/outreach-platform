@@ -3,6 +3,10 @@
  * so tuning targeting never requires touching source/scoring logic.
  */
 
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// ─── Company names ──────────────────────────────────────────────────────────
+
 /**
  * Company-name fragments typical of small Indian IT / software / web agencies.
  * Matched case-insensitively anywhere in the name ("Acmeinfotech" matches "infotech").
@@ -27,10 +31,182 @@ export const COMPANY_NAME_KEYWORDS: readonly string[] = [
   'technologies pvt',
 ];
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 export const COMPANY_NAME_REGEX = new RegExp(COMPANY_NAME_KEYWORDS.map(escapeRegExp).join('|'), 'i');
 
+/**
+ * True when the name contains one of COMPANY_NAME_KEYWORDS. Registry-style names
+ * ("ACME TECHNOLOGIES PRIVATE LIMITED") are also checked in their short form
+ * ("... technologies pvt ltd") so the "... pvt" keywords work for MCA data too.
+ */
 export function matchesCompanyNameKeywords(name: string): boolean {
-  return COMPANY_NAME_REGEX.test(name);
+  const shortForm = name.replace(/\bprivate\s+(?=limited\b|ltd\b)/gi, 'pvt ');
+  return COMPANY_NAME_REGEX.test(name) || COMPANY_NAME_REGEX.test(shortForm);
 }
+
+/** Names that contain IT keywords but belong to places, not employers ("Rajiv Gandhi Infotech Park"). */
+export const NON_COMPANY_NAME_REGEX =
+  /\b(?:it|infotech|info tech|tech|technology|software|knowledge|business)\s*park\b|\bsez\b|\bswimming pool\b|\bcampus\b|\bparking\b|\bbus (?:stop|stand|depot)\b|\bcanteen\b|\bhostel\b|\bgate\s*(?:no\.?\s*)?\d+\b|\b(?:store|showroom)\b/i;
+
+/**
+ * Large employers, skipped at discovery: the target is small companies, and big-company
+ * info@/careers@ inboxes don't answer cold internship emails. Matched against the website
+ * domain (subdomains included). Edit freely.
+ */
+export const EXCLUDED_COMPANY_DOMAINS: readonly string[] = [
+  // Indian IT services
+  'tcs.com', 'infosys.com', 'wipro.com', 'hcltech.com', 'hcl.com', 'techmahindra.com', 'ltimindtree.com',
+  'lntinfotech.com', 'mindtree.com', 'ltts.com', 'mphasis.com', 'hexaware.com', 'persistent.com', 'zensar.com',
+  'birlasoft.com', 'kpit.com', 'cybage.com', 'coforge.com', 'cyient.com', 'tataelxsi.com', 'mastek.com',
+  'happiestminds.com', 'sonata-software.com',
+  // Global tech, consulting, banks
+  'accenture.com', 'cognizant.com', 'capgemini.com', 'ibm.com', 'redhat.com', 'oracle.com', 'microsoft.com',
+  'amazon.com', 'amazon.in', 'sap.com', 'vmware.com', 'dell.com', 'hp.com', 'hpe.com', 'cisco.com', 'intel.com',
+  'nvidia.com', 'qualcomm.com', 'adobe.com', 'salesforce.com', 'atos.net', 'nttdata.com', 'dxc.com',
+  'deloitte.com', 'pwc.com', 'pwc.in', 'ey.com', 'kpmg.com', 'siemens.com', 'bosch.com', 'bosch.in',
+  'tomtom.com', 'slb.com', 'barclays.com', 'citi.com', 'jpmorganchase.com', 'db.com', 'ubs.com',
+  // Telecom
+  'airtel.in', 'airtel.com', 'jio.com', 'myvi.in', 'bsnl.co.in',
+];
+
+// ─── OpenStreetMap (Overpass) ───────────────────────────────────────────────
+
+/** Elements with office=<one of these> are included even if the name doesn't match. */
+export const OSM_OFFICE_VALUES: readonly string[] = ['it', 'company', 'software', 'telecommunication'];
+export const OSM_CRAFT_VALUES: readonly string[] = ['software'];
+
+/** Elements tagged with any of these keys are infrastructure or places, never employers. */
+export const OSM_EXCLUDED_KEYS: readonly string[] = [
+  'highway',
+  'railway',
+  'public_transport',
+  'place',
+  'boundary',
+  'natural',
+  'waterway',
+  'leisure',
+  'sport',
+  'tourism',
+  'historic',
+  'aeroway',
+  'power',
+  'barrier',
+  'military',
+];
+
+/** Amenities that match name keywords but aren't software employers (training institutes, cafes...). */
+export const OSM_EXCLUDED_AMENITIES: readonly string[] = [
+  'parking',
+  'parking_entrance',
+  'bus_station',
+  'school',
+  'college',
+  'university',
+  'training',
+  'prep_school',
+  'driving_school',
+  'internet_cafe',
+  'cafe',
+  'restaurant',
+  'fast_food',
+  'food_court',
+  'atm',
+  'bank',
+  'toilets',
+  'place_of_worship',
+  'hospital',
+  'clinic',
+  'fuel',
+  'marketplace',
+  'library',
+];
+
+export const OSM_EXCLUDED_OFFICES: readonly string[] = [
+  'educational_institution',
+  'government',
+  'religion',
+  'political_party',
+  'ngo',
+  'association',
+  'diplomatic',
+];
+
+// ─── Geoapify ───────────────────────────────────────────────────────────────
+
+/** Billed per result (1 credit / 20 places), so keep this list focused. Names are regex-filtered after. */
+export const GEOAPIFY_CATEGORIES: readonly string[] = [
+  'office.it',
+  'office.company',
+  'office.telecommunication',
+  'office.consulting',
+  'building.office',
+  'building.commercial',
+];
+
+// ─── Foursquare ─────────────────────────────────────────────────────────────
+
+export const FOURSQUARE_QUERIES: readonly string[] = [
+  'software company',
+  'web development',
+  'IT services',
+  'app development',
+];
+
+/** A result is kept if its name matches the keywords or one of its categories matches this. */
+export const FOURSQUARE_RELEVANT_CATEGORY_REGEX =
+  /software|technology business|tech startup|it services|information technology|web (?:design|develop)|app develop|computer programming|internet service/i;
+
+/** Results whose categories are all retail (computer shops etc.) are dropped even if the name matches. */
+export const RETAIL_CATEGORY_REGEX = /\b(?:store|shop|retail|repair|reseller|mall)\b/i;
+
+// ─── GitHub ─────────────────────────────────────────────────────────────────
+
+/** Checked against an org's login and display name: student clubs, colleges, communities. */
+export const GITHUB_NON_COMPANY_NAME_REGEX =
+  /\b(?:college|colleges|university|universities|institute of|school|academy|club|clubs|community|communities|student|students|hackathons?|hacktoberfest|gdsc|gdg|dsc|mlsa|society|chapter|meetups?|ieee|acm|e-?cell|fest|bootcamp|course|courses|classroom|assignments?|batch|workshops?|cohort|alumni|hackers|forum|user groups?)\b/i;
+
+/**
+ * Squashed club logins ("GDSCmitaoe", "pccoeacm") that word boundaries miss. Ambiguous prefixes
+ * ("acm" -> acme, "dsc" -> dscout) are only checked as suffixes; display names catch the rest.
+ */
+export const GITHUB_NON_COMPANY_LOGIN_REGEX = /^(?:gdsc|gdg|ieee|mlsa|iiit|e-?cell)|(?:acm|ieee|g?dsc|gdg)$/i;
+
+/** Narrower check for org descriptions, where words like "community" are common for real companies. */
+export const GITHUB_NON_COMPANY_DESCRIPTION_REGEX =
+  /\b(?:college|university|institute|academy|naac|students?|club|chapter|hackathon|gdsc|dsc|ieee|acm)\b/i;
+
+/** Academic domains (.edu, .ac.in, .edu.in) in an org's email or website. */
+export const EDUCATION_DOMAIN_REGEX = /\.(?:edu|ac)(?:\.[a-z]{2})?(?:[/:]|$)/i;
+
+// ─── MCA (data.gov.in company master data) ──────────────────────────────────
+
+/** Only companies registered within this many years are imported. */
+export const MCA_MAX_COMPANY_AGE_YEARS = 8;
+
+// ─── City name aliases ──────────────────────────────────────────────────────
+
+/**
+ * Old/alternate names used in registry addresses and GitHub profile locations.
+ * Keys are lowercase city names as saved with `city:add`.
+ */
+export const CITY_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  bengaluru: ['bangalore'],
+  bangalore: ['bengaluru'],
+  mumbai: ['bombay'],
+  'navi mumbai': ['new mumbai'],
+  pune: ['poona'],
+  gurugram: ['gurgaon'],
+  gurgaon: ['gurugram'],
+  chennai: ['madras'],
+  kolkata: ['calcutta'],
+  thiruvananthapuram: ['trivandrum'],
+  kochi: ['cochin'],
+  mysuru: ['mysore'],
+  mangaluru: ['mangalore'],
+  vadodara: ['baroda'],
+  puducherry: ['pondicherry'],
+  visakhapatnam: ['vizag'],
+  prayagraj: ['allahabad'],
+  belagavi: ['belgaum'],
+  hubballi: ['hubli'],
+  kozhikode: ['calicut'],
+};
