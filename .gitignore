@@ -1,0 +1,24 @@
+# Dependencies & build output
+node_modules/
+dist/
+src/generated/
+
+# Secrets & personal files
+.env
+.env.*
+!.env.example
+*.pdf
+resume*
+
+# Runtime artifacts
+logs/
+*.log
+data/
+downloads/
+/*.csv
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
