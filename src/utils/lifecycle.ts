@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CancelledError, UserError } from './errors.js';
 import { logger } from './logger.js';
 
@@ -55,4 +57,16 @@ export function runMain(main: () => Promise<void>): void {
       process.exitCode = 1;
     })
     .finally(() => shutdown());
+}
+
+/**
+ * True when the module at `moduleUrl` is the process entry point (run as `tsx src/jobs/x.ts`),
+ * so job modules can be both imported by the pipeline and executed directly.
+ */
+export function isMainModule(moduleUrl: string): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  const stripExt = (p: string) => p.replace(/\.[cm]?[jt]s$/i, '');
+  const normalize = (p: string) => (process.platform === 'win32' ? stripExt(p).toLowerCase() : stripExt(p));
+  return normalize(fileURLToPath(moduleUrl)) === normalize(resolve(entry));
 }

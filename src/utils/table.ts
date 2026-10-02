@@ -9,10 +9,10 @@ function formatCell(value: Cell): string {
 }
 
 /** Renders rows as a fixed-width text table. Column order follows the first row's keys. */
-export function renderTable(rows: ReadonlyArray<Record<string, Cell>>): string {
+export function renderTable<T extends { [K in keyof T]: Cell }>(rows: readonly T[]): string {
   const first = rows[0];
   if (!first) return '(none)';
-  const columns = Object.keys(first);
+  const columns = Object.keys(first) as Array<keyof T & string>;
   const body = rows.map((row) => columns.map((col) => formatCell(row[col])));
   const widths = columns.map((col, i) => Math.max(col.length, ...body.map((cells) => cells[i]!.length)));
   const line = (cells: string[]) => cells.map((cell, i) => cell.padEnd(widths[i]!)).join('  ').trimEnd();

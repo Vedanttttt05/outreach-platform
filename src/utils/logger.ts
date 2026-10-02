@@ -19,6 +19,7 @@ export const logger = pino(
         translateTime: 'SYS:HH:MM:ss',
         ignore: 'module',
         messageFormat: '{if module}[{module}] {end}{msg}',
+        singleLine: true,
         destination: 2,
         sync: true,
       }),

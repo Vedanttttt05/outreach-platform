@@ -8,6 +8,8 @@ export interface RetryOptions {
   maxDelayMs?: number;
   /** Return false for permanent errors (bad credentials, 404...) to fail immediately. */
   shouldRetry?: (error: unknown) => boolean;
+  /** Lower bound for the next delay, e.g. from a Retry-After header. */
+  minDelayMs?: (error: unknown) => number | undefined;
   onRetry?: (error: unknown, attempt: number, delayMs: number) => void;
 }
 
@@ -21,6 +23,7 @@ export async function withRetry<T>(
     baseDelayMs = 1000,
     maxDelayMs = 30_000,
     shouldRetry = () => true,
+    minDelayMs,
     onRetry,
   } = options;
 
@@ -30,7 +33,8 @@ export async function withRetry<T>(
     } catch (error) {
       if (attempt >= retries || !shouldRetry(error)) throw error;
       const backoff = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
-      const delayMs = Math.round(backoff * (0.8 + Math.random() * 0.4));
+      const jittered = Math.round(backoff * (0.8 + Math.random() * 0.4));
+      const delayMs = Math.max(jittered, minDelayMs?.(error) ?? 0);
       onRetry?.(error, attempt + 1, delayMs);
       await sleep(delayMs);
     }

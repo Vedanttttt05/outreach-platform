@@ -60,7 +60,7 @@ const envSchema = z
 
     LOG_LEVEL: z.preprocess(
       blankToUndefined,
-      z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
+      z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info'),
     ),
   })
   .refine((e) => e.MIN_DELAY_SEC <= e.MAX_DELAY_SEC, {
