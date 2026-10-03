@@ -86,6 +86,23 @@ describe('geoapify', () => {
   it('drops places whose name does not match the keywords', () => {
     expect(mapGeoapifyFeature({ properties: { name: 'Sunrise Logistics' } })).toBeNull();
   });
+
+  it('keeps IT and company offices whatever their name, like Overpass', () => {
+    const feature = { properties: { name: 'LogiNext Solutions', categories: ['office', 'office.it'] } };
+    expect(mapGeoapifyFeature(feature)?.name).toBe('LogiNext Solutions');
+  });
+
+  it('uses the English name when the main name is in another script', () => {
+    const feature = {
+      properties: {
+        name: 'एक्मे इन्फोटेक',
+        categories: ['office.company'],
+        datasource: { raw: { 'name:en': 'Acme Infotech' } },
+      },
+    };
+    expect(mapGeoapifyFeature(feature)?.name).toBe('Acme Infotech');
+    expect(mapGeoapifyFeature({ properties: { name: 'लोमा आयटी पार्क', categories: ['office.it'] } })).toBeNull();
+  });
 });
 
 describe('foursquare', () => {
@@ -97,6 +114,14 @@ describe('foursquare', () => {
 
   it('keeps relevant categories even without a keyword name', () => {
     expect(isRelevantFoursquarePlace(place('Wednesday Solutions', 'Software Company'))).toBe(true);
+    expect(isRelevantFoursquarePlace(place('Kleverk Designs Pvt Ltd', 'IT Service'))).toBe(true);
+    expect(isRelevantFoursquarePlace(place('Xeedesign', 'Website Designer'))).toBe(true);
+  });
+
+  it('drops repair counters and schools filed under IT Service', () => {
+    expect(isRelevantFoursquarePlace(place('Bombay Computers Laptop & Macbook Repair', 'IT Service'))).toBe(false);
+    expect(isRelevantFoursquarePlace(place('Maple Service Center', 'IT Service'))).toBe(false);
+    expect(isRelevantFoursquarePlace(place('EuroSchool Airoli - ICSE School', 'IT Service'))).toBe(false);
   });
 
   it('keeps keyword names unless every category is retail', () => {

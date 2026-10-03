@@ -1,4 +1,9 @@
-import { GEOAPIFY_CATEGORIES, matchesCompanyNameKeywords, NON_COMPANY_NAME_REGEX } from '../config/keywords.js';
+import {
+  GEOAPIFY_CATEGORIES,
+  GEOAPIFY_COMPANY_CATEGORIES,
+  matchesCompanyNameKeywords,
+  NON_COMPANY_NAME_REGEX,
+} from '../config/keywords.js';
 import type { City } from '../db/client.js';
 import { fetchJson } from '../utils/http.js';
 import { createLogger } from '../utils/logger.js';
@@ -8,9 +13,12 @@ import type { CompanyInput, Source } from './types.js';
 const log = createLogger('geoapify');
 
 const PLACES_URL = 'https://api.geoapify.com/v2/places';
-const PAGE_SIZE = 500;
-/** Caps cost per city: 10 pages x 500 places = at most 250 credits (free plan: 3000/day). */
-const MAX_PAGES = 10;
+/** Larger pages are slow (~25 s) and sometimes come back empty; 100 per page is reliable. */
+const PAGE_SIZE = 100;
+/** Caps cost per city: 20 pages x 100 places = at most 100 credits (free plan: 3000/day). */
+const MAX_PAGES = 20;
+/** The API takes 10-25 s per page, well over the default crawl timeout. */
+const TIMEOUT_MS = 60_000;
 
 const geoapifyLimiter = new RateLimiter(1_000);
 
@@ -36,11 +44,21 @@ interface GeoapifyResponse {
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value : undefined);
 
+/** The English name when the main one is in another script (Geoapify returns local names as-is). */
+function pickName(p: GeoapifyFeature['properties'], raw: RawTags): string | undefined {
+  const candidates = [str(p.name), str(raw.name), str(raw['name:en']), str(raw.int_name)];
+  return candidates.find((name) => name && /[a-z]/i.test(name));
+}
+
 export function mapGeoapifyFeature(feature: GeoapifyFeature): CompanyInput | null {
   const p = feature.properties;
   const raw = p.datasource?.raw ?? {};
-  const name = str(p.name) ?? str(raw.name);
-  if (!name || !matchesCompanyNameKeywords(name) || NON_COMPANY_NAME_REGEX.test(name)) return null;
+  const name = pickName(p, raw);
+  if (!name || NON_COMPANY_NAME_REGEX.test(name)) return null;
+
+  // Same rule as Overpass: IT/company offices are kept as-is, other categories need a keyword name.
+  const isCompanyOffice = (p.categories ?? []).some((c) => GEOAPIFY_COMPANY_CATEGORIES.includes(c));
+  if (!isCompanyOffice && !matchesCompanyNameKeywords(name)) return null;
 
   return {
     name,
@@ -70,7 +88,6 @@ export class GeoapifySource implements Source {
       url.search = new URLSearchParams({
         categories: GEOAPIFY_CATEGORIES.join(','),
         filter: `circle:${city.lng},${city.lat},${city.radiusKm * 1000}`,
-        bias: `proximity:${city.lng},${city.lat}`,
         limit: String(PAGE_SIZE),
         offset: String(page * PAGE_SIZE),
         lang: 'en',
@@ -78,7 +95,7 @@ export class GeoapifySource implements Source {
       }).toString();
 
       await geoapifyLimiter.acquire('geoapify');
-      const { features: batch } = await fetchJson<GeoapifyResponse>(url);
+      const { features: batch } = await fetchJson<GeoapifyResponse>(url, { timeoutMs: TIMEOUT_MS });
       features.push(...batch);
       if (batch.length < PAGE_SIZE) break;
       if (page === MAX_PAGES - 1) log.warn({ city: city.name }, `Stopped after ${MAX_PAGES} pages; results truncated`);
@@ -87,7 +104,7 @@ export class GeoapifySource implements Source {
     const companies = features.map(mapGeoapifyFeature).filter((c): c is CompanyInput => c !== null);
     log.info(
       { city: city.name, places: features.length, kept: companies.length },
-      `Geoapify: ${companies.length}/${features.length} places match the name keywords`,
+      `Geoapify: ${companies.length}/${features.length} places look like companies`,
     );
     return companies;
   }

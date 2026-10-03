@@ -1,4 +1,5 @@
 import {
+  FOURSQUARE_CATEGORY_IDS,
   FOURSQUARE_QUERIES,
   FOURSQUARE_RELEVANT_CATEGORY_REGEX,
   matchesCompanyNameKeywords,
@@ -19,7 +20,9 @@ const API_VERSION = '2025-06-17';
 /** "Pro" fields only; description/hours etc. are Premium and billed separately. */
 const FIELDS = 'fsq_place_id,name,location,categories,website,tel,email';
 const PAGE_LIMIT = 50;
-const MAX_PAGES_PER_QUERY = 3;
+/** Each page is one API call; ~10 calls per city stays well inside the free monthly allowance. */
+const MAX_CATEGORY_PAGES = 6;
+const MAX_QUERY_PAGES = 1;
 const MAX_RADIUS_M = 100_000;
 
 const foursquareLimiter = new RateLimiter(1_000);
@@ -69,19 +72,22 @@ export class FoursquareSource implements Source {
     return Boolean(this.apiKey);
   }
 
-  private async search(query: string, city: City): Promise<FoursquarePlace[]> {
+  /** One search (by text or by categories), following Link-header pagination up to `maxPages`. */
+  private async search(city: City, criteria: Record<string, string>, maxPages: number): Promise<FoursquarePlace[]> {
     const url = new URL(SEARCH_URL);
     url.search = new URLSearchParams({
-      query,
+      ...criteria,
       ll: `${city.lat},${city.lng}`,
       radius: String(Math.min(city.radiusKm * 1000, MAX_RADIUS_M)),
+      // Chains (Airtel, Samsung, bank branches) are never small software companies.
+      exclude_all_chains: 'true',
       limit: String(PAGE_LIMIT),
       fields: FIELDS,
     }).toString();
 
     const places: FoursquarePlace[] = [];
     let next: string | null = url.toString();
-    for (let page = 0; next && page < MAX_PAGES_PER_QUERY; page++) {
+    for (let page = 0; next && page < maxPages; page++) {
       await foursquareLimiter.acquire('foursquare');
       const { data, headers }: { data: SearchResponse; headers: Headers } = await requestJson<SearchResponse>(next, {
         headers: { Authorization: `Bearer ${this.apiKey}`, 'X-Places-Api-Version': API_VERSION },
@@ -94,9 +100,11 @@ export class FoursquareSource implements Source {
 
   async discover(city: City): Promise<CompanyInput[]> {
     const byId = new Map<string, FoursquarePlace>();
-    for (const query of FOURSQUARE_QUERIES) {
-      for (const place of await this.search(query, city)) byId.set(place.fsq_place_id, place);
-    }
+    const add = (places: FoursquarePlace[]) => places.forEach((place) => byId.set(place.fsq_place_id, place));
+
+    // Category search finds far more than free text ("software company" matched 1 place in Navi Mumbai).
+    add(await this.search(city, { fsq_category_ids: Object.values(FOURSQUARE_CATEGORY_IDS).join(',') }, MAX_CATEGORY_PAGES));
+    for (const query of FOURSQUARE_QUERIES) add(await this.search(city, { query }, MAX_QUERY_PAGES));
 
     const companies = [...byId.values()].filter(isRelevantFoursquarePlace).map(mapFoursquarePlace);
     log.info(
