@@ -77,6 +77,11 @@ const PLACEHOLDER_DOMAINS = [
 ];
 
 const ROLE_MAILBOXES = new Set([...GENERIC_MAILBOXES, ...HIRING_MAILBOXES, ...Object.keys(LEADER_MAILBOXES)]);
+const GENERIC_WORDS = new Set(GENERIC_MAILBOXES);
+
+/** Mailbox words, also in plural ("trainings", "supports"). */
+const isWordIn = (words: ReadonlySet<string>, token: string) => words.has(token) || (token.endsWith('s') && words.has(token.slice(0, -1)));
+export const isRoleWord = (token: string) => isWordIn(ROLE_MAILBOXES, token.toLowerCase());
 
 const domainOf = (email: string) => email.slice(email.indexOf('@') + 1);
 export const isFreeEmail = (email: string) => hostMatches(domainOf(email), FREE_EMAIL_DOMAINS);
@@ -131,7 +136,7 @@ export function personNameFromLocal(local: string, companyName = ''): string | n
   const tokens = local.split(/[._+-]+/).filter(Boolean);
   if (tokens.length === 0 || tokens.length > 3 || local.length > 25) return null;
   if (!tokens.every((t) => /^[a-z]{1,15}$/.test(t)) || !tokens.some((t) => t.length >= 3)) return null;
-  if (!/[aeiou]/.test(local) || BUSINESS_WORDS_REGEX.test(local)) return null;
+  if (!/[aeiou]/.test(local) || BUSINESS_WORDS_REGEX.test(local) || tokens.some(isRoleWord)) return null;
   const companyTokens = companyName.toLowerCase().split(/\s+/).filter((t) => t.length >= 4);
   if (companyTokens.some((t) => local.includes(t))) return null;
   return tokens.map(titleCase).join(' ');
@@ -157,7 +162,10 @@ export function classifyEmail(candidate: EmailCandidate, companyName = ''): Clas
   if (leader) return result('HIGH', 'leader', null, leader);
   if (tokens.some((t) => HIRING_MAILBOXES.includes(t))) return result('MEDIUM', 'hiring', null, 'HR');
   if (candidate.name?.trim()) return result('HIGH', 'person', null, null);
-  if (tokens.length > 0 && tokens.every((t) => GENERIC_MAILBOXES.includes(t))) return result('LOW', 'generic', null, null);
+  // "sales.kr@", "support.india@": a department mailbox, whatever follows it.
+  if (tokens.length > 0 && (isWordIn(GENERIC_WORDS, tokens[0]!) || tokens.every((t) => isWordIn(GENERIC_WORDS, t)))) {
+    return result('LOW', 'generic', null, null);
+  }
   const name = personNameFromLocal(local, companyName);
   return name ? result('HIGH', 'person', name, null) : result('LOW', 'generic', null, null);
 }

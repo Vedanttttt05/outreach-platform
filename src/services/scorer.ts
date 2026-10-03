@@ -6,6 +6,8 @@ import {
   INTERNSHIP_REGEX,
   MARKETING_TERMS,
   SCORE_POINTS,
+  TRAINING_MIN_SIGNALS,
+  TRAINING_TERMS,
   type Term,
 } from '../config/keywords.js';
 import type { Confidence } from '../generated/prisma/enums.js';
@@ -42,7 +44,7 @@ const matchTerms = (terms: readonly Term[], text: string) => terms.filter((t) =>
  *   +3 backend tech or role mentioned     +1 app/product development
  *   +2 careers page mentions interns       +2 a named/leader email (HIGH confidence)
  *   -3 only CMS/site-builder tech          -2 marketing/SEO shop without development services
- *   -3 only generic/guessed emails (LOW)
+ *   -3 only generic/guessed emails (LOW)   -5 training institute / course seller
  */
 export function scoreCompany(input: ScoreInput): ScoreResult {
   const backend = matchTerms(BACKEND_TERMS, input.text);
@@ -50,6 +52,7 @@ export function scoreCompany(input: ScoreInput): ScoreResult {
   const cms = matchTerms(CMS_TERMS, input.text);
   const marketing = matchTerms(MARKETING_TERMS, input.text);
   const devServices = matchTerms(DEV_SERVICE_TERMS, input.text);
+  const training = matchTerms(TRAINING_TERMS, input.text);
   const internshipMatch = input.careersText.match(INTERNSHIP_REGEX);
 
   const breakdown: ScoreItem[] = [];
@@ -66,6 +69,7 @@ export function scoreCompany(input: ScoreInput): ScoreResult {
   if (input.emailConfidences.length > 0 && input.emailConfidences.every((c) => c === 'LOW')) {
     add('Only generic or guessed emails', SCORE_POINTS.onlyGenericEmails);
   }
+  if (training.length >= TRAINING_MIN_SIGNALS) add('Training institute or course seller', SCORE_POINTS.trainingInstitute, training.join(', '));
 
   return {
     score: breakdown.reduce((sum, item) => sum + item.points, 0),

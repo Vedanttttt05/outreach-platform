@@ -23,6 +23,8 @@ export interface EnrichOptions {
   limit?: number;
   /** Re-enrich companies that were already enriched. */
   force?: boolean;
+  /** Only re-score companies that already scored at least this (e.g. after changing scoring rules). */
+  minScore?: number;
   concurrency?: number;
   signal?: AbortSignal;
   onProgress?: (event: EnrichProgress) => void;
@@ -48,7 +50,12 @@ const scoreBucket = (score: number) => (score <= 0 ? '≤0' : score >= 7 ? '7+' 
 
 async function companiesToEnrich(options: EnrichOptions) {
   if (options.companyIds) return prisma.company.findMany({ where: { id: { in: options.companyIds } } });
-  const where: Prisma.CompanyWhereInput = options.force ? {} : { enrichedAt: null };
+  const where: Prisma.CompanyWhereInput =
+    options.minScore !== undefined
+      ? { enrichedAt: { not: null }, score: { gte: options.minScore } }
+      : options.force
+        ? {}
+        : { enrichedAt: null };
   if (options.city) {
     const city = await findCityByName(options.city);
     if (!city) throw new UserError(`"${options.city}" isn't a saved city. Run \`npm run city:list\`.`);
@@ -121,6 +128,7 @@ const USAGE = `Usage:
   npm run enrich -- --city "Navi Mumbai"       one city
   npm run enrich -- --limit 50                 at most 50 companies (best for a first look)
   npm run enrich -- --force                    re-enrich companies that were already done
+  npm run enrich -- --min-score 5              re-score only companies that scored 5+ (after rule changes)
   npm run enrich -- --concurrency 20           sites crawled in parallel (default ${DEFAULT_CONCURRENCY})`;
 
 function parseCli(): EnrichOptions | null {
@@ -131,6 +139,7 @@ function parseCli(): EnrichOptions | null {
         city: { type: 'string' },
         limit: { type: 'string' },
         force: { type: 'boolean' },
+        'min-score': { type: 'string' },
         concurrency: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -139,6 +148,7 @@ function parseCli(): EnrichOptions | null {
     throw new UserError(`${errorMessage(error)}\n\n${USAGE}`);
   }
   const { city, limit, force, concurrency, help } = parsed.values;
+  const minScoreRaw = parsed.values['min-score'];
   if (help) return null;
   const positiveInt = (raw: string | undefined, flag: string) => {
     if (raw === undefined) return undefined;
@@ -146,7 +156,9 @@ function parseCli(): EnrichOptions | null {
     if (!Number.isInteger(n) || n < 1) throw new UserError(`${flag} must be a positive whole number (got "${raw}").`);
     return n;
   };
-  return { city, limit: positiveInt(limit, '--limit'), force, concurrency: positiveInt(concurrency, '--concurrency') };
+  const minScore = minScoreRaw === undefined ? undefined : Number(minScoreRaw);
+  if (minScore !== undefined && !Number.isInteger(minScore)) throw new UserError(`--min-score must be a whole number (got "${minScoreRaw}").`);
+  return { city, limit: positiveInt(limit, '--limit'), force, minScore, concurrency: positiveInt(concurrency, '--concurrency') };
 }
 
 if (isMainModule(import.meta.url)) {

@@ -37,6 +37,22 @@ describe('scoreCompany', () => {
     expect(score('Java and Spring Boot microservices.', '', []).score).toBe(3);
   });
 
+  it('penalises training institutes that list every stack they teach', () => {
+    // Real homepages of qualified "companies" that were really course sellers.
+    const institute = score(
+      'IT Courses Job Assistance Courses Job Oriented Full Stack Courses Placement Assistance Node.js Python Java',
+      'Internship certificate',
+      ['HIGH'],
+    );
+    expect(institute.breakdown.at(-1)).toMatchObject({ rule: 'Training institute or course seller', points: -5 });
+    expect(institute.score).toBe(3 + 2 + 2 - 5);
+    expect(score("Next Batch 21 Sep. Diploma in Clinical Research. Our trainers' profiles").score).toBe(-5);
+
+    // One stray signal isn't enough: real software companies run workshops and give certificates.
+    expect(score('School ERP software, CRM software. Internship / Workshop for students. Python, Django.').score).toBe(3);
+    expect(score('We build fleet management software. ISO 9001 certification. Laravel, MySQL.').score).toBe(3);
+  });
+
   it('only counts the internship bonus on the careers page', () => {
     expect(score('Internship programs for students', '').mentionsInternship).toBe(false);
     expect(score('', 'Openings for freshers').mentionsInternship).toBe(true);

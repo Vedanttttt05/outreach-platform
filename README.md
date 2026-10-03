@@ -194,6 +194,7 @@ Emails found during discovery (OSM tags, GitHub org profiles) are stored on the 
 npm run enrich                          # every company not scored yet, in active cities
 npm run enrich -- --city "Pune" --limit 100
 npm run enrich -- --force               # re-score everything (e.g. after editing keywords)
+npm run enrich -- --min-score 5         # re-score only companies that scored 5+ (quick after a rule change)
 ```
 
 For each company, enrichment:
@@ -217,7 +218,7 @@ For each company, enrichment:
    |---|---|---|
    | A named person, or a founder/CEO/CTO/director mailbox | HIGH | `rahul.sharma@`, GitHub/Hunter contacts, `founder@` |
    | Hiring mailbox | MEDIUM | `hr@`, `careers@`, `jobs@` |
-   | Generic or guessed | LOW | `info@`, `contact@`, guesses |
+   | Generic or guessed | LOW | `info@`, `contact@`, `sales.kr@`, `learning@`, guesses |
 
    Leads of companies scoring below `MIN_SCORE` are marked `REJECTED` (kept, not deleted).
 
@@ -234,8 +235,10 @@ Keywords are matched on the homepage, services/technology, about and careers pag
 | The only tech mentioned is a CMS/site builder (WordPress, Shopify, Wix, Webflow...) | −3 |
 | Marketing/SEO/social media agency with no development services | −2 |
 | Only generic or guessed emails | −3 |
+| Training institute or course seller: two or more of "job-oriented courses", "100% placement", "next batch", "our trainers", "diploma in"... | −5 |
 
-So the best possible score is 8. A company with backend work and a named contact scores 5 and
+The training penalty exists because course sellers list every stack they teach plus "internship programmes",
+so they'd otherwise look like perfect fits. So the best possible score is 8. A company with backend work and a named contact scores 5 and
 qualifies with the default `MIN_SCORE=5`. One whose only email is `info@` scores 0–1, even if it's a
 real software company: with only a generic inbox, the email is unlikely to reach a decision maker. Tune the
 points in `SCORE_POINTS` and the keyword lists in [`src/config/keywords.ts`](src/config/keywords.ts),

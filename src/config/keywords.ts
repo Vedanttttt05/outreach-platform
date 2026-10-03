@@ -449,6 +449,24 @@ export const MARKETING_TERMS: readonly Term[] = [
   term('Content marketing', /\bcontent\s+marketing\b/i),
 ];
 
+/**
+ * Signs of a training institute or course seller rather than an employer. Their sites list every
+ * stack they teach plus "internship" programmes, so they'd otherwise score as perfect fits.
+ * The penalty applies when at least TRAINING_MIN_SIGNALS different ones match.
+ */
+export const TRAINING_TERMS: readonly Term[] = [
+  term('Courses', /\b(?:our|it|online|training|certification|professional|short[\s-]term)\s+courses?\b|\bcourses?\s+(?:offered|fees?|duration)\b/i),
+  term('Job-oriented programmes', /\bjob[\s-](?:oriented|ready|guarantee[ds]?)\b/i),
+  term('Placement promises', /\b(?:100\s?%|guaranteed)\s+(?:job|placement)s?\b|\bplacement\s+(?:assistance|support|guarantee|record|cell)\b|\bjob\s+assistance\b/i),
+  term('Batches and admissions', /\b(?:new|next|upcoming|weekend|weekday)\s+batch(?:es)?\b|\bbatch\s+starts?\b|\badmissions?\s+open\b|\benrol(?:l)?\s+now\b|\bdemo\s+class(?:es)?\b/i),
+  term('Training institute', /\b(?:training|coaching|computer|it|software)\s+(?:institute|academy)\b/i),
+  term('Hiring partners', /\bhiring\s+partners\b|\bstudents?\s+placed\b/i),
+  term('Trainers', /\b(?:our|expert|certified|industry)\s+trainers?\b|\btrainer['’]?s?\s+profile\b/i),
+  term('Diplomas and certificates', /\b(?:diploma|certificate|certification)\s+(?:in|programs?|programmes?|courses?)\b/i),
+];
+
+export const TRAINING_MIN_SIGNALS = 2;
+
 /** Development services; their presence cancels the marketing-only penalty. */
 export const DEV_SERVICE_TERMS: readonly Term[] = [
   term('Web development', /\bweb(?:site)?\s+(?:app(?:lication)?\s+)?development\b/i),
@@ -501,6 +519,13 @@ export const GENERIC_MAILBOXES: readonly string[] = [
   'client', 'clients', 'partner', 'reach', 'talk', 'letstalk', 'getintouch', 'expert', 'experts', 'work', 'works',
   'hire', 'training', 'academy', 'education', 'events', 'event', 'social', 'content', 'growth', 'success',
   'reception', 'frontdesk', 'desk', 'mailbox', 'inbox', 'request', 'requests', 'corporate', 'official',
+  'grow', 'learn', 'learning', 'course', 'courses', 'admission', 'admissions', 'enroll', 'enrol', 'student',
+  'students', 'demo', 'app', 'apps', 'data', 'cloud', 'lab', 'labs', 'product', 'products', 'research', 'finance',
+  'payment', 'payments', 'invoice', 'purchase', 'procurement', 'vendor', 'store', 'shop', 'booking', 'news',
+  'newsletter', 'community', 'investor', 'investors', 'compliance', 'grievance', 'security', 'qa', 'testing',
+  'bd', 'bdm', 'presales', 'export', 'exports', 'online', 'enquire', 'ask', 'chat', 'call', 'start', 'build',
+  'create', 'idea', 'ideas', 'global', 'india', 'world', 'group', 'helpdesk', 'servicedesk', 'hosting', 'server',
+  'domains', 'erp', 'crm', 'accounting', 'tally', 'gst', 'tax', 'audit', 'welcome', 'namaste', 'greetings',
 ];
 
 /** Words that mark an email local part as a business name rather than a person ("acme.infotech@gmail.com"). */
@@ -516,6 +541,7 @@ export const SCORE_POINTS = {
   cmsOnly: -3,
   marketingOnly: -2,
   onlyGenericEmails: -3,
+  trainingInstitute: -5,
 } as const;
 
 /** Hunter is only queried for companies scoring at least this (it has 25 free searches a month). */

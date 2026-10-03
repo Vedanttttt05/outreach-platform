@@ -92,6 +92,12 @@ describe('classifyEmail', () => {
     ['digital.solutions@gmail.com', 'LOW', 'generic', null],
     ['seo@acme.in', 'LOW', 'generic', null],
     ['experts@acme.in', 'LOW', 'generic', null],
+    // Mailbox words that pass a naive "looks like a first name" check, seen on real sites
+    ['grow@acme.in', 'LOW', 'generic', null],
+    ['learning@acme.in', 'LOW', 'generic', null],
+    ['trainings@acme.in', 'LOW', 'generic', null],
+    ['sales.kr@acme.in', 'LOW', 'generic', null],
+    ['support.india@acme.in', 'LOW', 'generic', null],
   ])('%s -> %s (%s)', (email, confidence, kind, name) => {
     const result = classify(email);
     expect([result.confidence, result.kind, result.name]).toEqual([confidence, kind, name]);
@@ -106,6 +112,7 @@ describe('classifyEmail', () => {
     expect(personNameFromLocal('r.sharma')).toBe('R Sharma');
     expect(personNameFromLocal('xkcd')).toBeNull(); // no vowel
     expect(personNameFromLocal('acme123')).toBeNull();
+    expect(personNameFromLocal('rahul.sales')).toBeNull(); // department word in it
   });
 });
 
