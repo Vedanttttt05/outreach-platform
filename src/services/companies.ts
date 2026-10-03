@@ -21,6 +21,7 @@ export interface PreparedCompany {
   domain: string | null;
   description: string | null;
   address: string | null;
+  locality: string | null;
   phone: string | null;
   githubOrg: string | null;
   techStack: string[];
@@ -59,6 +60,7 @@ export function prepareCompany(input: CompanyInput): PreparedCompany | null {
     domain: website?.domain ?? null,
     description: cleanText(input.description),
     address: cleanText(input.address),
+    locality: cleanText(input.locality),
     phone: cleanPhones(input.phone),
     githubOrg: cleanText(input.githubOrg) ?? githubOrgFromUrl(website?.url),
     techStack: uniqueCaseInsensitive(input.techStack ?? []),
@@ -74,6 +76,7 @@ type MergeableFields = Pick<
   | 'domain'
   | 'description'
   | 'address'
+  | 'locality'
   | 'phone'
   | 'githubOrg'
   | 'techStack'
@@ -83,7 +86,7 @@ type MergeableFields = Pick<
   | 'lng'
 >;
 
-const FILLABLE_FIELDS = ['website', 'domain', 'description', 'address', 'phone', 'githubOrg'] as const;
+const FILLABLE_FIELDS = ['website', 'domain', 'description', 'address', 'locality', 'phone', 'githubOrg'] as const;
 
 /**
  * Changes needed to merge `incoming` into `existing`: empty fields are filled, list fields are

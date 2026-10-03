@@ -281,24 +281,24 @@ export const EDUCATION_DOMAIN_REGEX = /\.(?:edu|ac)(?:\.[a-z]{2})?(?:[/:]|$)/i;
 export const MCA_MAX_COMPANY_AGE_YEARS = 8;
 
 // ─── Cities ─────────────────────────────────────────────────────────────────
+// Keys and names are lowercase, with hyphens written as spaces ("pimpri chinchwad").
 
-/**
- * Old/alternate names used in addresses, registry data and GitHub profile locations.
- * Keys are lowercase city names as saved with `city:add` (hyphens written as spaces).
- */
+/** Other spellings of a city: old names and common misspellings seen in listings. */
 export const CITY_ALIASES: Readonly<Record<string, readonly string[]>> = {
-  bengaluru: ['bangalore'],
-  bangalore: ['bengaluru'],
-  mumbai: ['bombay'],
-  delhi: ['new delhi'],
+  bengaluru: ['bangalore', 'banglore', 'bengalore', 'bangaluru', 'bengaluru urban'],
+  bangalore: ['bengaluru', 'banglore', 'bengalore'],
+  mumbai: ['bombay', 'greater mumbai'],
+  delhi: ['new delhi', 'delhi ncr'],
   'navi mumbai': ['new mumbai', 'new bombay'],
   pune: ['poona'],
-  'pimpri chinchwad': ['pimpri', 'chinchwad'],
+  'pimpri chinchwad': ['pimpri', 'chinchwad', 'pcmc'],
   'mira bhayandar': ['mira road', 'bhayandar', 'bhayander', 'mira bhayander'],
   'vasai virar': ['vasai', 'virar'],
+  'kalyan dombivli': ['kalyan', 'dombivli', 'dombivali'],
   gurugram: ['gurgaon'],
   gurgaon: ['gurugram'],
-  chennai: ['madras'],
+  chennai: ['madras', 'chennnai'],
+  hyderabad: ['hydrabad'],
   kolkata: ['calcutta'],
   thiruvananthapuram: ['trivandrum'],
   kochi: ['cochin'],
@@ -311,25 +311,64 @@ export const CITY_ALIASES: Readonly<Record<string, readonly string[]>> = {
   belagavi: ['belgaum'],
   hubballi: ['hubli'],
   kozhikode: ['calicut'],
+  tiruchirappalli: ['trichy'],
   'chhatrapati sambhajinagar': ['aurangabad'],
+  ahilyanagar: ['ahmednagar'],
 };
 
 /**
- * Cities a listing's locality is compared against, besides the ones you've saved. A company whose
- * address names one of these (and not the city being discovered) is left out, e.g. a "Thane"
- * listing found while searching around Navi Mumbai. Neighbourhoods (Hinjawadi, Vashi) aren't
- * listed on purpose: those fall back to the city boundary/box. Add nearby cities as needed.
+ * Satellite cities and townships that count as part of a city for a job search: discovering
+ * "Pune" keeps Pimpri-Chinchwad companies, "Hyderabad" keeps Secunderabad, and so on. Each company
+ * still records its real locality. Saving a satellite as its own city (`city:add`) takes it out
+ * of the parent. Cities not listed here simply mean themselves.
+ */
+export const METRO_AREAS: Readonly<Record<string, readonly string[]>> = {
+  pune: ['pimpri chinchwad', 'pimpri', 'chinchwad', 'pcmc', 'hinjawadi', 'hinjewadi'],
+  hyderabad: ['secunderabad', 'cyberabad'],
+  kolkata: ['bidhannagar', 'salt lake', 'new town', 'rajarhat', 'howrah'],
+  chandigarh: ['mohali', 'sas nagar', 'panchkula', 'zirakpur'],
+  kochi: ['ernakulam', 'kakkanad', 'thrikkakara', 'infopark'],
+  ahmedabad: ['gandhinagar', 'gift city'],
+  noida: ['greater noida'],
+  gurugram: ['manesar'],
+  'navi mumbai': ['kharghar', 'ulwe', 'kamothe', 'kalamboli', 'new panvel', 'taloja'],
+};
+
+/**
+ * Cities and large towns a listing's locality is compared against (besides your saved cities).
+ * A listing whose locality *is* one of these, and not the city being discovered or part of its
+ * metro area, is left out: a "Thane" listing found while searching around Mumbai. Neighbourhoods
+ * aren't listed on purpose; those are kept when they're inside or right next to the city.
  */
 export const KNOWN_CITY_NAMES: readonly string[] = [
-  // Mumbai metropolitan region
-  'mumbai', 'navi mumbai', 'thane', 'kalyan', 'dombivli', 'ulhasnagar', 'bhiwandi', 'ambernath', 'badlapur',
-  'panvel', 'vasai virar', 'mira bhayandar', 'nalasopara', 'karjat', 'alibag',
-  // Rest of Maharashtra
-  'pune', 'pimpri chinchwad', 'lonavala', 'nashik', 'nagpur', 'chhatrapati sambhajinagar', 'kolhapur',
-  'solapur', 'satara', 'sangli', 'ahilyanagar', 'ahmednagar', 'amravati', 'jalgaon', 'nanded', 'latur', 'akola',
-  // Other metros and their satellites
-  'delhi', 'noida', 'greater noida', 'gurugram', 'ghaziabad', 'faridabad', 'bengaluru', 'mysuru',
-  'hyderabad', 'secunderabad', 'chennai', 'coimbatore', 'kochi', 'thiruvananthapuram', 'kolkata', 'ahmedabad',
-  'gandhinagar', 'surat', 'vadodara', 'rajkot', 'jaipur', 'indore', 'bhopal', 'lucknow', 'chandigarh', 'mohali',
-  'panaji', 'margao', 'bhubaneswar', 'visakhapatnam', 'vijayawada',
+  // Maharashtra
+  'mumbai', 'navi mumbai', 'thane', 'kalyan dombivli', 'ulhasnagar', 'bhiwandi', 'ambernath', 'badlapur', 'panvel',
+  'vasai virar', 'mira bhayandar', 'nalasopara', 'palghar', 'boisar', 'karjat', 'khopoli', 'alibag', 'pune',
+  'pimpri chinchwad', 'lonavala', 'talegaon', 'chakan', 'baramati', 'nashik', 'nagpur', 'chhatrapati sambhajinagar',
+  'kolhapur', 'solapur', 'satara', 'sangli', 'ahilyanagar', 'amravati', 'akola', 'jalgaon', 'dhule', 'nanded',
+  'latur', 'ratnagiri', 'wardha', 'chandrapur',
+  // Gujarat, Rajasthan, Madhya Pradesh, Chhattisgarh
+  'ahmedabad', 'gandhinagar', 'surat', 'vadodara', 'rajkot', 'bhavnagar', 'jamnagar', 'anand', 'vapi', 'navsari',
+  'jaipur', 'jodhpur', 'udaipur', 'kota', 'ajmer', 'bikaner', 'indore', 'bhopal', 'gwalior', 'jabalpur', 'ujjain',
+  'raipur', 'bhilai',
+  // North
+  'delhi', 'noida', 'greater noida', 'gurugram', 'ghaziabad', 'faridabad', 'sonipat', 'lucknow', 'kanpur', 'agra',
+  'varanasi', 'prayagraj', 'meerut', 'bareilly', 'aligarh', 'gorakhpur', 'chandigarh', 'mohali', 'panchkula',
+  'zirakpur', 'ludhiana', 'amritsar', 'jalandhar', 'patiala', 'ambala', 'panipat', 'karnal', 'hisar', 'dehradun',
+  'haridwar', 'roorkee', 'shimla', 'jammu', 'srinagar',
+  // East and North-East
+  'patna', 'ranchi', 'jamshedpur', 'dhanbad', 'kolkata', 'howrah', 'bidhannagar', 'durgapur', 'asansol',
+  'siliguri', 'kharagpur', 'bhubaneswar', 'cuttack', 'rourkela', 'guwahati',
+  // South
+  'hyderabad', 'secunderabad', 'warangal', 'visakhapatnam', 'vijayawada', 'guntur', 'tirupati', 'nellore',
+  'kakinada', 'bengaluru', 'mysuru', 'mangaluru', 'hubballi', 'dharwad', 'belagavi', 'davanagere', 'udupi',
+  'manipal', 'chennai', 'coimbatore', 'madurai', 'tiruchirappalli', 'salem', 'tiruppur', 'vellore', 'hosur',
+  'tirunelveli', 'erode', 'puducherry', 'kochi', 'thiruvananthapuram', 'kozhikode', 'thrissur', 'kollam',
+  'kannur', 'kottayam', 'palakkad', 'panaji', 'margao', 'vasco da gama',
 ];
+
+/**
+ * Places just outside a city's official limits whose listing names only a neighbourhood
+ * (Electronic City near Bengaluru, Siruseri near Chennai) are kept within this distance.
+ */
+export const CITY_FRINGE_KM = 5;

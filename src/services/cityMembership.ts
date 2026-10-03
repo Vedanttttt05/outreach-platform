@@ -1,6 +1,13 @@
-import { KNOWN_CITY_NAMES } from '../config/keywords.js';
-import { localityMentionsCity, localityMentionsOtherCity } from '../utils/cityMatch.js';
-import { cityBBox, parseBoundary, pointInArea, pointInBoundary, type CityGeometry } from '../utils/geo.js';
+import { CITY_FRINGE_KM, KNOWN_CITY_NAMES } from '../config/keywords.js';
+import { localityMentionsCity, localityMentionsOtherCity, normalizeCityName } from '../utils/cityMatch.js';
+import {
+  cityBBox,
+  distanceToBoundaryKm,
+  parseBoundary,
+  pointInArea,
+  pointInBoundary,
+  type CityGeometry,
+} from '../utils/geo.js';
 
 export interface MembershipCity extends CityGeometry {
   id: number;
@@ -18,21 +25,23 @@ export interface PlaceLocation {
 }
 
 export type Membership =
-  | { keep: true; reason: 'inside boundary' | 'locality' | 'inside box' | 'no location' }
-  | { keep: false; reason: 'in another city' | 'outside boundary' | 'other city' | 'outside box' };
+  | { keep: true; reason: 'inside boundary' | 'locality' | 'near boundary' | 'inside box' | 'no location' }
+  | { keep: false; reason: 'in another city' | 'other city' | 'outside boundary' | 'outside box' };
 
 /**
  * Builds the check that decides whether a place found while searching around `city` belongs to it.
  * Sources search a generous window, so neighbouring cities show up and are filtered out here:
  *
- * 1. Inside this city's boundary -> keep. Inside another saved city's boundary -> leave it out.
- * 2. Locality names this city -> keep (e.g. Kharghar listings saying "Navi Mumbai").
- * 3. Outside this city's boundary (when it has one) -> leave it out.
- * 4. Locality names a different known city ("Thane") -> leave it out.
- * 5. Otherwise (neighbourhood-only locality, or none) -> keep if inside the city's box.
+ * 1. Inside this city's official limits -> keep. Inside another saved city's limits -> that city's.
+ * 2. Locality names this city, an alias, or a satellite in its metro area -> keep
+ *    ("Pimpri-Chinchwad" for Pune, Kharghar listings saying "Navi Mumbai").
+ * 3. Locality is another city (known Indian city or one you saved) -> leave out ("Thane").
+ * 4. Locality is just a neighbourhood, or missing: decide by position. With official limits, keep
+ *    neighbourhood listings within CITY_FRINGE_KM of them (Electronic City, Siruseri) but not
+ *    anonymous points outside them; without limits, keep anything inside the city's box.
  *
- * Places without coordinates or locality (registry and GitHub data) are matched by their own
- * address rules, so they are kept.
+ * Registry (MCA) and GitHub results have neither coordinates nor locality and were already
+ * matched by their address text, so they're kept.
  */
 export function createMembershipCheck(
   city: MembershipCity,
@@ -41,12 +50,15 @@ export function createMembershipCheck(
   const boundary = parseBoundary(city.boundary);
   const others = allCities.filter((other) => other.id !== city.id);
   const otherBoundaries = others.map((other) => parseBoundary(other.boundary)).filter((b) => b !== null);
-  const otherNames = [...new Set([...KNOWN_CITY_NAMES, ...others.map((other) => other.name.toLowerCase())])];
+  const savedNames = others.map((other) => other.name);
+  const otherNames = [...new Set([...KNOWN_CITY_NAMES, ...savedNames.map(normalizeCityName)])].filter(
+    (name) => name !== normalizeCityName(city.name),
+  );
   const box = cityBBox(city);
 
   return (place) => {
     const locality = place.locality?.trim() || null;
-    const hasPoint = typeof place.lat === 'number' && typeof place.lng === 'number';
+    const hasPoint = Number.isFinite(place.lat) && Number.isFinite(place.lng);
     const lat = place.lat ?? 0;
     const lng = place.lng ?? 0;
 
@@ -54,10 +66,15 @@ export function createMembershipCheck(
       if (boundary && pointInBoundary(lat, lng, boundary)) return { keep: true, reason: 'inside boundary' };
       if (otherBoundaries.some((b) => pointInBoundary(lat, lng, b))) return { keep: false, reason: 'in another city' };
     }
-    if (locality && localityMentionsCity(locality, city.name, otherNames)) return { keep: true, reason: 'locality' };
-    if (hasPoint && boundary) return { keep: false, reason: 'outside boundary' };
-    if (locality && localityMentionsOtherCity(locality, city.name, otherNames)) return { keep: false, reason: 'other city' };
-    if (hasPoint) return pointInArea(lat, lng, box) ? { keep: true, reason: 'inside box' } : { keep: false, reason: 'outside box' };
-    return { keep: true, reason: 'no location' };
+    if (locality) {
+      if (localityMentionsCity(locality, city.name, otherNames, savedNames)) return { keep: true, reason: 'locality' };
+      if (localityMentionsOtherCity(locality, city.name, otherNames, savedNames)) return { keep: false, reason: 'other city' };
+    }
+    if (!hasPoint) return { keep: true, reason: 'no location' };
+    if (boundary) {
+      const nearLimits = locality !== null && distanceToBoundaryKm(lat, lng, boundary) <= CITY_FRINGE_KM;
+      return nearLimits ? { keep: true, reason: 'near boundary' } : { keep: false, reason: 'outside boundary' };
+    }
+    return pointInArea(lat, lng, box) ? { keep: true, reason: 'inside box' } : { keep: false, reason: 'outside box' };
   };
 }

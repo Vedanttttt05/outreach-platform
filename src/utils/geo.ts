@@ -62,6 +62,38 @@ export function pointInBoundary(lat: number, lng: number, boundary: Boundary): b
     : boundary.coordinates.some((polygon) => inPolygon(lat, lng, polygon));
 }
 
+/** Distance in km from the origin to segment a-b, all in local km coordinates. */
+function distanceToSegment(ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSq = dx * dx + dy * dy;
+  const t = lengthSq === 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lengthSq));
+  return Math.hypot(ax + t * dx, ay + t * dy);
+}
+
+/** Approximate distance in km from a point to the nearest edge of a boundary (fine at city scale). */
+export function distanceToBoundaryKm(lat: number, lng: number, boundary: Boundary): number {
+  const kmPerDegLng = KM_PER_DEG_LAT * Math.cos((lat * Math.PI) / 180);
+  const polygons = boundary.type === 'Polygon' ? [boundary.coordinates] : boundary.coordinates;
+  let min = Infinity;
+  for (const ring of polygons.flat()) {
+    for (let i = 1; i < ring.length; i++) {
+      const [x1, y1] = ring[i - 1]!;
+      const [x2, y2] = ring[i]!;
+      min = Math.min(
+        min,
+        distanceToSegment(
+          (x1 - lng) * kmPerDegLng,
+          (y1 - lat) * KM_PER_DEG_LAT,
+          (x2 - lng) * kmPerDegLng,
+          (y2 - lat) * KM_PER_DEG_LAT,
+        ),
+      );
+    }
+  }
+  return min;
+}
+
 export function pointInArea(lat: number, lng: number, area: Area): boolean {
   return lat >= area.south && lat <= area.north && lng >= area.west && lng <= area.east;
 }

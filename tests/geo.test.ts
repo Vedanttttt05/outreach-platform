@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseBoundary, pointInBoundary, searchArea, type Boundary } from '../src/utils/geo.js';
+import { distanceToBoundaryKm, parseBoundary, pointInBoundary, searchArea, type Boundary } from '../src/utils/geo.js';
 
 // A 10x10 square with a 2x2 hole in the middle ([lng, lat] like GeoJSON).
 const square: Boundary = {
@@ -46,6 +46,16 @@ describe('pointInBoundary', () => {
     };
     expect(pointInBoundary(5.5, 5.5, islands)).toBe(true);
     expect(pointInBoundary(3, 3, islands)).toBe(false);
+  });
+});
+
+describe('distanceToBoundaryKm', () => {
+  // 0.1° x 0.1° square near the equator: one degree is ~111 km.
+  const small: Boundary = { type: 'Polygon', coordinates: [[[0, 0], [0.1, 0], [0.1, 0.1], [0, 0.1], [0, 0]]] };
+
+  it('measures to the nearest edge or corner', () => {
+    expect(distanceToBoundaryKm(0.05, 0.13, small)).toBeCloseTo(3.34, 1); // 0.03° east of the east edge
+    expect(distanceToBoundaryKm(-0.03, -0.04, small)).toBeCloseTo(5.57, 1); // diagonal from the corner
   });
 });
 

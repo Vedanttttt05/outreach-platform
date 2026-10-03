@@ -3,7 +3,8 @@ import { UserError } from '../utils/errors.js';
 import { parseBoundary, pointInBoundary } from '../utils/geo.js';
 import { geocodeCity, type GeocodeResult } from './geocoder.js';
 
-export const DEFAULT_RADIUS_KM = 15;
+/** How far around the center sources search (km). Wide on purpose: membership rules do the filtering. */
+export const DEFAULT_RADIUS_KM = 25;
 
 /**
  * The name a city is stored under: the first comma-separated part of the query, so

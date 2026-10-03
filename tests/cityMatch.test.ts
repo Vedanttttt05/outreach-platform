@@ -4,6 +4,7 @@ import {
   findCityInText,
   localityMentionsCity,
   localityMentionsOtherCity,
+  localitySegments,
   textMentionsCity,
 } from '../src/utils/cityMatch.js';
 
@@ -28,26 +29,52 @@ describe('findCityInText', () => {
   it('understands old city names', () => {
     expect(findCityInText('Koramangala, BANGALORE 560034', cities)?.id).toBe(4);
   });
+
+  it('assigns satellites to their metro city, unless the satellite is saved itself', () => {
+    expect(findCityInText('Plot 12, MIDC, Pimpri-Chinchwad 411018', cities)?.id).toBe(3);
+    const withPcmc = [...cities, { id: 5, name: 'Pimpri-Chinchwad' }];
+    expect(findCityInText('Plot 12, MIDC, Pimpri-Chinchwad 411018', withPcmc)?.id).toBe(5);
+  });
 });
 
 describe('locality matching', () => {
-  const known = ['mumbai', 'navi mumbai', 'thane', 'pune', 'pimpri chinchwad', 'delhi'];
+  const known = ['mumbai', 'navi mumbai', 'thane', 'kalyan dombivli', 'pune', 'pimpri chinchwad', 'delhi', 'hyderabad', 'secunderabad'];
 
   it('does not count "Navi Mumbai" as Mumbai', () => {
     expect(localityMentionsCity('Vashi, Navi Mumbai', 'Mumbai', known)).toBe(false);
     expect(localityMentionsCity('Mumbai (Bombay)', 'Mumbai', known)).toBe(true);
   });
 
-  it('understands spacing, hyphen and alias variants', () => {
+  it('understands spacing, hyphen, alias and misspelling variants', () => {
     expect(localityMentionsCity('Navi - Mumbai', 'Navi Mumbai', known)).toBe(true);
     expect(localityMentionsCity('Turbhe, New Mumbai', 'Navi Mumbai', known)).toBe(true);
     expect(localityMentionsCity('New Delhi', 'Delhi', known)).toBe(true);
+    expect(localityMentionsCity('Banglore', 'Bengaluru', known)).toBe(true);
   });
 
-  it('recognises other known cities, but not neighbourhoods', () => {
-    expect(localityMentionsOtherCity('Pimpri-Chinchwad', 'Pune', known)).toBe(true);
-    expect(localityMentionsOtherCity('Thane West', 'Navi Mumbai', known)).toBe(true);
+  it('counts metro-area satellites as part of the city', () => {
+    expect(localityMentionsCity('Pimpri-Chinchwad', 'Pune', known)).toBe(true);
+    expect(localityMentionsCity('Secunderabad', 'Hyderabad', known)).toBe(true);
+    expect(localityMentionsOtherCity('Pimpri-Chinchwad', 'Pune', known)).toBe(false);
+  });
+
+  it('lets a saved satellite city keep its own companies', () => {
+    const saved = ['Pimpri-Chinchwad'];
+    expect(localityMentionsCity('Pimpri-Chinchwad', 'Pune', known, saved)).toBe(false);
+    expect(localityMentionsOtherCity('Pimpri-Chinchwad', 'Pune', known, saved)).toBe(true);
+  });
+
+  it('only treats a locality as another city on a confident match', () => {
+    expect(localityMentionsOtherCity('Thane West, Maharashtra 400601', 'Navi Mumbai', known)).toBe(true);
+    expect(localityMentionsOtherCity('Kalyan', 'Mumbai', known)).toBe(true);
+    expect(localityMentionsOtherCity('Kalyan Nagar', 'Bengaluru', known)).toBe(false);
     expect(localityMentionsOtherCity('Hinjawadi', 'Pune', known)).toBe(false);
+  });
+
+  it('splits localities into clean segments', () => {
+    expect(localitySegments('Thane West, Maharashtra 400601')).toEqual(['thane']);
+    expect(localitySegments('Mumbai (Bombay)')).toEqual(['mumbai', 'bombay']);
+    expect(localitySegments('Anekal Sub-District')).toEqual(['anekal']);
   });
 });
 
@@ -57,7 +84,8 @@ describe('textMentionsCity', () => {
     expect(textMentionsCity('Mumbai, India', 'Navi Mumbai')).toBe(false);
   });
 
-  it('lists aliases longest first', () => {
-    expect(cityTerms('Pune')).toEqual(['poona', 'pune']);
+  it('includes metro-area members', () => {
+    expect(textMentionsCity('Wakad, Pimpri-Chinchwad 411057', 'Pune')).toBe(true);
+    expect(cityTerms('Pune')).toEqual(expect.arrayContaining(['pune', 'poona', 'pimpri chinchwad', 'hinjawadi']));
   });
 });
