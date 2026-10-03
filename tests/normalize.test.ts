@@ -7,6 +7,7 @@ import {
   normalizeEmail,
   normalizeWebsite,
   parseEmailList,
+  shortCompanyName,
 } from '../src/utils/normalize.js';
 
 describe('normalizeCompanyName', () => {
@@ -45,6 +46,23 @@ describe('cleanCompanyName', () => {
   it('drops listing taglines after " | "', () => {
     expect(cleanCompanyName('Exponentia.ai | Transformative AI-Tech company')).toBe('Exponentia.ai');
     expect(cleanCompanyName('Java|Android Classes')).toBe('Java|Android Classes');
+  });
+});
+
+describe('shortCompanyName', () => {
+  it.each([
+    ['Mauli Infotech - A software Company', 'Mauli Infotech'],
+    ['Grras Solutions Pvt. Ltd.', 'Grras Solutions'],
+    ['Bluebenz Digitizations Private Limited', 'Bluebenz Digitizations'],
+    ['Intermind Digital Solutions LLP - Digital Marketing Agency', 'Intermind Digital Solutions'],
+    ['Acme Technologies (OPC) Private Limited', 'Acme Technologies'],
+    ['ABC Co. Ltd.', 'ABC'],
+    ['COPA-DATA India', 'COPA-DATA India'],
+    ['Thob.studio', 'Thob.studio'],
+    ['Marco Systems', 'Marco Systems'],
+    ['LLP', 'LLP'],
+  ])('%s -> %s', (raw, expected) => {
+    expect(shortCompanyName(raw)).toBe(expected);
   });
 });
 

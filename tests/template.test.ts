@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import { firstNameFor, templateValues } from '../src/services/composer.js';
+import { loadTemplate, parseTemplate, renderTemplate, TEMPLATE_NAMES, TemplateError, textToHtml } from '../src/services/template.js';
+
+const values = { firstName: 'Priya', company: 'Acme', personalizedLine: 'Noticed Acme builds fleet software.', senderName: 'Vedant' };
+
+describe('parseTemplate', () => {
+  it('splits off the subject line, ignoring a BOM, CRLF and blank lines before it', () => {
+    const t = parseTemplate('initial', '﻿\r\nSubject: Hello {{company}}\r\n\r\nHi {{firstName}},\r\nBody\r\n');
+    expect(t).toEqual({ name: 'initial', subject: 'Hello {{company}}', body: 'Hi {{firstName}},\nBody' });
+  });
+
+  it('requires a subject on the initial email and forbids one on follow-ups', () => {
+    expect(() => parseTemplate('initial', 'Hi there')).toThrow(/must start with a "Subject: ..." line/);
+    expect(() => parseTemplate('followup1', 'Subject: Bump\n\nHi')).toThrow(/remove its Subject line/);
+    expect(() => parseTemplate('followup2', '\n\n')).toThrow(/has no body/);
+  });
+});
+
+describe('renderTemplate', () => {
+  const template = parseTemplate('initial', 'Subject: Internship at {{ company }}\n\nHi {{firstName}},\n\n{{personalizedLine}}\n\n{{senderName}}');
+
+  it('fills every placeholder, with or without spaces inside the braces', () => {
+    const email = renderTemplate(template, values);
+    expect(email.subject).toBe('Internship at Acme');
+    expect(email.text).toBe('Hi Priya,\n\nNoticed Acme builds fleet software.\n\nVedant');
+  });
+
+  it('fails loudly on empty values, with a hint on how to fix them', () => {
+    expect(() => renderTemplate(template, { ...values, senderName: '  ' }, { senderName: 'set SENDER_NAME in .env' })).toThrow(
+      'templates/initial.md: {{senderName}} has no value (set SENDER_NAME in .env)',
+    );
+  });
+
+  it('names unknown placeholders and lists the available ones', () => {
+    const typo = parseTemplate('initial', 'Subject: Hi\n\nHi {{firstname}}');
+    expect(() => renderTemplate(typo, values)).toThrow(/unknown placeholder \{\{firstname\}\} \(available: \{\{firstName\}\}/);
+  });
+
+  it('catches malformed placeholders and braces that came in through a value', () => {
+    const malformed = parseTemplate('initial', 'Subject: Hi\n\nHi {company} and {{first name}}');
+    expect(() => renderTemplate(malformed, values)).toThrow(TemplateError);
+    expect(() => renderTemplate(template, { ...values, personalizedLine: 'Saw {{this}}' })).toThrow(/unfilled placeholder/);
+  });
+});
+
+describe('textToHtml', () => {
+  it('escapes text, keeps paragraphs and line breaks, and links URLs', () => {
+    const out = textToHtml('Hi <Priya> & co,\nline two\n\nSee https://github.com/me.');
+    expect(out).toContain('Hi &lt;Priya&gt; &amp; co,<br>\nline two</p>');
+    expect(out).toContain('See <a href="https://github.com/me">https://github.com/me</a>.</p>');
+  });
+});
+
+describe('shipped templates', () => {
+  it.each(TEMPLATE_NAMES)('templates/%s.md renders with the standard values', async (name) => {
+    const template = await loadTemplate(name);
+    const email = renderTemplate(template, { ...values, githubUrl: 'https://github.com/me' });
+    expect(email.text).not.toMatch(/[{}]/);
+    if (name === 'initial') {
+      expect(email.subject).toBeTruthy();
+      expect(email.text.split('\n')[2]).toBe(values.personalizedLine); // the personalized line comes first
+    }
+  });
+});
+
+describe('greeting', () => {
+  it.each([
+    ['Rahul Sharma', 'Rahul'],
+    ['priya', 'Priya'],
+    ['R Sharma', null], // initial only
+    ['Grow', null], // mailbox words stored by older versions
+    ['Sales Kr', null],
+    ['Tech Team', null],
+    [null, null],
+  ])('%s -> %s', (name, expected) => {
+    expect(firstNameFor(name)).toBe(expected);
+  });
+
+  it('greets "there" when the name is unknown and uses the short company name', () => {
+    const v = templateValues({ lead: { name: 'Learning', personalizedLine: 'x' }, company: { name: 'Grras Solutions Pvt. Ltd.' } });
+    expect(v.firstName).toBe('there');
+    expect(v.company).toBe('Grras Solutions');
+  });
+});

@@ -1,0 +1,107 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { UserError } from '../utils/errors.js';
+
+export const TEMPLATE_NAMES = ['initial', 'followup1', 'followup2'] as const;
+export type TemplateName = (typeof TEMPLATE_NAMES)[number];
+
+/** templates/ at the project root, whichever directory the command runs from. */
+export const TEMPLATE_DIR = fileURLToPath(new URL('../../templates/', import.meta.url));
+
+/** A template that can't be used as written: missing subject, unknown or empty placeholder... */
+export class TemplateError extends UserError {
+  override name = 'TemplateError';
+}
+
+export interface Template {
+  name: TemplateName;
+  /** Only the initial email has one; follow-ups reply as "Re: <original subject>". */
+  subject: string | null;
+  body: string;
+}
+
+export interface RenderedTemplate {
+  subject: string | null;
+  text: string;
+  html: string;
+}
+
+const PLACEHOLDER = /\{\{\s*(\w+)\s*\}\}/g;
+const fileOf = (name: TemplateName) => `templates/${name}.md`;
+
+/** Splits off the "Subject: ..." first line and checks the template's shape. */
+export function parseTemplate(name: TemplateName, source: string): Template {
+  const lines = source.replace(/^﻿/, '').replace(/\r\n?/g, '\n').split('\n');
+  const first = lines.findIndex((line) => line.trim() !== '');
+  let subject: string | null = null;
+  if (first >= 0 && /^subject\s*:/i.test(lines[first]!.trim())) {
+    subject = lines[first]!.trim().replace(/^subject\s*:\s*/i, '');
+    lines.splice(0, first + 1);
+  }
+  const body = lines.join('\n').trim();
+
+  if (name === 'initial' && !subject) throw new TemplateError(`${fileOf(name)} must start with a "Subject: ..." line`);
+  if (name !== 'initial' && subject !== null) {
+    throw new TemplateError(`${fileOf(name)}: follow-ups reply in the same thread as "Re: <original subject>", so remove its Subject line`);
+  }
+  if (!body) throw new TemplateError(`${fileOf(name)} has no body`);
+  return { name, subject, body };
+}
+
+export async function loadTemplate(name: TemplateName): Promise<Template> {
+  let source: string;
+  try {
+    source = await readFile(join(TEMPLATE_DIR, `${name}.md`), 'utf8');
+  } catch {
+    throw new TemplateError(`${fileOf(name)} is missing`);
+  }
+  return parseTemplate(name, source);
+}
+
+/**
+ * Fills {{placeholders}}. Fails loudly instead of sending a broken email: an unknown placeholder, an
+ * empty value (with `hints` saying how to fix it) or leftover braces all throw a TemplateError.
+ */
+export function renderTemplate(
+  template: Template,
+  values: Readonly<Record<string, string | null | undefined>>,
+  hints: Readonly<Record<string, string>> = {},
+): RenderedTemplate {
+  const problems = new Set<string>();
+  const fill = (text: string) =>
+    text.replace(PLACEHOLDER, (_match, key: string) => {
+      if (!(key in values)) {
+        problems.add(`unknown placeholder {{${key}}} (available: ${Object.keys(values).map((k) => `{{${k}}}`).join(', ')})`);
+        return '';
+      }
+      const value = values[key]?.trim();
+      if (!value) problems.add(`{{${key}}} has no value${hints[key] ? ` (${hints[key]})` : ''}`);
+      return value ?? '';
+    });
+
+  const subject = template.subject === null ? null : fill(template.subject);
+  const text = fill(template.body);
+  if (problems.size > 0) throw new TemplateError(`${fileOf(template.name)}: ${[...problems].join('; ')}`);
+
+  // Braces left after filling are a typo ("{{first name}}", "{company}") or came in through a value.
+  const leftover = `${subject ?? ''}\n${text}`.match(/\{\{[^}]*\}?\}?|\{[A-Za-z_]+\}/);
+  if (leftover) throw new TemplateError(`${fileOf(template.name)}: unfilled placeholder "${leftover[0]}"`);
+  return { subject, text, html: textToHtml(text) };
+}
+
+const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]!);
+
+/** Escaped text with http(s) URLs turned into links (trailing punctuation stays outside the link). */
+function linkify(escaped: string): string {
+  return escaped.replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, (url) => `<a href="${url}">${url}</a>`);
+}
+
+/** The simple HTML alternative of a plain-text email: paragraphs, line breaks and clickable links. */
+export function textToHtml(text: string): string {
+  const paragraphs = text
+    .split(/\n{2,}/)
+    .map((p) => `<p style="margin:0 0 12px">${linkify(escapeHtml(p.trim())).replace(/\n/g, '<br>\n')}</p>`);
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">\n${paragraphs.join('\n')}\n</div>`;
+}
