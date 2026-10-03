@@ -76,17 +76,27 @@ already known. Re-running discovery is safe: existing companies only get their e
 | Source | Needs | What it does |
 |---|---|---|
 | `overpass` | nothing | OpenStreetMap via the Overpass API, inside the city's bounding box. Finds places whose name matches the keyword list, or tagged `office=it/company/software/telecommunication` or `craft=software`. One query per 10 s. Retries move to a mirror when the main server is busy. |
-| `geoapify` | `GEOAPIFY_API_KEY` | Geoapify Places (office and commercial-building categories) within `radiusKm` of the city center. Only names matching the keywords are kept. Free plan: 3,000 credits/day; one city costs at most 250. |
-| `foursquare` | `FOURSQUARE_API_KEY` | Foursquare Places search for "software company", "web development", "IT services" and "app development" near the city center. Keeps keyword names and software/IT categories, and drops retail-only places. Uses the 2025+ API, so the key must be a **service key**. |
+| `overture` | nothing | [Overture Maps](https://overturemaps.org) Places: open business listings from Meta, Microsoft, AWS, TomTom and others. This is the largest source by far. DuckDB reads the latest release straight from its public S3 bucket, fetching only the data around the city, in about 20 s. Keeps software/IT/web-design categories, plus keyword-named offices. Searches the city box widened to `radiusKm`. |
+| `geoapify` | `GEOAPIFY_API_KEY` | Geoapify Places (office and commercial-building categories) within `radiusKm` of the city center. IT and company offices are kept; other categories need a keyword name. Mostly OSM data, so it adds little on top of `overpass` + `overture`. It is slow (10–45 s per page). Free plan: 3,000 credits/day; one city costs at most 100. |
+| `foursquare` | `FOURSQUARE_API_KEY` | Foursquare Places in the Software Company, IT Service, Technology Business, Tech Startup and Website Designer categories, plus searches for "software company", "web development", "IT services" and "app development". Chains are excluded, as are repair shops and retail. About 10 API calls per city. Uses the 2025+ API, so the key must be a **service key**. |
 | `mca` | `--file` | A "Company Master Data" CSV you download from [data.gov.in](https://data.gov.in). Keeps active companies with keyword names, registered in the last 8 years, whose registered address mentions a saved city. Old city names such as Bangalore and Bombay are understood. Both known header styles are supported. |
 | `github` | `GITHUB_TOKEN` | GitHub organizations whose profile location is the city. Requires a website, skips student clubs, colleges and communities, and stores the org's top repo languages and public email. |
 
 Sources without their key are skipped with a log line. A failing source doesn't stop the others.
 
+For a sense of scale, Navi Mumbai yielded `overpass` 8, `overture` 1,004, `foursquare` 66 and
+`geoapify` 13 new companies. About 80% had a website and 58% an email.
+
+`radiusKm` (default 15) decides how far around the center the radius-based sources look. It is set with
+`city:add --radius`. Around a city that sits inside a bigger metro (like Navi Mumbai next to Mumbai), the
+area includes neighbouring suburbs.
+
 **Getting keys (all optional, all free tiers):**
 [Geoapify](https://myprojects.geoapify.com) API key ·
 [Foursquare](https://foursquare.com/developers) service API key ·
-GitHub [personal access token](https://github.com/settings/tokens) (no scopes needed: it only reads public data).
+GitHub token: github.com → Settings → Developer settings → Personal access tokens → **Fine-grained
+tokens** → Generate new token. Pick any name and expiry, and leave repository access on "Public
+repositories (read-only)" with no extra permissions. It only reads public org profiles.
 
 **MCA data:** on data.gov.in, search for "Company Master Data" and download the CSV for your state.
 Save it in `data/`, which is git-ignored, and run it with `--source mca --file`. The file is
@@ -104,7 +114,7 @@ values are never overwritten.
 
 Most of these live in [`src/config/keywords.ts`](src/config/keywords.ts), so you can tune them:
 
-- **Not employers:** shops (computer and printer-ink shops are often called "...Infotech"), bus stops,
+- **Not employers:** shops and repair counters (computer, laptop and printer-ink shops are often called "...Infotech"), bus stops,
   roads, IT parks ("Rajiv Gandhi Infotech Park"), building wings and tech-city complexes ("A Wing,
   Technocity"), telephone exchanges, campuses, colleges and training institutes.
 - **Large companies:** an editable domain list (TCS, Infosys, IBM, Accenture...). Places with no
@@ -150,7 +160,7 @@ prisma/
 src/
   config/                env validation, targeting keywords, website host rules
   db/                    Prisma client (driver adapter: pg)
-  sources/               discovery sources: overpass, geoapify, foursquare, mca, github
+  sources/               discovery sources: overpass, overture, geoapify, foursquare, mca, github
   services/              geocoder (Nominatim), cities, companies (normalize, dedupe, merge)
   jobs/                  discover
   cli/                   interactive commands (city.ts)
