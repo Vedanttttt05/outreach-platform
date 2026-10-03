@@ -47,13 +47,14 @@ npm run db:migrate
 Nothing is seeded. Discovery only runs for cities you add, and only for the active ones.
 
 ```bash
-npm run city:add -- "Navi Mumbai"            # geocodes via OpenStreetMap Nominatim, asks before saving
-npm run city:add -- "Aurangabad, Maharashtra" # add a region to disambiguate; saved as "Aurangabad"
-npm run city:add -- "Pune" --radius 20       # how far around the center sources search (km), default 15
+npm run city:add -- "Navi Mumbai"                       # geocodes via OpenStreetMap Nominatim, asks before saving
+npm run city:add -- "Bengaluru; Hyderabad; Chennai" --yes  # several at once, no prompts
+npm run city:add -- "Aurangabad, Maharashtra"           # add a region to disambiguate; saved as "Aurangabad"
+npm run city:add -- "Pune" --radius 30                  # how far around the center sources search (km), default 25
 npm run city:list
-npm run city:disable -- "Pune"               # keep data, skip in discovery
+npm run city:disable -- "Pune; Chennai"                 # keep data, skip in discovery
 npm run city:enable -- "Pune"
-npm run city:remove -- "Pune"                # only allowed while the city has no companies
+npm run city:remove -- "Pune"                           # only allowed while the city has no companies
 ```
 
 City names are case-insensitive in every command. `city:remove` refuses when a city has companies,
@@ -61,9 +62,10 @@ so lead history (and the "never email the same person twice" guarantee) is never
 city instead.
 
 `city:add` also stores the city's **official limits** (its boundary polygon) when OpenStreetMap has
-them, for example Navi Mumbai, Thane, Bengaluru and Panvel. Some big cities (Mumbai, Pune, Nashik)
-only exist as a point in OSM, and that's fine: see [Which city a company belongs to](#which-city-a-company-belongs-to).
-Cities saved before boundaries were stored get them on their next discovery run.
+them: Bengaluru, Hyderabad, Chennai, Kolkata, Delhi, Noida, Gurugram, Navi Mumbai and Thane do. Some
+big cities (Mumbai, Pune, Ahmedabad, Jaipur, Kochi) only exist as a point in OSM, and that's fine:
+see [Which city a company belongs to](#which-city-a-company-belongs-to). Cities saved before
+boundaries were stored get them on their next discovery run.
 
 ## Discovering companies
 
@@ -91,25 +93,42 @@ Sources without their key are skipped with a log line. A failing source doesn't 
 
 ### Which city a company belongs to
 
-Sources search a generous window: the city's box widened to `radiusKm` around the center. That
-window always catches neighbouring cities (searching around Navi Mumbai finds Thane and Powai), so
-each place is then checked against the city:
+Sources search a generous window, by default 25 km around the center. That window always catches
+neighbouring cities (searching around Navi Mumbai finds Thane and Powai), so each place is checked
+against the city, and the company stores its real locality ("Pimpri-Chinchwad" for a Pune company):
 
 1. Inside this city's official limits → **kept**. Inside another saved city's limits → left for that city.
-2. Its address locality names this city → **kept**. This covers places just outside the limits that
-   people still call the city, such as Kharghar listings that say "Navi Mumbai".
-3. Outside this city's limits (when it has limits) → left out.
-4. Its locality names a different known city ("Thane", "Pimpri-Chinchwad") → left out.
-5. Otherwise (no locality, or just a neighbourhood like "Hinjawadi") → kept if inside the city's box.
+2. Its address locality names this city, an alias/misspelling ("Banglore"), or a satellite in its
+   **metro area** → **kept**. Pune includes Pimpri-Chinchwad and Hinjawadi, Hyderabad includes
+   Secunderabad, Kolkata includes Salt Lake, New Town and Howrah, Chandigarh includes Mohali and
+   Panchkula, Ahmedabad includes Gandhinagar, Noida includes Greater Noida, and Navi Mumbai includes
+   Kharghar, Ulwe and Taloja.
+3. Its locality is another city (about 170 Indian cities are known, plus your saved ones) → left out.
+   Only whole names count, so Bengaluru's "Kalyan Nagar" is not the city of Kalyan.
+4. Otherwise the locality is just a neighbourhood or missing. Cities with official limits keep
+   neighbourhood listings up to 5 km outside them (Electronic City, Siruseri). Cities without limits
+   keep anything inside their box.
 
-"Navi Mumbai" never counts as Mumbai, and "New Delhi" does count as Delhi. Known cities and aliases
-are in [`src/config/keywords.ts`](src/config/keywords.ts) (`KNOWN_CITY_NAMES`, `CITY_ALIASES`). Add a
-neighbouring city there, or save it with `city:add`, to keep it separate. The `outside` column of the
-discover summary counts places left out by this check. Registry (MCA) and GitHub results have their
-own address and location rules.
+"Navi Mumbai" never counts as Mumbai, and "New Delhi" counts as Delhi. To treat a satellite as its
+own city, save it with `city:add` ("Pimpri-Chinchwad"). It then keeps its companies, and Pune no
+longer includes them. Everything is editable in [`src/config/keywords.ts`](src/config/keywords.ts):
+`METRO_AREAS`, `CITY_ALIASES`, `KNOWN_CITY_NAMES` and `CITY_FRINGE_KM`. The `outside` column of the
+discover summary counts places left out by this check. Registry (MCA) and GitHub results are
+matched by their address and location text, with the same aliases and metro areas.
 
-For example, searching around Navi Mumbai found about 1,290 places. 743 were left out as Mumbai,
-Thane and others, and 471 Navi Mumbai companies were kept (80% with a website, 56% with an email).
+A test run over six cities, with Overture alone, gave 12,588 companies in about 3 minutes:
+
+| City | Kept | Left out | Notes |
+|---|---|---|---|
+| Bengaluru | 3,604 | 14 | includes "Bangalore" and misspellings, Electronic City |
+| Chennai | 2,301 | 7 | |
+| Hyderabad | 2,190 | 2 | includes 158 in Secunderabad |
+| Pune | 2,198 | 27 | includes 284 in Pimpri-Chinchwad, 54 in Hinjawadi |
+| Mumbai | 1,871 | 785 | Thane, Navi Mumbai, Kalyan left out |
+| Navi Mumbai | 424 | 2,411 | its window overlaps most of Mumbai |
+
+That is far more than you can email at 25 a day. Scoring (next phase) is what picks the best ones,
+so it's fine to add every city you'd work in.
 
 **Getting keys (all optional, all free tiers):**
 [Geoapify](https://myprojects.geoapify.com) API key ·
