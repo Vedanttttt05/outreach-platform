@@ -7,12 +7,13 @@ discover companies → enrich (website, emails, tech stack) → score → person
   → review/approve → send → check replies → follow up → stats
 ```
 
-Built with Node.js, TypeScript, PostgreSQL and Prisma. It deliberately avoids Google APIs, Google Maps
-scraping, LinkedIn scraping and cloud LLMs. Discovery uses OpenStreetMap (plus optional free-tier APIs),
-and personalization runs on a local [Ollama](https://ollama.com) model.
+Built with Node.js, TypeScript, PostgreSQL and Prisma, with a local web UI. It deliberately avoids
+Google APIs, Google Maps scraping, LinkedIn scraping and cloud LLMs. Discovery uses OpenStreetMap and
+Overture Maps open data (plus optional free-tier APIs), and personalization runs on a local
+[Ollama](https://ollama.com) model.
 
-> **Status:** under active development. Done so far: schema, config, city management, and company
-> discovery. Enrichment, personalization, review, sending and follow-ups are next.
+> **Status:** under active development. Done so far: cities, company discovery, enrichment & scoring,
+> and the web UI. Personalization, review, sending and follow-ups are next.
 
 ## Requirements
 
@@ -41,6 +42,27 @@ Apply the migrations:
 ```bash
 npm run db:migrate
 ```
+
+## Web UI
+
+```bash
+npm run ui        # then open http://localhost:3000
+```
+
+Everything below can be done from the UI:
+
+- **Overview:** totals, the pipeline with one-click Discover and Score buttons, score distribution
+  and which sources are enabled.
+- **Cities:** look up and add cities (shows whether OSM has official limits), enable or disable
+  them, and discover or score a city.
+- **Companies:** ranked by score, with filters (city, status, source, minimum score, has email) and
+  full-text search over name, domain, locality and tech. Click a company to see why it scored what
+  it did, its contacts, phone, address and homepage excerpt, or to re-score it.
+- **Jobs:** discovery and scoring run in the background with a live progress bar and activity log.
+  You can cancel a job, and see recent results.
+
+The server only listens on `127.0.0.1`, so it isn't reachable from other machines. Use `UI_PORT` in
+`.env` to change the port. The CLI commands below do the same things and are handy for scripting.
 
 ## Cities
 
@@ -166,6 +188,64 @@ Most of these live in [`src/config/keywords.ts`](src/config/keywords.ts), so you
 Emails found during discovery (OSM tags, GitHub org profiles) are stored on the company as
 `discoveredEmails`. Enrichment will filter and rank them together with the emails it crawls.
 
+## Scoring companies (enrichment)
+
+```bash
+npm run enrich                          # every company not scored yet, in active cities
+npm run enrich -- --city "Pune" --limit 100
+npm run enrich -- --force               # re-score everything (e.g. after editing keywords)
+```
+
+For each company, enrichment:
+
+1. **Finds the website.** If there isn't one, it tries `<name>.com/.in/.co.in/.tech/.io` (and the first
+   word for distinctive brands). A guess is accepted only if it returns HTTP 200 and the page names
+   the company.
+2. **Reads the site politely:** the homepage plus up to 6 useful pages (careers, services,
+   technologies, about, team, contact). It respects robots.txt, waits at least 2 s between requests
+   to the same site, uses a 10 s timeout and a descriptive User-Agent, and falls back to http:// when a
+   site's HTTPS is broken. 16 different sites are read in parallel.
+3. **Collects contacts** from mailto links, page text (including "name [at] domain [dot] com"),
+   Cloudflare-protected addresses, the directory listings, GitHub org members (with `GITHUB_TOKEN`),
+   and Hunter (with `HUNTER_API_KEY`, only for companies scoring 7+ that still lack a named contact,
+   within `HUNTER_MONTHLY_LIMIT`). No-reply, placeholder and other organisations' addresses are dropped.
+   Gmail-style addresses are kept only when the company itself published them (contact page or listing).
+   If nothing is found, `hr@`, `careers@` and `info@` are guessed, but only when the domain has a mail server.
+4. **Scores the company** (below) and keeps its best **2 contacts** as leads:
+
+   | Contact | Confidence | Examples |
+   |---|---|---|
+   | A named person, or a founder/CEO/CTO/director mailbox | HIGH | `rahul.sharma@`, GitHub/Hunter contacts, `founder@` |
+   | Hiring mailbox | MEDIUM | `hr@`, `careers@`, `jobs@` |
+   | Generic or guessed | LOW | `info@`, `contact@`, guesses |
+
+   Leads of companies scoring below `MIN_SCORE` are marked `REJECTED` (kept, not deleted).
+
+### How the score works
+
+Keywords are matched on the homepage, services/technology, about and careers pages:
+
+| Rule | Points |
+|---|---|
+| Backend tech or role (Node.js, Express.js, NestJS, Python, Django, FastAPI, Java, Spring Boot, .NET, C#, Go, Rails, Laravel, REST API, microservices, backend, full stack, PostgreSQL, MongoDB, MySQL...) | +3 |
+| App/product development (mobile apps, Android, iOS, Flutter, React Native, SaaS, custom software) | +1 |
+| Careers page mentions interns, internships, trainees or freshers | +2 |
+| A HIGH-confidence contact was found | +2 |
+| The only tech mentioned is a CMS/site builder (WordPress, Shopify, Wix, Webflow...) | −3 |
+| Marketing/SEO/social media agency with no development services | −2 |
+| Only generic or guessed emails | −3 |
+
+So the best possible score is 8. A company with backend work and a named contact scores 5 and
+qualifies with the default `MIN_SCORE=5`. One whose only email is `info@` scores 0–1, even if it's a
+real software company: with only a generic inbox, the email is unlikely to reach a decision maker. Tune the
+points in `SCORE_POINTS` and the keyword lists in [`src/config/keywords.ts`](src/config/keywords.ts),
+and `MIN_SCORE` in `.env`. The UI's score distribution helps pick a threshold. Every company's
+breakdown ("+3 Backend tech: Node.js, PostgreSQL...") is stored and shown in the UI.
+
+Words that are also plain English only count in unambiguous forms: "Node.js" not "node", "Express.js"
+not "express", "Spring Boot" not "spring", "MEAN stack" not "mean", and "Go" only inside a list such as
+"Node.js, Go, Python".
+
 ## Configuration
 
 All configuration comes from `.env` and is validated on startup with zod. Invalid values stop the command
@@ -184,6 +264,7 @@ Set `LOG_LEVEL=debug` for more detail.
 ## Development
 
 ```bash
+npm run ui                                  # web UI on http://localhost:3000
 npm test                                    # vitest unit tests
 npm run typecheck
 npm run db:migrate:dev -- --name <change>   # after editing prisma/schema.prisma
@@ -200,9 +281,13 @@ src/
   config/                env validation, targeting keywords, website host rules
   db/                    Prisma client (driver adapter: pg)
   sources/               discovery sources: overpass, overture, geoapify, foursquare, mca, github
-  services/              geocoder (Nominatim), cities, companies (normalize, dedupe, merge)
-  jobs/                  discover
+  services/              geocoder, cities, city membership, companies (dedupe/merge), crawler,
+                         email extraction & classification, scorer, website resolver, enrichment,
+                         Hunter/GitHub contacts, quota
+  jobs/                  discover, enrich
+  server/                web UI API (Fastify) and background job runner
   cli/                   interactive commands (city.ts)
   utils/                 logger, HTTP, retry/backoff, rate limiter, normalization, city matching, lifecycle
+public/                  web UI (plain HTML/CSS/JS modules, no build step)
 tests/                   vitest unit tests
 ```
