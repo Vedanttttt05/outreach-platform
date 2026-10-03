@@ -528,9 +528,13 @@ export const GENERIC_MAILBOXES: readonly string[] = [
   'domains', 'erp', 'crm', 'accounting', 'tally', 'gst', 'tax', 'audit', 'welcome', 'namaste', 'greetings',
 ];
 
-/** Words that mark an email local part as a business name rather than a person ("acme.infotech@gmail.com"). */
+/**
+ * Words that mark an email local part as a business name rather than a person ("acme.infotech@gmail.com").
+ * Matched anywhere in the local part, so nothing here may occur inside common first names: "it" (Amit,
+ * Rohit), "hub" (Shubham), "net" (Janet) and "lab" (Gulab) are only caught as whole words, via the mailbox lists.
+ */
 export const BUSINESS_WORDS_REGEX =
-  /solution|tech|info|digital|web|soft|system|service|india|global|group|studio|lab|media|consult|enterprise|agency|creative|design|develop|it$|^it|corp|pvt|ltd|llp|company|official|works|hub|world|net/i;
+  /solution|tech|info|digital|web|soft|system|service|india|global|group|studio|media|consult|enterprise|agency|creative|design|develop|corp|pvt|ltd|llp|company|official|works|world/i;
 
 /** Points per scoring rule (see services/scorer.ts). Tune these, and MIN_SCORE in .env, to taste. */
 export const SCORE_POINTS = {

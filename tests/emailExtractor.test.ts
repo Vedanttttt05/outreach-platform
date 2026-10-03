@@ -84,6 +84,11 @@ describe('classifyEmail', () => {
   it.each([
     ['rahul.sharma@acme.in', 'HIGH', 'person', 'Rahul Sharma'],
     ['priya@acme.in', 'HIGH', 'person', 'Priya'],
+    // Common names that contain business-ish fragments ("it", "hub")
+    ['amit@acme.in', 'HIGH', 'person', 'Amit'],
+    ['rohit.patil@acme.in', 'HIGH', 'person', 'Rohit Patil'],
+    ['shubham@acme.in', 'HIGH', 'person', 'Shubham'],
+    ['acme.it@gmail.com', 'LOW', 'generic', null],
     ['ceo@acme.in', 'HIGH', 'leader', null],
     ['hr@acme.in', 'MEDIUM', 'hiring', null],
     ['careers.india@acme.in', 'MEDIUM', 'hiring', null],
