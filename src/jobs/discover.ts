@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { prisma, type City } from '../db/client.js';
-import { getActiveCities, getCityOrThrow } from '../services/cities.js';
+import { findCityByName, getActiveCities } from '../services/cities.js';
 import { upsertCompany } from '../services/companies.js';
 import { createSources, isSourceName, SOURCE_NAMES, type Source, type SourceName } from '../sources/index.js';
 import { errorMessage, UserError } from '../utils/errors.js';
@@ -34,7 +34,10 @@ export interface DiscoverResult {
 
 async function resolveCities(cityName: string | undefined): Promise<City[]> {
   if (cityName) {
-    const city = await getCityOrThrow(cityName);
+    const city = await findCityByName(cityName);
+    if (!city) {
+      throw new UserError(`"${cityName}" isn't a saved city yet. Add it first: npm run city:add -- "${cityName}"`);
+    }
     if (!city.active) {
       throw new UserError(`"${city.name}" is disabled. Enable it with: npm run city:enable -- "${city.name}"`);
     }
