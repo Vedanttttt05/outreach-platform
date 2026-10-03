@@ -14,6 +14,7 @@ datasource db {
 
 enum CompanySource {
   OVERPASS
+  OVERTURE
   GEOAPIFY
   FOURSQUARE
   MCA

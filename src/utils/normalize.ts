@@ -35,11 +35,12 @@ function titleCase(text: string): string {
 }
 
 /**
- * Display name: whitespace collapsed, stray separators trimmed, and ALL-CAPS registry names
+ * Display name: listing taglines dropped ("Acme | AI-first software studio"), whitespace
+ * collapsed, stray separators trimmed, and ALL-CAPS registry names
  * ("ACME IT SOLUTIONS PRIVATE LIMITED") turned into "Acme IT Solutions Private Limited".
  */
 export function cleanCompanyName(raw: string): string {
-  const name = raw
+  const name = (raw.split(/\s+\|\s+/)[0] ?? '')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^[\s,;:|-]+|[\s,;:|-]+$/g, '');

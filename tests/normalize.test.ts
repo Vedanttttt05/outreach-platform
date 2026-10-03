@@ -41,6 +41,11 @@ describe('cleanCompanyName', () => {
   it('collapses whitespace and trims stray separators', () => {
     expect(cleanCompanyName('Infinity  company Chinchwad, ')).toBe('Infinity company Chinchwad');
   });
+
+  it('drops listing taglines after " | "', () => {
+    expect(cleanCompanyName('Exponentia.ai | Transformative AI-Tech company')).toBe('Exponentia.ai');
+    expect(cleanCompanyName('Java|Android Classes')).toBe('Java|Android Classes');
+  });
 });
 
 describe('normalizeWebsite', () => {

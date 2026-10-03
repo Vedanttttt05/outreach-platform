@@ -68,6 +68,16 @@ const NON_COMPANY_NAME_PATTERNS: readonly string[] = [
   'academy',
   'classes',
   'coaching',
+  'school',
+  // Hardware shops and repair counters, often listed as "IT services"
+  'repair',
+  'laptops?',
+  'computers',
+  'mobiles',
+  String.raw`(?:service|relationship) cent(?:er|re)`,
+  'customer care',
+  String.raw`(?:internet|cyber) cafe`,
+  'insurance',
 ];
 
 export const NON_COMPANY_NAME_REGEX = new RegExp(`\\b(?:${NON_COMPANY_NAME_PATTERNS.join('|')})\\b`, 'i');
@@ -177,9 +187,37 @@ export const OSM_EXCLUDED_OFFICES: readonly string[] = [
   'diplomatic',
 ];
 
+// ─── Overture Maps (open places data from Meta, Microsoft, AWS, TomTom...) ──
+
+/** Places whose primary category is one of these are kept whatever their name. */
+export const OVERTURE_CATEGORIES: readonly string[] = [
+  'software_development',
+  'information_technology_company',
+  'web_designer',
+  'it_consultant',
+  'it_service_and_computer_repair',
+];
+
+/**
+ * Keyword-named places ("Acme Infotech") in other categories are kept only when they're an
+ * office or service business, not a computer shop, coaching class or event planner.
+ */
+export const OVERTURE_OFFICE_BASIC_CATEGORIES: readonly string[] = [
+  'technical_service',
+  'corporate_or_business_office',
+  'professional_service',
+  'b2b_office_and_professional_service',
+  'b2b_service',
+  'b2b_science_and_technology_service',
+  'design_service',
+];
+
+/** Overture's 0-1 confidence that a place exists; near-zero scores are mostly stale listings. */
+export const OVERTURE_MIN_CONFIDENCE = 0.1;
+
 // ─── Geoapify ───────────────────────────────────────────────────────────────
 
-/** Billed per result (1 credit / 20 places), so keep this list focused. Names are regex-filtered after. */
+/** Billed per result (1 credit / 20 places), so keep this list focused. */
 export const GEOAPIFY_CATEGORIES: readonly string[] = [
   'office.it',
   'office.company',
@@ -188,6 +226,9 @@ export const GEOAPIFY_CATEGORIES: readonly string[] = [
   'building.office',
   'building.commercial',
 ];
+
+/** Like OSM_OFFICE_VALUES: places in these categories are kept whatever their name. */
+export const GEOAPIFY_COMPANY_CATEGORIES: readonly string[] = ['office.it', 'office.company', 'office.telecommunication'];
 
 // ─── Foursquare ─────────────────────────────────────────────────────────────
 
@@ -198,9 +239,18 @@ export const FOURSQUARE_QUERIES: readonly string[] = [
   'app development',
 ];
 
+/** Category IDs from Foursquare's 2025 taxonomy, searched within the city radius (chains excluded). */
+export const FOURSQUARE_CATEGORY_IDS: Readonly<Record<string, string>> = {
+  'Software Company': '63be6904847c3692a84b9b91',
+  'IT Service': '52f2ab2ebcbc57f1066b8b36',
+  'Technology Business': '63be6904847c3692a84b9b90',
+  'Tech Startup': '4bf58dd8d48988d125941735',
+  'Website Designer': '63be6904847c3692a84b9b92',
+};
+
 /** A result is kept if its name matches the keywords or one of its categories matches this. */
 export const FOURSQUARE_RELEVANT_CATEGORY_REGEX =
-  /software|technology business|tech startup|it services|information technology|web (?:design|develop)|app develop|computer programming|internet service/i;
+  /software|technology business|tech startup|it services?|information technology|web(?:site)? (?:design|develop)|app develop|computer programming/i;
 
 /** Results whose categories are all retail (computer shops etc.) are dropped even if the name matches. */
 export const RETAIL_CATEGORY_REGEX = /\b(?:store|shop|retail|repair|reseller|mall)\b/i;
