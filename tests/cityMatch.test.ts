@@ -71,6 +71,12 @@ describe('locality matching', () => {
     expect(localityMentionsOtherCity('Hinjawadi', 'Pune', known)).toBe(false);
   });
 
+  it('ignores diacritics in romanized names', () => {
+    expect(localityMentionsOtherCity('Thāne', 'Mumbai', known)).toBe(true);
+    expect(localityMentionsCity('Puṇe, Mahārāshtra', 'Pune', known)).toBe(true);
+    expect(localitySegments('Thāne 400706, Mahārāshtra')).toEqual(['thane']);
+  });
+
   it('splits localities into clean segments', () => {
     expect(localitySegments('Thane West, Maharashtra 400601')).toEqual(['thane']);
     expect(localitySegments('Mumbai (Bombay)')).toEqual(['mumbai', 'bombay']);

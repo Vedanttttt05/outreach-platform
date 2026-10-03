@@ -14,6 +14,9 @@ export interface CityTerm {
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** "Thāne, Mahārāshtra" -> "Thane, Maharashtra" (some listings romanize with diacritics). */
+const foldDiacritics = (text: string): string => text.normalize('NFKD').replace(/\p{M}/gu, '');
+
 /** Lowercase, hyphens and repeated spaces collapsed: "Pimpri-Chinchwad" -> "pimpri chinchwad". */
 export const normalizeCityName = (name: string): string =>
   name
@@ -57,7 +60,8 @@ function termRegex(term: string, flags = 'iu'): RegExp {
 
 /** Whether `text` mentions the city (own name, alias or metro member) as a whole word. */
 export function textMentionsCity(text: string, cityName: string): boolean {
-  return cityTerms(cityName).some((term) => termRegex(term).test(text));
+  const folded = foldDiacritics(text);
+  return cityTerms(cityName).some((term) => termRegex(term).test(folded));
 }
 
 /**
@@ -65,7 +69,8 @@ export function textMentionsCity(text: string, cityName: string): boolean {
  * metro-member match ("Gandhinagar" goes to Gandhinagar if saved, else to Ahmedabad), then the
  * longest match wins ("Navi Mumbai" over "Mumbai").
  */
-export function findCityInText<T extends NamedCity>(text: string, cities: readonly T[]): T | null {
+export function findCityInText<T extends NamedCity>(rawText: string, cities: readonly T[]): T | null {
+  const text = foldDiacritics(rawText);
   const names = cities.map((c) => c.name);
   let best: T | null = null;
   let bestScore = 0;
@@ -95,7 +100,7 @@ const LOCALITY_NOISE_REGEX = new RegExp(`\\b(?:${LOCALITY_NOISE.map(escapeRegExp
 
 /** "Thane West, Maharashtra 400601" -> ["thane"]; "Mumbai (Bombay)" -> ["mumbai", "bombay"]. */
 export function localitySegments(locality: string): string[] {
-  return locality
+  return foldDiacritics(locality)
     .toLowerCase()
     .split(/[,;()/|]+/)
     .map((segment) =>
@@ -116,7 +121,8 @@ export function localitySegments(locality: string): string[] {
  */
 function localityIs(locality: string, terms: readonly string[]): boolean {
   const segments = new Set(localitySegments(locality));
-  return terms.some((term) => segments.has(term) || (term.includes(' ') && termRegex(term).test(locality)));
+  const folded = foldDiacritics(locality);
+  return terms.some((term) => segments.has(term) || (term.includes(' ') && termRegex(term).test(folded)));
 }
 
 /** Removes mentions of other cities whose names contain one of this city's ("Navi Mumbai" for Mumbai). */
@@ -140,7 +146,7 @@ export function localityMentionsCity(
   savedCityNames: readonly string[] = [],
 ): boolean {
   const terms = cityTermList(cityName, savedCityNames).map((t) => t.term);
-  const masked = maskContainingNames(locality, terms, otherCityNames);
+  const masked = maskContainingNames(foldDiacritics(locality), terms, otherCityNames);
   return terms.some((term) => termRegex(term).test(masked));
 }
 
