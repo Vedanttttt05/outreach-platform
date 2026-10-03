@@ -3,8 +3,18 @@ import { env } from '../config/env.js';
 import { PrismaClient } from '../generated/prisma/client.js';
 import { onShutdown } from '../utils/lifecycle.js';
 
+/**
+ * node-postgres treats sslmode=prefer/require/verify-ca as verify-full and prints a deprecation
+ * warning on every run. Hosted Postgres URLs (Neon, Supabase...) ship with sslmode=require, so
+ * spell out the behavior the driver already applies. Only the driver sees this; the Prisma CLI
+ * keeps reading DATABASE_URL unchanged.
+ */
+export function driverConnectionString(url: string): string {
+  return url.replace(/([?&]sslmode=)(?:prefer|require|verify-ca)(?=&|#|$)/i, '$1verify-full');
+}
+
 export const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: env.DATABASE_URL }),
+  adapter: new PrismaPg({ connectionString: driverConnectionString(env.DATABASE_URL) }),
 });
 
 onShutdown(() => prisma.$disconnect());
