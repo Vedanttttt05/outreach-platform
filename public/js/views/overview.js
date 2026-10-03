@@ -69,8 +69,14 @@ export async function render(root) {
             </div>
           </div>
           <div class="step">
-            <div><div class="title">4. Review & send</div><div class="muted small">Personalized lines, approval and sending come next. ${config.dryRun ? 'DRY_RUN is on.' : ''}</div></div>
-            <a class="btn" href="#/companies?status=qualified">See qualified</a>
+            <div><div class="title">4. Review</div><div class="muted small">${data.review.toReview > 0
+              ? `${fmt.number(data.review.toReview)} emails to review${data.review.withoutLine > 0 ? `, ${fmt.number(data.review.withoutLine)} still without an opening line` : ''}. ${fmt.number(data.review.ready)} approved.`
+              : `${fmt.number(data.review.ready)} approved; nothing waiting for review.`}</div></div>
+            <a class="btn ${data.review.toReview > 0 ? 'btn-primary' : ''}" href="#/review">Review</a>
+          </div>
+          <div class="step">
+            <div><div class="title">5. Send</div><div class="muted small">Sending, follow-ups and reply tracking come in the next phase. ${config.dryRun ? 'DRY_RUN is on.' : ''}</div></div>
+            <a class="btn" href="#/review?view=ready">Approved</a>
           </div>
         </div>
       </div>

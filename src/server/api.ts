@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import { prisma, type Prisma } from '../db/client.js';
 import { discover, type DiscoverResult } from '../jobs/discover.js';
 import { enrich, type EnrichSummary } from '../jobs/enrich.js';
+import { personalize, type PersonalizeSummary } from '../jobs/personalize.js';
 import {
   assertCityRemovable,
   canonicalCityName,
@@ -13,8 +14,21 @@ import {
   findCityByName,
   removeCity,
 } from '../services/cities.js';
+import { firstNameFor, GREETING_FALLBACK, sendingSetupIssues } from '../services/composer.js';
 import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
+import { ollamaStatus } from '../services/ollama.js';
 import { quotaUsed } from '../services/quota.js';
+import {
+  approveAll,
+  editLead,
+  LEAD_COMPANY_SELECT,
+  LEAD_ORDER,
+  leadWhere,
+  previewEmail,
+  reviewCounts,
+  setLeadStatus,
+} from '../services/review.js';
+import { loadTemplate } from '../services/template.js';
 import { isSourceName, SOURCE_NAMES } from '../sources/index.js';
 import { UserError } from '../utils/errors.js';
 import { parseBoundary } from '../utils/geo.js';
@@ -54,7 +68,29 @@ const jobBody = z.discriminatedUnion('type', [
     force: z.boolean().optional(),
     companyId: z.number().int().positive().optional(),
   }),
+  z.object({
+    type: z.literal('personalize'),
+    city: z.string().trim().min(1).optional(),
+    limit: z.number().int().positive().optional(),
+    redoFallback: z.boolean().optional(),
+  }),
 ]);
+
+const leadQuery = z.object({
+  view: z.enum(['review', 'ready', 'rejected']).default('review'),
+  city: z.coerce.number().int().positive().optional(),
+  minScore: z.coerce.number().int().optional(),
+  q: z.string().trim().optional(),
+  lineSource: z.enum(['OLLAMA', 'FALLBACK', 'MANUAL', 'NONE']).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+const leadPatch = z.object({
+  personalizedLine: z.string().max(600).nullable().optional(),
+  name: z.string().max(120).nullable().optional(),
+  status: z.enum(['READY', 'NEW', 'REJECTED']).optional(),
+});
 
 /** Per-city counts in one round trip each. */
 async function cityStats() {
@@ -130,12 +166,13 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
   });
 
   app.get('/api/overview', async () => {
-    const [cities, leadsByStatus, scores, hunterUsed] = await Promise.all([
+    const [cities, leadsByStatus, scores, hunterUsed, review] = await Promise.all([
       cityStats(),
       prisma.lead.groupBy({ by: ['status'], _count: true }),
       prisma.$queryRaw<Array<{ score: number; count: number }>>`
         SELECT score, count(*)::int AS count FROM "Company" WHERE "enrichedAt" IS NOT NULL GROUP BY score ORDER BY score`,
       quotaUsed('hunter'),
+      reviewCounts(),
     ]);
     const sum = (key: 'companies' | 'enriched' | 'qualified' | 'leads') => cities.reduce((s, c) => s + c[key], 0);
     return {
@@ -162,6 +199,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         leads: sum('leads'),
       },
       leadsByStatus: Object.fromEntries(leadsByStatus.map((row) => [row.status, row._count])),
+      review,
       scoreDistribution: scores,
       cities,
     };
@@ -272,6 +310,77 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     return { ...company, city: company.city?.name ?? null, minScore: env.MIN_SCORE };
   });
 
+  // ─── Review ───────────────────────────────────────────────────────────────
+
+  app.get('/api/review/status', async (request) => {
+    const { city } = z.object({ city: z.coerce.number().int().positive().optional() }).parse(request.query);
+    const [counts, ollama, templateError] = await Promise.all([
+      reviewCounts(city),
+      ollamaStatus(),
+      loadTemplate('initial').then(
+        () => null,
+        (error: Error) => error.message,
+      ),
+    ]);
+    return {
+      counts,
+      ollama,
+      templateError,
+      setupIssues: sendingSetupIssues(),
+      minScore: env.MIN_SCORE,
+      autoApproveMinScore: env.AUTO_APPROVE_MIN_SCORE ?? null,
+      dryRun: env.DRY_RUN,
+    };
+  });
+
+  app.get('/api/leads', async (request) => {
+    const q = leadQuery.parse(request.query);
+    const where = leadWhere(q);
+    const [total, rows] = await Promise.all([
+      prisma.lead.count({ where }),
+      prisma.lead.findMany({
+        where,
+        orderBy: LEAD_ORDER,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { company: { select: LEAD_COMPANY_SELECT } },
+      }),
+    ]);
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      minScore: env.MIN_SCORE,
+      items: rows.map(({ company, ...lead }) => ({
+        ...lead,
+        greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK,
+        company: company && { ...company, city: company.city?.name ?? null },
+      })),
+    };
+  });
+
+  app.patch('/api/leads/:id', async (request) => {
+    const { id } = idParam.parse(request.params);
+    const patch = leadPatch.parse(request.body);
+    if (patch.personalizedLine !== undefined || patch.name !== undefined) {
+      await editLead(id, { personalizedLine: patch.personalizedLine, name: patch.name });
+    }
+    const lead = patch.status ? await setLeadStatus(id, patch.status) : await prisma.lead.findUniqueOrThrow({ where: { id } });
+    return { ...lead, greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK };
+  });
+
+  app.post('/api/leads/approve-all', async (request) => {
+    const body = z
+      .object({ minScore: z.number().int(), city: z.number().int().positive().optional() })
+      .parse(request.body);
+    return { approved: await approveAll(body.minScore, body.city) };
+  });
+
+  app.get('/api/leads/:id/preview', async (request) => {
+    const { id } = idParam.parse(request.params);
+    return previewEmail(id);
+  });
+
   // ─── Jobs ─────────────────────────────────────────────────────────────────
 
   app.get('/api/jobs', async () => jobs.list());
@@ -314,6 +423,34 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
           },
         });
         return results;
+      });
+      return reply.status(202).send(job);
+    }
+
+    if (body.type === 'personalize') {
+      const label = `Opening lines · ${body.city ?? 'all active cities'}${body.redoFallback ? ' · redo rule-based' : ''}`;
+      const job = jobs.start('personalize', label, async (ctx) => {
+        const summary: PersonalizeSummary = await personalize({
+          city: body.city,
+          limit: body.limit,
+          redoFallback: body.redoFallback,
+          signal: ctx.signal,
+          onProgress: (event) => {
+            if (event.type === 'start') {
+              ctx.progress(0, event.total);
+              ctx.log(event.ollama.problem ? `${event.ollama.problem}. Using rule-based lines.` : `Using Ollama (${event.ollama.model}).`, event.ollama.problem ? 'warn' : 'info');
+              ctx.log(event.total === 0 ? 'Every queued lead already has an opening line.' : `Writing lines for ${event.total} companies...`);
+            } else if (event.type === 'company') {
+              ctx.progress(event.done, event.total);
+              const how = event.result.source === 'OLLAMA' ? '' : ' (rule-based)';
+              ctx.log(`${event.company}${how}: ${event.result.line}`, event.result.error ? 'warn' : 'info');
+            } else {
+              ctx.progress(event.done, event.total);
+              ctx.log(`${event.company}: ${event.reason}`, 'error');
+            }
+          },
+        });
+        return summary;
       });
       return reply.status(202).send(job);
     }

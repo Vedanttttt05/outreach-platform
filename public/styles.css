@@ -600,6 +600,159 @@ th.num {
   margin-bottom: 16px;
 }
 
+.banner ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.banner-warn {
+  background: var(--mid-soft);
+  border-color: #f1d48a;
+}
+
+.banner-error {
+  background: var(--bad-soft);
+  border-color: #f5b5b5;
+}
+
+/* ─── Review ─────────────────────────────────────────────────────────────── */
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+
+.tab {
+  font: inherit;
+  font-weight: 500;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 8px 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tab.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+
+.tab .count {
+  display: inline-block;
+  min-width: 22px;
+  padding: 0 6px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: #eef0f3;
+  font-size: 11px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 14px;
+  color: var(--muted);
+}
+
+.lead-list {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.lead-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 14px 16px;
+  display: grid;
+  gap: 8px;
+  transition: opacity 0.25s, transform 0.25s;
+}
+
+.lead-card.removing {
+  opacity: 0;
+  transform: translateX(16px);
+}
+
+.lead-card header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.lead-card .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.lead-to {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.greeting {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.greeting input {
+  font: inherit;
+  width: 150px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.lead-card textarea {
+  font: inherit;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  resize: vertical;
+}
+
+.lead-card textarea:focus,
+.greeting input:focus {
+  outline: 2px solid var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.lead-card footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.line-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.email-body {
+  white-space: pre-wrap;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin: 14px 0 8px;
+  font-family: Arial, Helvetica, sans-serif;
+  line-height: 1.5;
+}
+
 /* ─── Drawer & toasts ────────────────────────────────────────────────────── */
 
 .drawer-backdrop {

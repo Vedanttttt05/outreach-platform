@@ -8,6 +8,10 @@ function summary(job) {
     const created = r.reduce((sum, row) => sum + row.created, 0);
     return `${fmt.number(created)} new companies`;
   }
+  if (typeof r.byOllama === 'number') {
+    return `${fmt.number(r.companies)} companies: ${fmt.number(r.byOllama)} by Ollama, ${fmt.number(r.byFallback)} rule-based` +
+      (r.autoApproved ? `, ${fmt.number(r.autoApproved)} auto-approved` : '');
+  }
   if (typeof r.processed === 'number') {
     return `${fmt.number(r.processed)} scored, ${fmt.number(r.qualified)} qualified, ${fmt.number(r.leadsCreated)} contacts`;
   }
@@ -15,7 +19,7 @@ function summary(job) {
 }
 
 function currentJob(job) {
-  if (!job) return html`<div class="card"><h2>Running now</h2><p class="muted">Nothing is running. Start discovery or scoring from the Overview or Cities page.</p></div>`;
+  if (!job) return html`<div class="card"><h2>Running now</h2><p class="muted">Nothing is running. Start discovery or scoring from the Overview or Cities page, or opening lines from the Review page.</p></div>`;
   const { done, total } = job.progress;
   return html`
     <div class="card">
@@ -46,7 +50,7 @@ function history(jobs) {
 export async function render(root) {
   const { current, history: past } = await api.jobs();
   root.innerHTML = html`
-    <div class="page-header"><div><h1>Jobs</h1><p class="muted">Discovery and scoring run in the background; you can keep using the app.</p></div></div>
+    <div class="page-header"><div><h1>Jobs</h1><p class="muted">Discovery, scoring and opening lines run in the background; you can keep using the app.</p></div></div>
     <div id="current">${currentJob(current)}</div>
     <div class="card flush">
       <div class="table-wrap"><table>

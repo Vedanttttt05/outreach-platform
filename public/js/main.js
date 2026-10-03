@@ -4,8 +4,9 @@ import * as cities from './views/cities.js';
 import * as companies from './views/companies.js';
 import * as jobs from './views/jobs.js';
 import * as overview from './views/overview.js';
+import * as review from './views/review.js';
 
-const VIEWS = { '': overview, cities, companies, jobs };
+const VIEWS = { '': overview, cities, companies, review, jobs };
 const root = document.getElementById('view');
 let currentView = overview;
 
@@ -21,6 +22,9 @@ async function renderRoute() {
     link.classList.toggle('active', link.dataset.nav === (name || 'overview'));
   });
   closeDrawer();
+  // Views that attach handlers to the shared container must not keep firing on the next page.
+  root.onclick = null;
+  root.oninput = null;
   try {
     await currentView.render(root, params);
   } catch (error) {
