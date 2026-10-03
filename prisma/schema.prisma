@@ -67,6 +67,10 @@ model City {
   bboxWest         Float
   bboxNorth        Float
   bboxEast         Float
+  /// City limits as a GeoJSON Polygon/MultiPolygon from OSM, when OSM has one.
+  boundary         Json?
+  /// Half-width of the search window around the center; which city a company belongs to is
+  /// decided by its address locality and the boundary, not by this radius.
   radiusKm         Int       @default(15)
   active           Boolean   @default(true)
   lastDiscoveredAt DateTime?
@@ -84,6 +88,8 @@ model Company {
   description        String?
   address            String?
   phone              String?
+  lat                Float?
+  lng                Float?
   /// Visible homepage text captured during enrichment (truncated), used for personalization.
   homepageText       String?
   /// Null for companies imported from CSV / added manually.

@@ -12,6 +12,7 @@ import {
   setCityActive,
 } from '../services/cities.js';
 import { bboxSizeKm, geocodeCity, type GeocodeResult } from '../services/geocoder.js';
+import { boundaryPointCount, parseBoundary } from '../utils/geo.js';
 import { UserError } from '../utils/errors.js';
 import { runMain } from '../utils/lifecycle.js';
 import { logger } from '../utils/logger.js';
@@ -67,7 +68,10 @@ function describeGeocode(name: string, geo: GeocodeResult, radiusKm: number): st
     `Country:   ${geo.country ?? '-'}`,
     `Center:    ${f(geo.lat)}, ${f(geo.lng)}`,
     `BBox:      S ${f(south)}  W ${f(west)}  N ${f(north)}  E ${f(east)}  (~${widthKm.toFixed(0)} x ${heightKm.toFixed(0)} km)`,
-    `Radius:    ${radiusKm} km (used by radius-based sources)`,
+    geo.boundary
+      ? `Boundary:  OSM city limits (${boundaryPointCount(geo.boundary)} points); companies inside them belong to ${name}`
+      : `Boundary:  none in OSM; companies are matched by the city named in their address, then by the box above`,
+    `Search:    box widened to ${radiusKm} km around the center (only decides how far sources look)`,
   ].join('\n');
 }
 
@@ -108,6 +112,7 @@ async function listCities(): Promise<void> {
         state: c.state,
         country: c.country,
         active: c.active,
+        boundary: parseBoundary(c.boundary) !== null,
         radiusKm: c.radiusKm,
         companies: c._count.companies,
         lastDiscovered: c.lastDiscoveredAt,

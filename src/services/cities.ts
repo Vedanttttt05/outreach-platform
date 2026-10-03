@@ -1,6 +1,7 @@
-import { prisma, type City } from '../db/client.js';
+import { Prisma, prisma, type City } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
-import type { GeocodeResult } from './geocoder.js';
+import { parseBoundary, pointInBoundary } from '../utils/geo.js';
+import { geocodeCity, type GeocodeResult } from './geocoder.js';
 
 export const DEFAULT_RADIUS_KM = 15;
 
@@ -43,6 +44,10 @@ export function getActiveCities(): Promise<City[]> {
   return prisma.city.findMany({ where: { active: true }, orderBy: { name: 'asc' } });
 }
 
+export function getAllCities(): Promise<City[]> {
+  return prisma.city.findMany({ orderBy: { name: 'asc' } });
+}
+
 export async function createCity(name: string, geo: GeocodeResult, radiusKm = DEFAULT_RADIUS_KM): Promise<City> {
   if (await findCityByName(name)) throw new UserError(`City "${name}" already exists.`);
   return prisma.city.create({
@@ -56,7 +61,29 @@ export async function createCity(name: string, geo: GeocodeResult, radiusKm = DE
       bboxWest: geo.bbox.west,
       bboxNorth: geo.bbox.north,
       bboxEast: geo.bbox.east,
+      boundary: geo.boundary ?? Prisma.DbNull,
       radiusKm,
+    },
+  });
+}
+
+/**
+ * Fetches city limits for a city saved without them (e.g. before boundaries were stored). The
+ * boundary is only accepted if it contains the city's saved center, so a re-geocode can't swap
+ * in a different place. Returns the city unchanged when OSM has no boundary.
+ */
+export async function backfillCityBoundary(city: City): Promise<City> {
+  if (parseBoundary(city.boundary)) return city;
+  const geo = await geocodeCity([city.name, city.state, city.country].filter(Boolean).join(', '));
+  if (!geo?.boundary || !pointInBoundary(city.lat, city.lng, geo.boundary)) return city;
+  return prisma.city.update({
+    where: { id: city.id },
+    data: {
+      boundary: geo.boundary,
+      bboxSouth: geo.bbox.south,
+      bboxWest: geo.bbox.west,
+      bboxNorth: geo.bbox.north,
+      bboxEast: geo.bbox.east,
     },
   });
 }

@@ -1,0 +1,90 @@
+/** [lng, lat] as in GeoJSON. */
+type Position = [number, number];
+type Ring = Position[];
+
+export type Boundary = { type: 'Polygon'; coordinates: Ring[] } | { type: 'MultiPolygon'; coordinates: Ring[][] };
+
+export interface Area {
+  south: number;
+  west: number;
+  north: number;
+  east: number;
+}
+
+export interface CityGeometry {
+  lat: number;
+  lng: number;
+  radiusKm: number;
+  bboxSouth: number;
+  bboxWest: number;
+  bboxNorth: number;
+  bboxEast: number;
+}
+
+const KM_PER_DEG_LAT = 111.32;
+
+const isPosition = (p: unknown): p is Position =>
+  Array.isArray(p) && p.length >= 2 && typeof p[0] === 'number' && typeof p[1] === 'number';
+const isRing = (r: unknown): r is Ring => Array.isArray(r) && r.length >= 4 && r.every(isPosition);
+const isPolygon = (rings: unknown): rings is Ring[] => Array.isArray(rings) && rings.length > 0 && rings.every(isRing);
+
+/** Validates stored/remote GeoJSON; anything other than a well-formed (Multi)Polygon is null. */
+export function parseBoundary(value: unknown): Boundary | null {
+  if (!value || typeof value !== 'object') return null;
+  const { type, coordinates } = value as { type?: unknown; coordinates?: unknown };
+  if (type === 'Polygon' && isPolygon(coordinates)) return { type, coordinates };
+  if (type === 'MultiPolygon' && Array.isArray(coordinates) && coordinates.length > 0 && coordinates.every(isPolygon)) {
+    return { type, coordinates };
+  }
+  return null;
+}
+
+/** Ray casting: is the point inside this closed ring? */
+function inRing(lat: number, lng: number, ring: Ring): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i]!;
+    const [xj, yj] = ring[j]!;
+    if (yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** First ring is the outline, the rest are holes. */
+function inPolygon(lat: number, lng: number, rings: Ring[]): boolean {
+  const [outer, ...holes] = rings;
+  return outer !== undefined && inRing(lat, lng, outer) && !holes.some((hole) => inRing(lat, lng, hole));
+}
+
+export function pointInBoundary(lat: number, lng: number, boundary: Boundary): boolean {
+  return boundary.type === 'Polygon'
+    ? inPolygon(lat, lng, boundary.coordinates)
+    : boundary.coordinates.some((polygon) => inPolygon(lat, lng, polygon));
+}
+
+export function pointInArea(lat: number, lng: number, area: Area): boolean {
+  return lat >= area.south && lat <= area.north && lng >= area.west && lng <= area.east;
+}
+
+export function cityBBox(city: CityGeometry): Area {
+  return { south: city.bboxSouth, west: city.bboxWest, north: city.bboxNorth, east: city.bboxEast };
+}
+
+/**
+ * Where sources search: the city's bounding box widened to `radiusKm` around the center. Searching
+ * wide is fine because results are then kept only if they belong to the city (see cityMembership).
+ */
+export function searchArea(city: CityGeometry): Area {
+  const dLat = city.radiusKm / KM_PER_DEG_LAT;
+  const dLng = city.radiusKm / (KM_PER_DEG_LAT * Math.cos((city.lat * Math.PI) / 180));
+  return {
+    south: Math.min(city.bboxSouth, city.lat - dLat),
+    west: Math.min(city.bboxWest, city.lng - dLng),
+    north: Math.max(city.bboxNorth, city.lat + dLat),
+    east: Math.max(city.bboxEast, city.lng + dLng),
+  };
+}
+
+export function boundaryPointCount(boundary: Boundary): number {
+  return boundary.type === 'Polygon' ? boundary.coordinates.flat().length : boundary.coordinates.flat(2).length;
+}
