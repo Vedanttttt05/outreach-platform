@@ -38,7 +38,7 @@ function classifyAll(candidates: readonly EmailCandidate[], domain: string | nul
   return filterEmailCandidates(candidates, domain).map((c) => classifyEmail(c, companyName));
 }
 
-function scorePages(pages: readonly CrawledPage[], emails: readonly ClassifiedEmail[]): ScoreResult {
+function scorePages(pages: readonly CrawledPage[], emailConfidences: readonly Confidence[]): ScoreResult {
   return scoreCompany({
     text: pages
       .filter((p) => SCORED_PAGES.includes(p.kind))
@@ -48,9 +48,11 @@ function scorePages(pages: readonly CrawledPage[], emails: readonly ClassifiedEm
       .filter((p) => p.kind === 'careers')
       .map((p) => p.text)
       .join('\n'),
-    emailConfidences: emails.map((e) => e.confidence),
+    emailConfidences,
   });
 }
+
+const confidences = (emails: readonly ClassifiedEmail[]) => emails.map((e) => e.confidence);
 
 /** Sets a resolved domain only if no other company has it (the column is unique). */
 async function freeDomain(domain: string | null, companyId: number): Promise<string | null> {
@@ -89,14 +91,16 @@ export async function enrichCompany(company: Company): Promise<EnrichmentOutcome
   ];
   if (company.githubOrg) candidates.push(...(await githubMemberContacts(company.githubOrg)));
   let emails = classifyAll(candidates, domain, company.name);
-  let result = scorePages(pages, emails);
+  let result = scorePages(pages, confidences(emails));
 
-  // Hunter's free tier is tiny: spend it only on strong companies still lacking a named contact.
-  if (domain && result.score >= HUNTER_MIN_SCORE && !emails.some((e) => e.confidence === 'HIGH')) {
+  // Hunter's free tier is tiny: spend it only on companies still lacking a named contact that would
+  // score HUNTER_MIN_SCORE+ with one (a named contact is itself worth points, so compare like that).
+  const hasNamedContact = emails.some((e) => e.confidence === 'HIGH');
+  if (domain && !hasNamedContact && scorePages(pages, ['HIGH']).score >= HUNTER_MIN_SCORE) {
     const hunter = await hunterContacts(domain);
     if (hunter.length > 0) {
       emails = classifyAll([...candidates, ...hunter], domain, company.name);
-      result = scorePages(pages, emails);
+      result = scorePages(pages, confidences(emails));
     }
   }
 
@@ -104,7 +108,7 @@ export async function enrichCompany(company: Company): Promise<EnrichmentOutcome
   if (emails.length === 0 && domain && (await hasMailServer(domain))) {
     const guesses = GUESSED_MAILBOXES.map((box) => ({ email: `${box}@${domain}`, source: 'PATTERN_GUESS' as const }));
     emails = classifyAll(guesses, domain, company.name);
-    result = scorePages(pages, emails);
+    result = scorePages(pages, confidences(emails));
   }
 
   const qualified = result.score >= env.MIN_SCORE;

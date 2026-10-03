@@ -544,5 +544,8 @@ export const SCORE_POINTS = {
   trainingInstitute: -5,
 } as const;
 
-/** Hunter is only queried for companies scoring at least this (it has 25 free searches a month). */
+/**
+ * Hunter is only queried for companies that lack a named contact and would score at least this with one
+ * (it has 25 free searches a month).
+ */
 export const HUNTER_MIN_SCORE = 7;

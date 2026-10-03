@@ -208,7 +208,7 @@ For each company, enrichment:
    site's HTTPS is broken. 16 different sites are read in parallel.
 3. **Collects contacts** from mailto links, page text (including "name [at] domain [dot] com"),
    Cloudflare-protected addresses, the directory listings, GitHub org members (with `GITHUB_TOKEN`),
-   and Hunter (with `HUNTER_API_KEY`, only for companies scoring 7+ that still lack a named contact,
+   and Hunter (with `HUNTER_API_KEY`, only for companies without a named contact that would score 7+ with one,
    within `HUNTER_MONTHLY_LIMIT`). No-reply, placeholder and other organisations' addresses are dropped.
    Gmail-style addresses are kept only when the company itself published them (contact page or listing).
    If nothing is found, `hr@`, `careers@` and `info@` are guessed, but only when the domain has a mail server.

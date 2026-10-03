@@ -116,7 +116,7 @@ export async function render(root) {
           )}
         </div>
         <div>
-          <div><span class="dot ${config.hunter.enabled ? 'on' : ''}"></span><strong>Hunter</strong> <span class="muted small">— ${config.hunter.enabled ? `${config.hunter.used} of ${config.hunter.limit} searches used this month (only for companies scoring 7+)` : 'needs HUNTER_API_KEY'}</span></div>
+          <div><span class="dot ${config.hunter.enabled ? 'on' : ''}"></span><strong>Hunter</strong> <span class="muted small">— ${config.hunter.enabled ? `${config.hunter.used} of ${config.hunter.limit} searches used this month (only for strong companies without a named contact)` : 'needs HUNTER_API_KEY'}</span></div>
           <div class="muted small" style="margin-top:8px">Keys live in <code>.env</code>; restart the UI after changing them.</div>
         </div>
       </div>
