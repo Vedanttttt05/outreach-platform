@@ -372,3 +372,144 @@ export const KNOWN_CITY_NAMES: readonly string[] = [
  * (Electronic City near Bengaluru, Siruseri near Chennai) are kept within this distance.
  */
 export const CITY_FRINGE_KM = 5;
+
+// ─── Scoring (enrichment) ───────────────────────────────────────────────────
+// Matched case-insensitively over the company's homepage, services/technology, about and careers
+// pages. Several tech names are ordinary English words ("go", "express", "spring", "mean", "node"),
+// so those only count in an unambiguous form ("Node.js", "Express.js", "Spring Boot", "MEAN stack",
+// or "Go" inside a list like "Node.js, Go, Python").
+
+export interface Term {
+  /** Shown in the UI and stored in Company.matchedKeywords. */
+  label: string;
+  pattern: RegExp;
+}
+
+const term = (label: string, pattern: RegExp): Term => ({ label, pattern });
+
+/** +3 when any is found. */
+export const BACKEND_TERMS: readonly Term[] = [
+  term('Node.js', /\bnode\s?\.?\s?js\b/i),
+  term('Express.js', /\bexpress\s?\.?\s?js\b/i),
+  term('NestJS', /\bnest\s?\.?\s?js\b/i),
+  term('MERN', /\bmern\b/i),
+  term('MEAN stack', /\bmean\s+stack\b/i),
+  term('Python', /\bpython\b/i),
+  term('Django', /\bdjango\b/i),
+  term('Flask', /\bflask\b/i),
+  term('FastAPI', /\bfast\s?api\b/i),
+  term('Java', /\bjava\b(?!\s*script)/i),
+  term('Spring Boot', /\bspring\s?boot\b|\bspring\s+(?:framework|mvc|cloud)\b/i),
+  term('.NET', /(?<![\w.])\.net\b(?!\w)|\basp\.net\b|\bdot\s?net\b/i),
+  term('C#', /(?<![\w#])c#(?![\w#])/i),
+  term('Go', /\bgolang\b|(?<=(?:[,/(]|\band)\s*)Go(?=\s*(?:[,/)]|and\b|&))/),
+  term('Ruby on Rails', /\bruby\s+on\s+rails\b/i),
+  term('Laravel', /\blaravel\b/i),
+  term('PHP development', /\bphp\s+develop(?:er|ers|ment)\b/i),
+  term('REST API', /\brest(?:ful)?\s*apis?\b/i),
+  term('Microservices', /\bmicro-?\s?services?\b/i),
+  term('Backend', /\bback[\s-]?end\b/i),
+  term('Full stack', /\bfull[\s-]?stack\b/i),
+  term('PostgreSQL', /\bpostgre(?:s|sql)\b/i),
+  term('MongoDB', /\bmongo\s?db\b/i),
+  term('MySQL', /\bmysql\b/i),
+];
+
+/** +1 when any is found. */
+export const APP_TERMS: readonly Term[] = [
+  term('Mobile apps', /\bmobile\s+app(?:lication)?s?\b/i),
+  term('Android', /\bandroid\b/i),
+  term('iOS', /\bios\b/i),
+  term('Flutter', /\bflutter\b/i),
+  term('React Native', /\breact[\s-]?native\b/i),
+  term('SaaS', /\bsaas\b/i),
+  term('Custom software', /\bcustom\s+software\b/i),
+];
+
+/** +2 when the careers page mentions any of these. */
+export const INTERNSHIP_REGEX = /\b(?:interns?|internships?|trainees?|freshers?)\b/i;
+
+/** -3 when these are the only technologies mentioned (no backend term). */
+export const CMS_TERMS: readonly Term[] = [
+  term('WordPress', /\bword\s?press\b/i),
+  term('Shopify', /\bshopify\b/i),
+  term('Wix', /\bwix\b/i),
+  term('Webflow', /\bwebflow\b/i),
+  term('Squarespace', /\bsquarespace\b/i),
+  term('Elementor', /\belementor\b/i),
+  term('WooCommerce', /\bwoo\s?commerce\b/i),
+];
+
+/** -2 when the company offers these but no development services and no backend tech. */
+export const MARKETING_TERMS: readonly Term[] = [
+  term('Digital marketing', /\bdigital\s+marketing\b/i),
+  term('SEO', /\bseo\b|\bsearch\s+engine\s+optimi[sz]ation\b/i),
+  term('Social media marketing', /\bsocial\s+media\s+(?:marketing|management|optimi[sz]ation)\b|\bsmm\b/i),
+  term('PPC', /\bppc\b|\bpay[\s-]per[\s-]click\b|\bgoogle\s+ads\b/i),
+  term('Content marketing', /\bcontent\s+marketing\b/i),
+];
+
+/** Development services; their presence cancels the marketing-only penalty. */
+export const DEV_SERVICE_TERMS: readonly Term[] = [
+  term('Web development', /\bweb(?:site)?\s+(?:app(?:lication)?\s+)?development\b/i),
+  term('Software development', /\bsoftware\s+development\b/i),
+  term('App development', /\b(?:mobile\s+)?app(?:lication)?\s+development\b/i),
+  term('Product development', /\bproduct\s+(?:development|engineering)\b/i),
+  term('Web applications', /\bweb\s+app(?:lication)?s\b/i),
+  term('API development', /\bapi\s+(?:development|integration)\b/i),
+  term('ERP/CRM development', /\b(?:erp|crm)\s+(?:development|software|solutions?)\b/i),
+];
+
+/** Links to crawl beyond the homepage (matched on URL path and link text), most useful first. */
+export const CRAWL_PAGE_PATTERNS: ReadonlyArray<{ kind: 'careers' | 'services' | 'technologies' | 'about' | 'team' | 'contact'; pattern: RegExp }> = [
+  { kind: 'careers', pattern: /career|jobs?\b|join[-\s]?us|work[-\s]?with[-\s]?us|hiring|openings|vacanc|internship/i },
+  { kind: 'services', pattern: /services?|solutions|what[-\s]?we[-\s]?do|expertise|capabilit/i },
+  { kind: 'technologies', pattern: /technolog|tech[-\s]?stack|tools/i },
+  { kind: 'about', pattern: /about|who[-\s]?we[-\s]?are|company|our[-\s]?story/i },
+  { kind: 'team', pattern: /\bteam\b|leadership|founders?|people/i },
+  { kind: 'contact', pattern: /contact|reach[-\s]?us|get[-\s]?in[-\s]?touch|enquir/i },
+];
+
+/** Email local parts that reach hiring (MEDIUM confidence). */
+export const HIRING_MAILBOXES: readonly string[] = [
+  'hr', 'hrd', 'hrteam', 'careers', 'career', 'jobs', 'job', 'recruit', 'recruitment', 'recruiter', 'recruiting',
+  'recruiters', 'talent', 'hiring', 'people', 'internship', 'internships', 'intern', 'interns', 'apply', 'resume',
+  'resumes', 'cv', 'placement', 'placements', 'joinus', 'join',
+];
+
+/** Email local parts that reach a decision maker directly (HIGH confidence, like a named founder). */
+export const LEADER_MAILBOXES: Readonly<Record<string, string>> = {
+  ceo: 'CEO',
+  cto: 'CTO',
+  founder: 'Founder',
+  cofounder: 'Co-founder',
+  director: 'Director',
+  md: 'Managing Director',
+  owner: 'Owner',
+};
+
+/** Generic mailboxes (LOW confidence). */
+export const GENERIC_MAILBOXES: readonly string[] = [
+  'info', 'contact', 'contactus', 'hello', 'hi', 'hey', 'support', 'sales', 'admin', 'enquiry', 'enquiries',
+  'inquiry', 'inquiries', 'office', 'mail', 'email', 'team', 'help', 'business', 'marketing', 'accounts',
+  'account', 'billing', 'service', 'services', 'connect', 'query', 'queries', 'biz', 'general', 'webmaster',
+  'web', 'website', 'feedback', 'partners', 'partnerships', 'media', 'press', 'legal', 'privacy', 'abuse',
+];
+
+/** Words that mark an email local part as a business name rather than a person ("acme.infotech@gmail.com"). */
+export const BUSINESS_WORDS_REGEX =
+  /solution|tech|info|digital|web|soft|system|service|india|global|group|studio|lab|media|consult|enterprise|agency|creative|design|develop|it$|^it|corp|pvt|ltd|llp|company|official|works|hub|world|net/i;
+
+/** Points per scoring rule (see services/scorer.ts). Tune these, and MIN_SCORE in .env, to taste. */
+export const SCORE_POINTS = {
+  backendTech: 3,
+  appDevelopment: 1,
+  internshipsMentioned: 2,
+  namedEmail: 2,
+  cmsOnly: -3,
+  marketingOnly: -2,
+  onlyGenericEmails: -3,
+} as const;
+
+/** Hunter is only queried for companies scoring at least this (it has 25 free searches a month). */
+export const HUNTER_MIN_SCORE = 7;

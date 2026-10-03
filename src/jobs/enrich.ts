@@ -1,0 +1,181 @@
+import { parseArgs } from 'node:util';
+import { env } from '../config/env.js';
+import { prisma, type Prisma } from '../db/client.js';
+import { findCityByName } from '../services/cities.js';
+import { enrichCompany, type EnrichmentOutcome } from '../services/enrichment.js';
+import { errorMessage, UserError } from '../utils/errors.js';
+import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
+import { createLogger } from '../utils/logger.js';
+import { runPool } from '../utils/pool.js';
+import { renderTable } from '../utils/table.js';
+
+const log = createLogger('enrich');
+
+/** Sites are crawled in parallel; each site still gets at most one request every 2 s. */
+export const DEFAULT_CONCURRENCY = 16;
+
+export interface EnrichOptions {
+  /** Only this city (default: all active cities, plus imported companies without a city). */
+  city?: string;
+  /** Only these companies (re-scoring from the UI). Implies force. */
+  companyIds?: number[];
+  /** Stop after this many companies. */
+  limit?: number;
+  /** Re-enrich companies that were already enriched. */
+  force?: boolean;
+  concurrency?: number;
+  signal?: AbortSignal;
+  onProgress?: (event: EnrichProgress) => void;
+}
+
+export type EnrichProgress =
+  | { type: 'start'; total: number }
+  | { type: 'company'; done: number; total: number; outcome: EnrichmentOutcome }
+  | { type: 'failed'; done: number; total: number; company: string; reason: string };
+
+export interface EnrichSummary {
+  processed: number;
+  qualified: number;
+  belowMinScore: number;
+  failed: number;
+  leadsCreated: number;
+  leadsByConfidence: Record<'HIGH' | 'MEDIUM' | 'LOW', number>;
+  scoreDistribution: Record<string, number>;
+  durationSec: number;
+}
+
+const scoreBucket = (score: number) => (score <= 0 ? '≤0' : score >= 7 ? '7+' : String(score));
+
+async function companiesToEnrich(options: EnrichOptions) {
+  if (options.companyIds) return prisma.company.findMany({ where: { id: { in: options.companyIds } } });
+  const where: Prisma.CompanyWhereInput = options.force ? {} : { enrichedAt: null };
+  if (options.city) {
+    const city = await findCityByName(options.city);
+    if (!city) throw new UserError(`"${options.city}" isn't a saved city. Run \`npm run city:list\`.`);
+    where.cityId = city.id;
+  } else {
+    where.OR = [{ city: { active: true } }, { cityId: null }];
+  }
+  return prisma.company.findMany({
+    where,
+    // Companies with a known website first: they're the ones that can be scored.
+    orderBy: [{ website: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
+    take: options.limit,
+  });
+}
+
+/** Crawls, scores and creates leads for every company that hasn't been enriched yet. */
+export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary> {
+  const started = Date.now();
+  const companies = await companiesToEnrich(options);
+  const total = companies.length;
+  options.onProgress?.({ type: 'start', total });
+  log.info(`Enriching ${total} companies (${options.concurrency ?? DEFAULT_CONCURRENCY} in parallel)...`);
+
+  const summary: EnrichSummary = {
+    processed: 0,
+    qualified: 0,
+    belowMinScore: 0,
+    failed: 0,
+    leadsCreated: 0,
+    leadsByConfidence: { HIGH: 0, MEDIUM: 0, LOW: 0 },
+    scoreDistribution: {},
+    durationSec: 0,
+  };
+  const signal = options.signal ?? shutdownSignal;
+
+  await runPool(
+    companies,
+    options.concurrency ?? DEFAULT_CONCURRENCY,
+    async (company) => {
+      try {
+        const outcome = await enrichCompany(company);
+        summary.processed++;
+        if (outcome.qualified) summary.qualified++;
+        else summary.belowMinScore++;
+        summary.leadsCreated += outcome.leadsCreated.length;
+        for (const lead of outcome.leadsCreated) summary.leadsByConfidence[lead.confidence]++;
+        const bucket = scoreBucket(outcome.score);
+        summary.scoreDistribution[bucket] = (summary.scoreDistribution[bucket] ?? 0) + 1;
+        options.onProgress?.({ type: 'company', done: summary.processed + summary.failed, total, outcome });
+        log.debug({ company: outcome.name, score: outcome.score, leads: outcome.leadsCreated.length }, 'Enriched');
+      } catch (error) {
+        summary.failed++;
+        options.onProgress?.({ type: 'failed', done: summary.processed + summary.failed, total, company: company.name, reason: errorMessage(error) });
+        log.warn({ company: company.name, reason: errorMessage(error) }, 'Enrichment failed');
+      }
+      const done = summary.processed + summary.failed;
+      if (done % 25 === 0) log.info(`${done}/${total} enriched, ${summary.qualified} qualify (score >= ${env.MIN_SCORE})`);
+    },
+    signal,
+  );
+
+  summary.durationSec = Math.round((Date.now() - started) / 1000);
+  return summary;
+}
+
+// ─── CLI ────────────────────────────────────────────────────────────────────
+
+const USAGE = `Usage:
+  npm run enrich                               every un-enriched company in active cities
+  npm run enrich -- --city "Navi Mumbai"       one city
+  npm run enrich -- --limit 50                 at most 50 companies (best for a first look)
+  npm run enrich -- --force                    re-enrich companies that were already done
+  npm run enrich -- --concurrency 20           sites crawled in parallel (default ${DEFAULT_CONCURRENCY})`;
+
+function parseCli(): EnrichOptions | null {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      options: {
+        city: { type: 'string' },
+        limit: { type: 'string' },
+        force: { type: 'boolean' },
+        concurrency: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    });
+  } catch (error) {
+    throw new UserError(`${errorMessage(error)}\n\n${USAGE}`);
+  }
+  const { city, limit, force, concurrency, help } = parsed.values;
+  if (help) return null;
+  const positiveInt = (raw: string | undefined, flag: string) => {
+    if (raw === undefined) return undefined;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1) throw new UserError(`${flag} must be a positive whole number (got "${raw}").`);
+    return n;
+  };
+  return { city, limit: positiveInt(limit, '--limit'), force, concurrency: positiveInt(concurrency, '--concurrency') };
+}
+
+if (isMainModule(import.meta.url)) {
+  runMain(async () => {
+    const options = parseCli();
+    if (!options) {
+      console.log(USAGE);
+      return;
+    }
+    const summary = await enrich(options);
+    console.log(
+      `\n${renderTable([
+        {
+          processed: summary.processed,
+          qualified: summary.qualified,
+          belowMinScore: summary.belowMinScore,
+          failed: summary.failed,
+          leads: summary.leadsCreated,
+          high: summary.leadsByConfidence.HIGH,
+          medium: summary.leadsByConfidence.MEDIUM,
+          low: summary.leadsByConfidence.LOW,
+          seconds: summary.durationSec,
+        },
+      ])}`,
+    );
+    const distribution = Object.entries(summary.scoreDistribution)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([score, n]) => `${score}: ${n}`)
+      .join('  ');
+    log.info(`Score distribution: ${distribution || '-'} (MIN_SCORE=${env.MIN_SCORE})`);
+  });
+}

@@ -1,0 +1,174 @@
+import { env } from '../config/env.js';
+import { HUNTER_MIN_SCORE } from '../config/keywords.js';
+import { prisma, type Company, type Confidence, type Prisma } from '../db/client.js';
+import { hasMailServer } from '../utils/dns.js';
+import { cleanPhones, normalizeWebsite } from '../utils/normalize.js';
+import { githubLanguages, githubMemberContacts, hunterContacts } from './contactSources.js';
+import { CrawlError, crawlSite, type CrawledPage } from './crawler.js';
+import {
+  classifyEmail,
+  filterEmailCandidates,
+  rankEmails,
+  type ClassifiedEmail,
+  type EmailCandidate,
+  type PageKind,
+} from './emailExtractor.js';
+import { scoreCompany, type ScoreResult } from './scorer.js';
+import { resolveWebsite } from './websiteResolver.js';
+
+export const MAX_LEADS_PER_COMPANY = 2;
+const HOMEPAGE_TEXT_LIMIT = 2_000;
+/** Guessed only when nothing was found and the domain has a mail server. */
+const GUESSED_MAILBOXES = ['hr', 'careers', 'info'];
+/** Pages whose text is scored (contact/team pages add noise like addresses and names). */
+const SCORED_PAGES: readonly PageKind[] = ['home', 'services', 'technologies', 'about', 'careers'];
+
+export interface EnrichmentOutcome {
+  companyId: number;
+  name: string;
+  score: number;
+  qualified: boolean;
+  website: string | null;
+  pagesCrawled: number;
+  leadsCreated: Array<{ email: string; confidence: Confidence }>;
+  error: string | null;
+}
+
+function classifyAll(candidates: readonly EmailCandidate[], domain: string | null, companyName: string): ClassifiedEmail[] {
+  return filterEmailCandidates(candidates, domain).map((c) => classifyEmail(c, companyName));
+}
+
+function scorePages(pages: readonly CrawledPage[], emails: readonly ClassifiedEmail[]): ScoreResult {
+  return scoreCompany({
+    text: pages
+      .filter((p) => SCORED_PAGES.includes(p.kind))
+      .map((p) => p.text)
+      .join('\n'),
+    careersText: pages
+      .filter((p) => p.kind === 'careers')
+      .map((p) => p.text)
+      .join('\n'),
+    emailConfidences: emails.map((e) => e.confidence),
+  });
+}
+
+/** Sets a resolved domain only if no other company has it (the column is unique). */
+async function freeDomain(domain: string | null, companyId: number): Promise<string | null> {
+  if (!domain) return null;
+  const owner = await prisma.company.findUnique({ where: { domain }, select: { id: true } });
+  return owner && owner.id !== companyId ? null : domain;
+}
+
+/**
+ * Enriches one company: website (resolved if missing) -> crawl -> contacts -> score -> leads.
+ * Never throws for site problems; those are recorded in `enrichError` and the company is still scored.
+ */
+export async function enrichCompany(company: Company): Promise<EnrichmentOutcome> {
+  let website = company.website;
+  if (!website) website = await resolveWebsite(company.normalizedName);
+
+  let pages: CrawledPage[] = [];
+  let crawledHost: string | null = null;
+  let error: string | null = website ? null : 'No website found';
+  if (website) {
+    try {
+      const crawl = await crawlSite(website);
+      pages = crawl.pages;
+      crawledHost = crawl.host;
+    } catch (e) {
+      error = e instanceof CrawlError ? e.message : `Crawl failed: ${(e as Error).message}`;
+    }
+  }
+  const domain =
+    company.domain ?? (crawledHost ? crawledHost.replace(/^www\d*\./, '') : null) ?? normalizeWebsite(website)?.domain ?? null;
+
+  // Contacts: site pages, directory listings, GitHub org members.
+  const candidates: EmailCandidate[] = [
+    ...pages.flatMap((p) => p.emails.map((email) => ({ email, source: 'SCRAPED_SITE' as const, page: p.kind }))),
+    ...company.discoveredEmails.map((email) => ({ email, source: 'LISTING' as const })),
+  ];
+  if (company.githubOrg) candidates.push(...(await githubMemberContacts(company.githubOrg)));
+  let emails = classifyAll(candidates, domain, company.name);
+  let result = scorePages(pages, emails);
+
+  // Hunter's free tier is tiny: spend it only on strong companies still lacking a named contact.
+  if (domain && result.score >= HUNTER_MIN_SCORE && !emails.some((e) => e.confidence === 'HIGH')) {
+    const hunter = await hunterContacts(domain);
+    if (hunter.length > 0) {
+      emails = classifyAll([...candidates, ...hunter], domain, company.name);
+      result = scorePages(pages, emails);
+    }
+  }
+
+  // Last resort: common mailboxes, only on a domain that actually receives mail.
+  if (emails.length === 0 && domain && (await hasMailServer(domain))) {
+    const guesses = GUESSED_MAILBOXES.map((box) => ({ email: `${box}@${domain}`, source: 'PATTERN_GUESS' as const }));
+    emails = classifyAll(guesses, domain, company.name);
+    result = scorePages(pages, emails);
+  }
+
+  const qualified = result.score >= env.MIN_SCORE;
+  const languages = company.githubOrg ? await githubLanguages(company.githubOrg) : [];
+  const home = pages.find((p) => p.kind === 'home');
+
+  const leadsCreated = await prisma.$transaction(async (tx) => {
+    // Re-enrichment rebuilds leads nobody has acted on yet (better extraction may find better ones).
+    await tx.lead.deleteMany({
+      where: { companyId: company.id, status: { in: ['NEW', 'REJECTED'] }, personalizedLine: null, emailLogs: { none: {} } },
+    });
+    const existing = await tx.lead.findMany({ where: { companyId: company.id }, select: { email: true } });
+    const taken = new Set(
+      (await tx.lead.findMany({ where: { email: { in: emails.map((e) => e.email) } }, select: { email: true } })).map((l) => l.email),
+    );
+    const chosen = rankEmails(emails, domain)
+      .filter((e) => !taken.has(e.email))
+      .slice(0, Math.max(0, MAX_LEADS_PER_COMPANY - existing.length));
+
+    await tx.lead.createMany({
+      data: chosen.map((e) => ({
+        companyId: company.id,
+        email: e.email,
+        name: e.name,
+        role: e.role,
+        emailSource: e.source,
+        confidence: e.confidence,
+        status: qualified ? ('NEW' as const) : ('REJECTED' as const),
+      })),
+      skipDuplicates: true,
+    });
+    // Re-scoring can move untouched leads between NEW and REJECTED; approved or contacted ones stay as they are.
+    await tx.lead.updateMany({
+      where: { companyId: company.id, status: { in: ['NEW', 'REJECTED'] } },
+      data: { status: qualified ? 'NEW' : 'REJECTED' },
+    });
+
+    const data: Prisma.CompanyUpdateInput = {
+      website: company.website ?? website,
+      domain: company.domain ?? (await freeDomain(domain, company.id)),
+      homepageText: home ? home.text.slice(0, HOMEPAGE_TEXT_LIMIT) : company.homepageText,
+      description: company.description ?? home?.description ?? null,
+      phone: cleanPhones(company.phone, ...pages.flatMap((p) => p.phones)),
+      hasCareersPage: pages.some((p) => p.kind === 'careers'),
+      mentionsInternship: result.mentionsInternship,
+      techStack: [...new Set([...company.techStack, ...languages, ...result.techStack])],
+      matchedKeywords: result.matchedKeywords,
+      score: result.score,
+      scoreBreakdown: result.breakdown as unknown as Prisma.InputJsonValue,
+      enrichError: error,
+      enrichedAt: new Date(),
+    };
+    await tx.company.update({ where: { id: company.id }, data });
+    return chosen.map((e) => ({ email: e.email, confidence: e.confidence }));
+  });
+
+  return {
+    companyId: company.id,
+    name: company.name,
+    score: result.score,
+    qualified,
+    website,
+    pagesCrawled: pages.length,
+    leadsCreated,
+    error,
+  };
+}

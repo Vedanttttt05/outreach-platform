@@ -65,3 +65,20 @@ export const NON_WEBSITE_HOSTS: readonly string[] = [
 export function hostMatches(host: string, list: readonly string[]): boolean {
   return list.some((entry) => host === entry || host.endsWith(`.${entry}`));
 }
+
+/**
+ * Personal mailbox providers. Small Indian companies often use a Gmail address, so these are
+ * accepted from a company's contact page and from directory listings, but not from other pages.
+ */
+export const FREE_EMAIL_DOMAINS: readonly string[] = [
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.in', 'yahoo.in', 'ymail.com', 'rocketmail.com',
+  'hotmail.com', 'outlook.com', 'outlook.in', 'live.com', 'live.in', 'msn.com', 'rediffmail.com', 'rediff.com',
+  'icloud.com', 'me.com', 'aol.com', 'protonmail.com', 'proton.me', 'zohomail.in', 'zohomail.com', 'gmx.com',
+  'mail.com', 'yandex.com', 'inbox.com',
+];
+
+/** Second-level suffixes, so "mail.acme.co.in" is recognized as belonging to "acme". */
+export const MULTI_PART_TLDS: readonly string[] = [
+  'co.in', 'org.in', 'net.in', 'firm.in', 'gen.in', 'ind.in', 'ac.in', 'edu.in', 'gov.in', 'res.in',
+  'co.uk', 'org.uk', 'com.au', 'net.au', 'com.sg', 'com.my', 'co.za', 'com.br', 'co.nz', 'com.mx',
+];
