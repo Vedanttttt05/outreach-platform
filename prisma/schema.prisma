@@ -25,6 +25,8 @@ enum CompanySource {
 
 enum EmailSource {
   SCRAPED_SITE
+  /// From a directory listing found during discovery (OSM, Overture, Foursquare, Geoapify).
+  LISTING
   GITHUB_PROFILE
   HUNTER
   PATTERN_GUESS
@@ -105,6 +107,10 @@ model Company {
   /// Emails seen during discovery (OSM tags, GitHub org profile). Enrichment filters and ranks them.
   discoveredEmails   String[]      @default([])
   score              Int           @default(0)
+  /// How the score was reached: [{ rule, points, detail }], shown in the UI.
+  scoreBreakdown     Json?
+  /// Why enrichment couldn't use the website (unreachable, blocked by robots.txt...).
+  enrichError        String?
   enrichedAt         DateTime?
   discoveredAt       DateTime      @default(now())
 
