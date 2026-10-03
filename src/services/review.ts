@@ -1,0 +1,178 @@
+import { env } from '../config/env.js';
+import { prisma, type LeadStatus, type Prisma } from '../db/client.js';
+import { UserError } from '../utils/errors.js';
+import { composeEmail, resumeFile, resumeName, sendingSetupIssues } from './composer.js';
+
+/** Statuses a person can move a lead between before it's contacted. */
+const REVIEWABLE: readonly LeadStatus[] = ['NEW', 'READY', 'REJECTED'];
+
+export type ReviewView = 'review' | 'ready' | 'rejected';
+
+export interface LeadFilters {
+  view: ReviewView;
+  city?: number;
+  /** Company score at least this (on top of MIN_SCORE for the review queue). */
+  minScore?: number;
+  /** Matches company name, domain, or the contact's email/name. */
+  q?: string;
+  /** Only leads whose opening line was written this way. */
+  lineSource?: 'OLLAMA' | 'FALLBACK' | 'MANUAL' | 'NONE';
+}
+
+/**
+ * review   NEW leads of companies scoring MIN_SCORE+ (the queue)
+ * ready    approved, waiting to be sent
+ * rejected rejected by a person (score-based rejections aren't listed: they'd be thousands)
+ */
+export function leadWhere(filters: LeadFilters): Prisma.LeadWhereInput {
+  const and: Prisma.LeadWhereInput[] = [];
+  if (filters.view === 'review') and.push({ status: 'NEW', company: { score: { gte: env.MIN_SCORE }, enrichedAt: { not: null } } });
+  if (filters.view === 'ready') and.push({ status: 'READY' });
+  if (filters.view === 'rejected') and.push({ status: 'REJECTED', reviewedAt: { not: null } });
+  if (filters.city) and.push({ company: { cityId: filters.city } });
+  if (filters.minScore !== undefined) and.push({ company: { score: { gte: filters.minScore } } });
+  if (filters.lineSource === 'NONE') and.push({ personalizedLine: null });
+  else if (filters.lineSource) and.push({ lineSource: filters.lineSource });
+  if (filters.q) {
+    and.push({
+      OR: [
+        { email: { contains: filters.q, mode: 'insensitive' } },
+        { name: { contains: filters.q, mode: 'insensitive' } },
+        { company: { name: { contains: filters.q, mode: 'insensitive' } } },
+        { company: { domain: { contains: filters.q, mode: 'insensitive' } } },
+      ],
+    });
+  }
+  return { AND: and };
+}
+
+/** Best companies first, and their most direct contact first. */
+export const LEAD_ORDER: Prisma.LeadOrderByWithRelationInput[] = [
+  { company: { score: 'desc' } },
+  { company: { name: 'asc' } },
+  { confidence: 'asc' },
+  { id: 'asc' },
+];
+
+export const LEAD_COMPANY_SELECT = {
+  id: true,
+  name: true,
+  score: true,
+  website: true,
+  domain: true,
+  locality: true,
+  phone: true,
+  matchedKeywords: true,
+  techStack: true,
+  description: true,
+  city: { select: { name: true } },
+} satisfies Prisma.CompanySelect;
+
+async function getReviewableLead(id: number) {
+  const lead = await prisma.lead.findUnique({ where: { id } });
+  if (!lead) throw new UserError(`Lead #${id} not found`);
+  if (!REVIEWABLE.includes(lead.status)) {
+    throw new UserError(`${lead.email} was already contacted (${lead.status.toLowerCase().replace('_', ' ')}); it can't be changed here.`);
+  }
+  return lead;
+}
+
+export interface LeadEdit {
+  personalizedLine?: string | null;
+  /** The contact's name; its first word is used in "Hi <name>,". Empty = "Hi there,". */
+  name?: string | null;
+}
+
+/** Saves an edited opening line and/or name. Clearing the line of an approved lead un-approves it. */
+export async function editLead(id: number, edit: LeadEdit) {
+  const lead = await getReviewableLead(id);
+  const data: Prisma.LeadUpdateInput = { reviewedAt: new Date() };
+  if (edit.personalizedLine !== undefined) {
+    const line = edit.personalizedLine?.replace(/\s+/g, ' ').trim() || null;
+    if (line !== lead.personalizedLine) {
+      data.personalizedLine = line;
+      data.lineSource = line ? 'MANUAL' : null;
+      if (!line && lead.status === 'READY') data.status = 'NEW';
+    }
+  }
+  if (edit.name !== undefined) data.name = edit.name?.replace(/\s+/g, ' ').trim() || null;
+  return prisma.lead.update({ where: { id }, data });
+}
+
+/** approve (READY, needs an opening line), back to the queue (NEW), or reject (REJECTED). */
+export async function setLeadStatus(id: number, status: 'READY' | 'NEW' | 'REJECTED') {
+  const lead = await getReviewableLead(id);
+  if (status === 'READY' && !lead.personalizedLine?.trim()) {
+    throw new UserError(`${lead.email} has no opening line yet; write one or run personalize first.`);
+  }
+  return prisma.lead.update({ where: { id }, data: { status, reviewedAt: new Date() } });
+}
+
+const HAS_LINE: Prisma.LeadWhereInput = { AND: [{ personalizedLine: { not: null } }, { NOT: { personalizedLine: '' } }] };
+
+/** Approves these leads if they're still queued and have an opening line. */
+export async function approveLeads(ids: readonly number[]): Promise<number> {
+  const { count } = await prisma.lead.updateMany({
+    where: { AND: [{ id: { in: [...ids] }, status: 'NEW' }, HAS_LINE] },
+    data: { status: 'READY', reviewedAt: new Date() },
+  });
+  return count;
+}
+
+/** Approves every queued lead with an opening line whose company scores at least `minScore`. */
+export async function approveAll(minScore: number, city?: number): Promise<number> {
+  const where: Prisma.LeadWhereInput = { AND: [leadWhere({ view: 'review', city, minScore }), HAS_LINE] };
+  const { count } = await prisma.lead.updateMany({ where, data: { status: 'READY', reviewedAt: new Date() } });
+  return count;
+}
+
+/**
+ * AUTO_APPROVE_MIN_SCORE: queued leads with a HIGH-confidence contact and an opening line, at companies
+ * scoring at least that, become READY without a review. Returns how many (0 when disabled).
+ */
+export async function autoApprove(): Promise<number> {
+  if (env.AUTO_APPROVE_MIN_SCORE === undefined) return 0;
+  const where: Prisma.LeadWhereInput = {
+    AND: [leadWhere({ view: 'review', minScore: env.AUTO_APPROVE_MIN_SCORE }), { confidence: 'HIGH' }, HAS_LINE],
+  };
+  const { count } = await prisma.lead.updateMany({ where, data: { status: 'READY' } });
+  return count;
+}
+
+export interface EmailPreview {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  /** File name of the resume that would be attached, or null when there's no file to attach. */
+  attachment: string | null;
+  /** Things to fix before sending for real (example .env values, missing resume...). */
+  setupIssues: string[];
+}
+
+/** The initial email exactly as it would be sent to this lead. */
+export async function previewEmail(id: number): Promise<EmailPreview> {
+  const lead = await prisma.lead.findUnique({ where: { id }, include: { company: { select: { name: true } } } });
+  if (!lead) throw new UserError(`Lead #${id} not found`);
+  const email = await composeEmail('initial', { lead, company: lead.company });
+  return {
+    to: lead.name ? `${lead.name} <${lead.email}>` : lead.email,
+    subject: email.subject ?? '',
+    text: email.text,
+    html: email.html,
+    attachment: resumeFile() ? resumeName() : null,
+    setupIssues: sendingSetupIssues(),
+  };
+}
+
+export async function reviewCounts(city?: number) {
+  const count = (where: Prisma.LeadWhereInput) => prisma.lead.count({ where });
+  const [toReview, withoutLine, ruleBased, ready, rejected] = await Promise.all([
+    count(leadWhere({ view: 'review', city })),
+    count({ AND: [leadWhere({ view: 'review', city }), { personalizedLine: null }] }),
+    count({ AND: [leadWhere({ view: 'review', city }), { lineSource: 'FALLBACK' }] }),
+    count(leadWhere({ view: 'ready', city })),
+    count(leadWhere({ view: 'rejected', city })),
+  ]);
+  return { toReview, withoutLine, ruleBased, ready, rejected };
+}

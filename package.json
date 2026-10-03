@@ -22,6 +22,8 @@
     "city:remove": "tsx src/cli/city.ts remove",
     "discover": "tsx src/jobs/discover.ts",
     "enrich": "tsx src/jobs/enrich.ts",
+    "personalize": "tsx src/jobs/personalize.ts",
+    "review": "tsx src/cli/review.ts",
     "ui": "tsx src/server/index.ts"
   },
   "license": "MIT",
