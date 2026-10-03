@@ -120,3 +120,24 @@ export function searchArea(city: CityGeometry): Area {
 export function boundaryPointCount(boundary: Boundary): number {
   return boundary.type === 'Polygon' ? boundary.coordinates.flat().length : boundary.coordinates.flat(2).length;
 }
+
+/** Splits an area into a grid of tiles no wider or taller than `maxKm` (big queries time out). */
+export function tileArea(area: Area, maxKm = 35): Area[] {
+  const midLat = ((area.north + area.south) / 2) * (Math.PI / 180);
+  const rows = Math.max(1, Math.ceil(((area.north - area.south) * KM_PER_DEG_LAT) / maxKm));
+  const cols = Math.max(1, Math.ceil(((area.east - area.west) * KM_PER_DEG_LAT * Math.cos(midLat)) / maxKm));
+  const dLat = (area.north - area.south) / rows;
+  const dLng = (area.east - area.west) / cols;
+  const tiles: Area[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      tiles.push({
+        south: area.south + r * dLat,
+        north: area.south + (r + 1) * dLat,
+        west: area.west + c * dLng,
+        east: area.west + (c + 1) * dLng,
+      });
+    }
+  }
+  return tiles;
+}

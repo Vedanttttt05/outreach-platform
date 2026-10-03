@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { isRelevantFoursquarePlace, mapFoursquarePlace } from '../src/sources/foursquare.js';
 import { mapGeoapifyFeature } from '../src/sources/geoapify.js';
 import { looksLikeCommunityOrg, topLanguages } from '../src/sources/github.js';
-import { buildOverpassQuery, mapOverpassElement, tileArea, type OverpassElement } from '../src/sources/overpass.js';
+import { buildOverpassQuery, mapOverpassElement, type OverpassElement } from '../src/sources/overpass.js';
+import { tileArea } from '../src/utils/geo.js';
 import { nextLinkFromHeader } from '../src/utils/http.js';
 
 const node = (tags: Record<string, string>): OverpassElement => ({ type: 'node', id: 1, tags });

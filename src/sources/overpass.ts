@@ -8,7 +8,7 @@ import {
   OSM_OFFICE_VALUES,
 } from '../config/keywords.js';
 import type { City } from '../db/client.js';
-import { searchArea, type Area } from '../utils/geo.js';
+import { searchArea, tileArea, type Area } from '../utils/geo.js';
 import { fetchJson, isTransientHttpError } from '../utils/http.js';
 import { createLogger } from '../utils/logger.js';
 import { RateLimiter } from '../utils/rateLimiter.js';
@@ -48,31 +48,6 @@ interface OverpassResponse {
   elements: OverpassElement[];
   /** Present when the server hit a runtime error (timeout, memory); results may be partial. */
   remark?: string;
-}
-
-/** Big areas time out on the public servers, so windows wider than this are queried in tiles. */
-const MAX_TILE_KM = 35;
-const KM_PER_DEG_LAT = 111.32;
-
-/** Splits an area into a grid of tiles no wider or taller than `maxKm`. */
-export function tileArea(area: Area, maxKm = MAX_TILE_KM): Area[] {
-  const midLat = ((area.north + area.south) / 2) * (Math.PI / 180);
-  const rows = Math.max(1, Math.ceil(((area.north - area.south) * KM_PER_DEG_LAT) / maxKm));
-  const cols = Math.max(1, Math.ceil(((area.east - area.west) * KM_PER_DEG_LAT * Math.cos(midLat)) / maxKm));
-  const dLat = (area.north - area.south) / rows;
-  const dLng = (area.east - area.west) / cols;
-  const tiles: Area[] = [];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      tiles.push({
-        south: area.south + r * dLat,
-        north: area.south + (r + 1) * dLat,
-        west: area.west + c * dLng,
-        east: area.west + (c + 1) * dLng,
-      });
-    }
-  }
-  return tiles;
 }
 
 /** Escapes a literal for use inside an Overpass QL regex string ("..."). */
