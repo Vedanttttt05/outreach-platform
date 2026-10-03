@@ -105,9 +105,11 @@ values are never overwritten.
 Most of these live in [`src/config/keywords.ts`](src/config/keywords.ts), so you can tune them:
 
 - **Not employers:** shops (computer and printer-ink shops are often called "...Infotech"), bus stops,
-  roads, IT parks ("Rajiv Gandhi Infotech Park"), campuses, colleges and training institutes.
-- **Large companies:** an editable domain list (TCS, Infosys, IBM, Accenture...). Their info@ inboxes
-  don't answer cold internship emails.
+  roads, IT parks ("Rajiv Gandhi Infotech Park"), building wings and tech-city complexes ("A Wing,
+  Technocity"), telephone exchanges, campuses, colleges and training institutes.
+- **Large companies:** an editable domain list (TCS, Infosys, IBM, Accenture...). Places with no
+  website are also matched by name ("IBM", "Cognizant"). Their info@ inboxes don't answer cold
+  internship emails.
 - **Social or directory links used as websites** (Facebook, LinkedIn, Justdial, IndiaMART...): discarded.
   Shared hosts such as `sites.google.com/view/x` keep the URL, but the host is never stored as the company's domain.
 - **GitHub orgs** without a website, or that look like clubs, colleges or communities.
