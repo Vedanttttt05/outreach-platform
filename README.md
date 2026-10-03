@@ -13,12 +13,14 @@ Overture Maps open data (plus optional free-tier APIs), and personalization runs
 [Ollama](https://ollama.com) model.
 
 > **Status:** under active development. Done so far: cities, company discovery, enrichment & scoring,
-> and the web UI. Personalization, review, sending and follow-ups are next.
+> opening lines (personalization), review, and the web UI. Sending, follow-ups and stats are next.
 
 ## Requirements
 
 - Node.js ≥ 22.12
 - PostgreSQL 14+ (local install or Docker)
+- Optional: [Ollama](https://ollama.com) for AI-written opening lines (see [Installing Ollama](#installing-ollama));
+  without it, a rule-based line is used
 
 ## Setup
 
@@ -58,7 +60,9 @@ Everything below can be done from the UI:
 - **Companies:** ranked by score, with filters (city, status, source, minimum score, has email) and
   full-text search over name, domain, locality and tech. Click a company to see why it scored what
   it did, its contacts, phone, address and homepage excerpt, or to re-score it.
-- **Jobs:** discovery and scoring run in the background with a live progress bar and activity log.
+- **Review:** write opening lines (Ollama or rule-based), edit them and the greeting, preview the full
+  email, and approve or reject each lead. Approved and rejected leads have their own tabs.
+- **Jobs:** discovery, scoring and opening lines run in the background with a live progress bar and activity log.
   You can cancel a job, and see recent results.
 
 The server only listens on `127.0.0.1`, so it isn't reachable from other machines. Use `UI_PORT` in
@@ -249,6 +253,80 @@ Words that are also plain English only count in unambiguous forms: "Node.js" not
 not "express", "Spring Boot" not "spring", "MEAN stack" not "mean", and "Go" only inside a list such as
 "Node.js, Go, Python".
 
+## Opening lines (personalization)
+
+```bash
+npm run personalize                          # every queued lead without an opening line
+npm run personalize -- --city "Pune" --limit 20
+npm run personalize -- --redo-fallback       # after installing Ollama: rewrite the rule-based lines
+npm run personalize -- --force               # rewrite every line except ones you edited
+```
+
+Each email opens with one line about what the company builds. For every company with queued leads
+(scoring `MIN_SCORE`+), the local model gets the company's name, description, the keywords found on its
+site and up to 2,000 characters of homepage text. It's asked for one plain sentence of at most 25
+words, with no flattery, no buzzwords, no "I came across", and no exclamation marks or quotes.
+
+Every answer is checked before it's used:
+
+- 6 to 25 words, one sentence, and no `!`, quotes, emojis, brackets or placeholders.
+- None of the banned phrases (flattery, buzzwords, mentioning the internship).
+- Every name, product or technology it mentions must appear in what we know about the company,
+  which catches made-up facts ("...with React and AWS" when the site never says so).
+- At least one specific word from the company's site, not just its name.
+
+A rejected answer gets one retry, with the reason. If that fails too, or Ollama isn't running, the line
+falls back to the rule `Noticed {{company}} works on {{topServiceOrTech}} projects.`, using the most
+specific tech found on the site ("Noticed Mauli Infotech works on Android and iOS projects."). The prompt,
+limits, banned phrases and fallback wording are in [`src/config/personalization.ts`](src/config/personalization.ts).
+
+### Installing Ollama
+
+1. Install it from [ollama.com](https://ollama.com) (Windows, macOS, Linux). It runs in the background
+   on `http://localhost:11434` (`OLLAMA_URL`).
+2. `ollama pull llama3.1:8b` (about 4.9 GB, needs ~8 GB of RAM). On a low-RAM machine use
+   `ollama pull qwen2.5:3b` and set `OLLAMA_MODEL=qwen2.5:3b`.
+3. The Review page shows whether Ollama is reachable. Run "Rewrite rule-based lines" (or
+   `npm run personalize -- --redo-fallback`) to upgrade lines written before it was installed.
+
+Companies are processed one at a time; on a laptop CPU expect 20–60 s each.
+
+## Reviewing leads
+
+Nothing is sent without your approval. Use the **Review** page of the UI, or `npm run review` in a
+terminal (`--city`, `--min-score`):
+
+- Leads are listed best company first, with the company, city, website, score, keywords found, the
+  contact (email, name, where it was found, confidence) and the opening line.
+- Edit the opening line, or the name used in "Hi <name>," (empty means "Hi there,"). Edits save when
+  you leave the field.
+- **Preview** shows the full email exactly as it would be sent, plus anything in `.env` still to
+  fix: sender name, GitHub URL, resume file, Gmail app password.
+- **Approve** (needs an opening line), **reject**, or approve every lead whose company scores at least N.
+
+Your decisions stick: re-scoring a company never changes a lead you approved, rejected or edited.
+With `AUTO_APPROVE_MIN_SCORE` set, leads with a HIGH-confidence contact at companies scoring at least
+that are approved automatically once their opening line is written.
+
+## Email templates
+
+`templates/initial.md`, `followup1.md` and `followup2.md` are yours to edit. The first line of
+`initial.md` is the subject (`Subject: ...`). Follow-ups reply in the same thread as
+"Re: &lt;subject&gt;", so they have no subject line.
+
+| Placeholder | Value |
+|---|---|
+| `{{firstName}}` | the contact's first name, or "there" when it isn't known |
+| `{{company}}` | the company's short name ("Grras Solutions", not "Grras Solutions Pvt. Ltd.") |
+| `{{personalizedLine}}` | the reviewed opening line |
+| `{{senderName}}` | `SENDER_NAME` |
+| `{{githubUrl}}` | `GITHUB_PROFILE_URL` |
+
+An unknown placeholder, an empty value or a typo like `{company}` stops with a message saying what to
+fix, instead of sending a broken email. The first email ends with a one-line opt-out ("If now isn't a
+good time, just reply and I won't follow up."). It's polite and keeps spam complaints down; delete it
+if you prefer.
+
 ## Configuration
 
 All configuration comes from `.env` and is validated on startup with zod. Invalid values stop the command
@@ -281,16 +359,18 @@ prisma/
   schema.prisma          data model (City, Company, Lead, EmailLog, ApiUsage)
   migrations/
 src/
-  config/                env validation, targeting keywords, website host rules
+  config/                env validation, targeting keywords, website host rules, opening-line rules
   db/                    Prisma client (driver adapter: pg)
   sources/               discovery sources: overpass, overture, geoapify, foursquare, mca, github
   services/              geocoder, cities, city membership, companies (dedupe/merge), crawler,
                          email extraction & classification, scorer, website resolver, enrichment,
-                         Hunter/GitHub contacts, quota
-  jobs/                  discover, enrich
+                         Hunter/GitHub contacts, quota, Ollama client, personalizer, templates,
+                         email composer, review
+  jobs/                  discover, enrich, personalize
   server/                web UI API (Fastify) and background job runner
-  cli/                   interactive commands (city.ts)
+  cli/                   interactive commands (city.ts, review.ts)
   utils/                 logger, HTTP, retry/backoff, rate limiter, normalization, city matching, lifecycle
+templates/               email templates (initial, followup1, followup2)
 public/                  web UI (plain HTML/CSS/JS modules, no build step)
 tests/                   vitest unit tests
 ```
