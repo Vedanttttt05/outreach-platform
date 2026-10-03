@@ -24,6 +24,8 @@ describe('prepareCompany', () => {
       githubOrg: null,
       techStack: ['TypeScript', 'Go'],
       discoveredEmails: ['info@acmeit.in', 'hr@acmeit.in'],
+      lat: null,
+      lng: null,
     });
   });
 
@@ -58,6 +60,8 @@ describe('buildMergePatch', () => {
     techStack: ['Go'],
     discoveredEmails: ['info@acme.in'],
     cityId: 3,
+    lat: null,
+    lng: null,
   };
   const incoming = prepareCompany({
     name: 'Acme Infotech',
@@ -82,6 +86,12 @@ describe('buildMergePatch', () => {
   it('attaches a city only to companies that have none', () => {
     expect(buildMergePatch({ ...existing, cityId: null }, incoming, 3).cityId).toBe(3);
     expect(buildMergePatch(existing, incoming, 7).cityId).toBeUndefined();
+  });
+
+  it('fills missing coordinates', () => {
+    const located = prepareCompany({ name: 'Acme', source: 'OVERTURE', website: 'https://acme.in', lat: 19.07, lng: 72.99 })!;
+    expect(buildMergePatch(existing, located, 3)).toEqual({ lat: 19.07, lng: 72.99 });
+    expect(buildMergePatch({ ...existing, lat: 19.1, lng: 73 }, located, 3)).toEqual({});
   });
 
   it('returns an empty patch when nothing is new', () => {

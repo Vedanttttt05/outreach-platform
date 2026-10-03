@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateOverturePlace, searchArea, type OverturePlace } from '../src/sources/overture.js';
+import { evaluateOverturePlace, type OverturePlace } from '../src/sources/overture.js';
 
 const place = (overrides: Partial<OverturePlace>): OverturePlace => ({
   name: 'Skyscript Technologies',
@@ -11,26 +11,9 @@ const place = (overrides: Partial<OverturePlace>): OverturePlace => ({
   street: 'Plot 5, Sector 30A',
   locality: 'Navi Mumbai',
   postcode: '400703',
+  lat: 19.0771,
+  lng: 72.9986,
   ...overrides,
-});
-
-describe('searchArea', () => {
-  it('widens a narrow city bbox to cover the radius around the center', () => {
-    // Navi Mumbai: OSM bbox is ~8 km wide, the 15 km radius is much wider.
-    const area = searchArea({
-      lat: 19.0308,
-      lng: 73.0199,
-      radiusKm: 15,
-      bboxSouth: 18.9984,
-      bboxWest: 72.9779,
-      bboxNorth: 19.1895,
-      bboxEast: 73.0497,
-    });
-    expect(area.west).toBeCloseTo(72.8772, 3);
-    expect(area.east).toBeCloseTo(73.1626, 3);
-    expect(area.south).toBeCloseTo(18.8961, 3);
-    expect(area.north).toBeCloseTo(19.1895, 4); // the bbox already reaches further north
-  });
 });
 
 describe('evaluateOverturePlace', () => {
@@ -43,6 +26,9 @@ describe('evaluateOverturePlace', () => {
         emails: ['info@skyscript.net'],
         phone: '+91 22 1234 5678; +91 98765 43210',
         address: 'Plot 5, Sector 30A, Navi Mumbai, 400703',
+        lat: 19.0771,
+        lng: 72.9986,
+        locality: 'Navi Mumbai',
       },
     });
   });

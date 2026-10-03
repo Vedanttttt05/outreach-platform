@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { cityTerms, findCityInText, textMentionsCity } from '../src/utils/cityMatch.js';
+import {
+  cityTerms,
+  findCityInText,
+  localityMentionsCity,
+  localityMentionsOtherCity,
+  textMentionsCity,
+} from '../src/utils/cityMatch.js';
 
 const cities = [
   { id: 1, name: 'Mumbai' },
@@ -21,6 +27,27 @@ describe('findCityInText', () => {
 
   it('understands old city names', () => {
     expect(findCityInText('Koramangala, BANGALORE 560034', cities)?.id).toBe(4);
+  });
+});
+
+describe('locality matching', () => {
+  const known = ['mumbai', 'navi mumbai', 'thane', 'pune', 'pimpri chinchwad', 'delhi'];
+
+  it('does not count "Navi Mumbai" as Mumbai', () => {
+    expect(localityMentionsCity('Vashi, Navi Mumbai', 'Mumbai', known)).toBe(false);
+    expect(localityMentionsCity('Mumbai (Bombay)', 'Mumbai', known)).toBe(true);
+  });
+
+  it('understands spacing, hyphen and alias variants', () => {
+    expect(localityMentionsCity('Navi - Mumbai', 'Navi Mumbai', known)).toBe(true);
+    expect(localityMentionsCity('Turbhe, New Mumbai', 'Navi Mumbai', known)).toBe(true);
+    expect(localityMentionsCity('New Delhi', 'Delhi', known)).toBe(true);
+  });
+
+  it('recognises other known cities, but not neighbourhoods', () => {
+    expect(localityMentionsOtherCity('Pimpri-Chinchwad', 'Pune', known)).toBe(true);
+    expect(localityMentionsOtherCity('Thane West', 'Navi Mumbai', known)).toBe(true);
+    expect(localityMentionsOtherCity('Hinjawadi', 'Pune', known)).toBe(false);
   });
 });
 

@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { prisma, type City } from '../db/client.js';
-import { findCityByName, getActiveCities } from '../services/cities.js';
+import { backfillCityBoundary, findCityByName, getActiveCities, getAllCities } from '../services/cities.js';
+import { createMembershipCheck } from '../services/cityMembership.js';
 import { upsertCompany } from '../services/companies.js';
 import { createSources, isSourceName, SOURCE_NAMES, type Source, type SourceName } from '../sources/index.js';
 import { errorMessage, UserError } from '../utils/errors.js';
@@ -25,6 +26,8 @@ export interface DiscoverResult {
   city: string;
   source: string;
   found: number;
+  /** Found while searching around the city, but located in another city. */
+  outside: number;
   created: number;
   merged: number;
   unchanged: number;
@@ -61,6 +64,18 @@ function selectSources(options: DiscoverOptions, activeCities: readonly City[]):
   return sources.filter((s) => s.isEnabled());
 }
 
+/** Cities saved before boundaries were stored get them on their next discovery run. */
+async function withBoundary(city: City): Promise<City> {
+  try {
+    const updated = await backfillCityBoundary(city);
+    if (updated !== city) log.info(`${city.name}: saved OSM city limits`);
+    return updated;
+  } catch (error) {
+    log.warn({ city: city.name, reason: errorMessage(error) }, 'Could not fetch city limits; using the city box');
+    return city;
+  }
+}
+
 /**
  * Runs every selected source for every selected city and stores the results.
  * A failing source is logged and skipped; the others still run.
@@ -71,7 +86,10 @@ export async function discover(options: DiscoverOptions = {}): Promise<DiscoverR
   const sources = selectSources(options, activeCities);
   const results: DiscoverResult[] = [];
 
-  for (const city of cities) {
+  for (const savedCity of cities) {
+    const city = await withBoundary(savedCity);
+    // All saved cities (active or not): a place inside another city's limits belongs there.
+    const belongsToCity = createMembershipCheck(city, await getAllCities());
     let succeeded = 0;
     for (const source of sources) {
       if (shutdownSignal.aborted) return results;
@@ -79,6 +97,7 @@ export async function discover(options: DiscoverOptions = {}): Promise<DiscoverR
         city: city.name,
         source: source.name,
         found: 0,
+        outside: 0,
         created: 0,
         merged: 0,
         unchanged: 0,
@@ -89,7 +108,13 @@ export async function discover(options: DiscoverOptions = {}): Promise<DiscoverR
         log.info(`${city.name}: running ${source.name}...`);
         const companies = await source.discover(city);
         result.found = companies.length;
-        for (const company of companies) result[await upsertCompany(company, city.id)]++;
+        for (const company of companies) {
+          if (!belongsToCity(company).keep) {
+            result.outside++;
+            continue;
+          }
+          result[await upsertCompany(company, city.id)]++;
+        }
         succeeded++;
       } catch (error) {
         if (error instanceof UserError) throw error; // bad input (e.g. MCA file) affects every city

@@ -8,6 +8,7 @@ import {
   OVERTURE_OFFICE_BASIC_CATEGORIES,
 } from '../config/keywords.js';
 import type { City } from '../db/client.js';
+import { searchArea } from '../utils/geo.js';
 import { fetchWithTimeout, HttpError } from '../utils/http.js';
 import { onShutdown } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
@@ -26,7 +27,6 @@ const BUCKET = 'overturemaps-us-west-2';
 const RELEASES_URL = `https://${BUCKET}.s3.amazonaws.com/?list-type=2&prefix=release/&delimiter=/`;
 /** Release names come from the bucket listing; validated before being put in a SQL string. */
 const RELEASE_NAME = /^\d{4}-\d{2}-\d{2}\.\d+$/;
-const KM_PER_DEG_LAT = 111.32;
 
 export interface OverturePlace {
   name: string | null;
@@ -38,28 +38,8 @@ export interface OverturePlace {
   street: string | null;
   locality: string | null;
   postcode: string | null;
-}
-
-export interface Area {
-  south: number;
-  west: number;
-  north: number;
-  east: number;
-}
-
-/**
- * The city's bounding box widened to cover its radius around the center. OSM boundaries can be
- * narrow (Navi Mumbai is ~8 km wide) while companies cluster just outside them.
- */
-export function searchArea(city: Pick<City, 'lat' | 'lng' | 'radiusKm' | 'bboxSouth' | 'bboxWest' | 'bboxNorth' | 'bboxEast'>): Area {
-  const dLat = city.radiusKm / KM_PER_DEG_LAT;
-  const dLng = city.radiusKm / (KM_PER_DEG_LAT * Math.cos((city.lat * Math.PI) / 180));
-  return {
-    south: Math.min(city.bboxSouth, city.lat - dLat),
-    west: Math.min(city.bboxWest, city.lng - dLng),
-    north: Math.max(city.bboxNorth, city.lat + dLat),
-    east: Math.max(city.bboxEast, city.lng + dLng),
-  };
+  lat: number | null;
+  lng: number | null;
 }
 
 export type OvertureEvaluation = { company: CompanyInput } | { skipped: 'no latin name' | 'not a company' | 'category' };
@@ -85,6 +65,9 @@ export function evaluateOverturePlace(place: OverturePlace): OvertureEvaluation 
       emails: place.emails,
       phone: place.phones.join('; ') || null,
       address: [place.street, place.locality, place.postcode].filter(Boolean).join(', ') || null,
+      lat: place.lat,
+      lng: place.lng,
+      locality: place.locality,
     },
   };
 }
@@ -135,7 +118,9 @@ const placesQuery = (release: string) => `
     coalesce(phones, [])    AS phones,
     addresses[1].freeform   AS street,
     addresses[1].locality   AS locality,
-    addresses[1].postcode   AS postcode
+    addresses[1].postcode   AS postcode,
+    bbox.ymin               AS lat,
+    bbox.xmin               AS lng
   FROM read_parquet('s3://${BUCKET}/release/${release}/theme=places/type=place/*')
   WHERE bbox.xmin BETWEEN $1 AND $2
     AND bbox.ymin BETWEEN $3 AND $4

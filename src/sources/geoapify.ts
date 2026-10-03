@@ -5,6 +5,7 @@ import {
   NON_COMPANY_NAME_REGEX,
 } from '../config/keywords.js';
 import type { City } from '../db/client.js';
+import { searchArea } from '../utils/geo.js';
 import { fetchJson } from '../utils/http.js';
 import { createLogger } from '../utils/logger.js';
 import { RateLimiter } from '../utils/rateLimiter.js';
@@ -27,6 +28,9 @@ type RawTags = Record<string, unknown>;
 export interface GeoapifyFeature {
   properties: {
     name?: string;
+    lat?: number;
+    lon?: number;
+    city?: string;
     website?: string;
     formatted?: string;
     address_line1?: string;
@@ -68,6 +72,9 @@ export function mapGeoapifyFeature(feature: GeoapifyFeature): CompanyInput | nul
     emails: [str(p.contact?.email), str(raw.email), str(raw['contact:email'])].filter((e): e is string => Boolean(e)),
     address: str(p.formatted) ?? ([p.address_line1, p.address_line2].filter(Boolean).join(', ') || null),
     description: str(raw.description) ?? null,
+    lat: p.lat ?? null,
+    lng: p.lon ?? null,
+    locality: str(p.city) ?? str(raw['addr:city']) ?? null,
   };
 }
 
@@ -82,12 +89,13 @@ export class GeoapifySource implements Source {
   }
 
   async discover(city: City): Promise<CompanyInput[]> {
+    const area = searchArea(city);
     const features: GeoapifyFeature[] = [];
     for (let page = 0; page < MAX_PAGES; page++) {
       const url = new URL(PLACES_URL);
       url.search = new URLSearchParams({
         categories: GEOAPIFY_CATEGORIES.join(','),
-        filter: `circle:${city.lng},${city.lat},${city.radiusKm * 1000}`,
+        filter: `rect:${area.west},${area.south},${area.east},${area.north}`,
         limit: String(PAGE_SIZE),
         offset: String(page * PAGE_SIZE),
         lang: 'en',

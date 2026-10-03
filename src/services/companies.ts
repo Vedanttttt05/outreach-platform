@@ -25,6 +25,8 @@ export interface PreparedCompany {
   githubOrg: string | null;
   techStack: string[];
   discoveredEmails: string[];
+  lat: number | null;
+  lng: number | null;
 }
 
 function uniqueCaseInsensitive(values: readonly string[]): string[] {
@@ -61,12 +63,24 @@ export function prepareCompany(input: CompanyInput): PreparedCompany | null {
     githubOrg: cleanText(input.githubOrg) ?? githubOrgFromUrl(website?.url),
     techStack: uniqueCaseInsensitive(input.techStack ?? []),
     discoveredEmails: parseEmailList(...(input.emails ?? [])),
+    lat: Number.isFinite(input.lat) ? input.lat! : null,
+    lng: Number.isFinite(input.lng) ? input.lng! : null,
   };
 }
 
 type MergeableFields = Pick<
   Company,
-  'website' | 'domain' | 'description' | 'address' | 'phone' | 'githubOrg' | 'techStack' | 'discoveredEmails' | 'cityId'
+  | 'website'
+  | 'domain'
+  | 'description'
+  | 'address'
+  | 'phone'
+  | 'githubOrg'
+  | 'techStack'
+  | 'discoveredEmails'
+  | 'cityId'
+  | 'lat'
+  | 'lng'
 >;
 
 const FILLABLE_FIELDS = ['website', 'domain', 'description', 'address', 'phone', 'githubOrg'] as const;
@@ -85,6 +99,10 @@ export function buildMergePatch(
     if (!existing[field] && incoming[field]) patch[field] = incoming[field];
   }
   if (existing.cityId === null && cityId !== null) patch.cityId = cityId;
+  if ((existing.lat === null || existing.lng === null) && incoming.lat !== null && incoming.lng !== null) {
+    patch.lat = incoming.lat;
+    patch.lng = incoming.lng;
+  }
 
   const techStack = uniqueCaseInsensitive([...existing.techStack, ...incoming.techStack]);
   if (techStack.length > existing.techStack.length) patch.techStack = techStack;

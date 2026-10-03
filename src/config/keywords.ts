@@ -279,18 +279,22 @@ export const EDUCATION_DOMAIN_REGEX = /\.(?:edu|ac)(?:\.[a-z]{2})?(?:[/:]|$)/i;
 /** Only companies registered within this many years are imported. */
 export const MCA_MAX_COMPANY_AGE_YEARS = 8;
 
-// ─── City name aliases ──────────────────────────────────────────────────────
+// ─── Cities ─────────────────────────────────────────────────────────────────
 
 /**
- * Old/alternate names used in registry addresses and GitHub profile locations.
- * Keys are lowercase city names as saved with `city:add`.
+ * Old/alternate names used in addresses, registry data and GitHub profile locations.
+ * Keys are lowercase city names as saved with `city:add` (hyphens written as spaces).
  */
 export const CITY_ALIASES: Readonly<Record<string, readonly string[]>> = {
   bengaluru: ['bangalore'],
   bangalore: ['bengaluru'],
   mumbai: ['bombay'],
-  'navi mumbai': ['new mumbai'],
+  delhi: ['new delhi'],
+  'navi mumbai': ['new mumbai', 'new bombay'],
   pune: ['poona'],
+  'pimpri chinchwad': ['pimpri', 'chinchwad'],
+  'mira bhayandar': ['mira road', 'bhayandar', 'bhayander', 'mira bhayander'],
+  'vasai virar': ['vasai', 'virar'],
   gurugram: ['gurgaon'],
   gurgaon: ['gurugram'],
   chennai: ['madras'],
@@ -306,4 +310,25 @@ export const CITY_ALIASES: Readonly<Record<string, readonly string[]>> = {
   belagavi: ['belgaum'],
   hubballi: ['hubli'],
   kozhikode: ['calicut'],
+  'chhatrapati sambhajinagar': ['aurangabad'],
 };
+
+/**
+ * Cities a listing's locality is compared against, besides the ones you've saved. A company whose
+ * address names one of these (and not the city being discovered) is left out, e.g. a "Thane"
+ * listing found while searching around Navi Mumbai. Neighbourhoods (Hinjawadi, Vashi) aren't
+ * listed on purpose: those fall back to the city boundary/box. Add nearby cities as needed.
+ */
+export const KNOWN_CITY_NAMES: readonly string[] = [
+  // Mumbai metropolitan region
+  'mumbai', 'navi mumbai', 'thane', 'kalyan', 'dombivli', 'ulhasnagar', 'bhiwandi', 'ambernath', 'badlapur',
+  'panvel', 'vasai virar', 'mira bhayandar', 'nalasopara', 'karjat', 'alibag',
+  // Rest of Maharashtra
+  'pune', 'pimpri chinchwad', 'lonavala', 'nashik', 'nagpur', 'chhatrapati sambhajinagar', 'kolhapur',
+  'solapur', 'satara', 'sangli', 'ahilyanagar', 'ahmednagar', 'amravati', 'jalgaon', 'nanded', 'latur', 'akola',
+  // Other metros and their satellites
+  'delhi', 'noida', 'greater noida', 'gurugram', 'ghaziabad', 'faridabad', 'bengaluru', 'mysuru',
+  'hyderabad', 'secunderabad', 'chennai', 'coimbatore', 'kochi', 'thiruvananthapuram', 'kolkata', 'ahmedabad',
+  'gandhinagar', 'surat', 'vadodara', 'rajkot', 'jaipur', 'indore', 'bhopal', 'lucknow', 'chandigarh', 'mohali',
+  'panaji', 'margao', 'bhubaneswar', 'visakhapatnam', 'vijayawada',
+];

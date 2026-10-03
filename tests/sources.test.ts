@@ -9,12 +9,13 @@ const node = (tags: Record<string, string>): OverpassElement => ({ type: 'node',
 
 describe('overpass', () => {
   it('builds a bbox query for names, office tags and craft=software', () => {
-    const query = buildOverpassQuery({ bboxSouth: 18.36, bboxWest: 73.69, bboxNorth: 18.68, bboxEast: 74.01 });
+    const query = buildOverpassQuery({ south: 18.36, west: 73.69, north: 18.68, east: 74.01 });
     expect(query).toContain('[out:json]');
     expect(query).toContain('nwr["name"~"infotech|info tech|');
     expect(query).toContain('",i](18.36,73.69,18.68,74.01);');
     expect(query).toContain('nwr["office"~"^(it|company|software|telecommunication)$"](18.36,73.69,18.68,74.01);');
     expect(query).toContain('nwr["craft"~"^(software)$"]');
+    expect(query).toContain('out tags center;');
   });
 
   it('maps tags to a company', () => {
@@ -40,8 +41,18 @@ describe('overpass', () => {
         phone: '+91 20 1234 5678',
         address: 'Office 301, Magarpatta City, Pune, 411013',
         description: null,
+        lat: null,
+        lng: null,
+        locality: 'Pune',
       },
     });
+  });
+
+  it('reads coordinates from nodes and from way/relation centers', () => {
+    const fromNode = mapOverpassElement({ type: 'node', id: 1, lat: 18.5, lon: 73.8, tags: { name: 'Acme Infotech' } });
+    const fromWay = mapOverpassElement({ type: 'way', id: 2, center: { lat: 18.6, lon: 73.9 }, tags: { name: 'Acme Infotech' } });
+    expect('company' in fromNode && [fromNode.company.lat, fromNode.company.lng]).toEqual([18.5, 73.8]);
+    expect('company' in fromWay && [fromWay.company.lat, fromWay.company.lng]).toEqual([18.6, 73.9]);
   });
 
   it('prefers the English name when the local name is in another script', () => {
@@ -137,7 +148,9 @@ describe('foursquare', () => {
         website: 'https://acme.in',
         tel: '020 1234 5678',
         email: 'info@acme.in',
-        location: { formatted_address: 'Kothrud, Pune' },
+        latitude: 18.507,
+        longitude: 73.807,
+        location: { formatted_address: 'Kothrud, Pune', locality: 'Pune' },
       }),
     ).toEqual({
       name: 'Acme Infotech',
@@ -146,6 +159,9 @@ describe('foursquare', () => {
       phone: '020 1234 5678',
       emails: ['info@acme.in'],
       address: 'Kothrud, Pune',
+      lat: 18.507,
+      lng: 73.807,
+      locality: 'Pune',
     });
   });
 

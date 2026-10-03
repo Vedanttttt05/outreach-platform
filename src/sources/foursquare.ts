@@ -7,6 +7,7 @@ import {
   RETAIL_CATEGORY_REGEX,
 } from '../config/keywords.js';
 import type { City } from '../db/client.js';
+import { searchArea } from '../utils/geo.js';
 import { nextLinkFromHeader, requestJson } from '../utils/http.js';
 import { createLogger } from '../utils/logger.js';
 import { RateLimiter } from '../utils/rateLimiter.js';
@@ -18,18 +19,19 @@ const log = createLogger('foursquare');
 const SEARCH_URL = 'https://places-api.foursquare.com/places/search';
 const API_VERSION = '2025-06-17';
 /** "Pro" fields only; description/hours etc. are Premium and billed separately. */
-const FIELDS = 'fsq_place_id,name,location,categories,website,tel,email';
+const FIELDS = 'fsq_place_id,name,latitude,longitude,location,categories,website,tel,email';
 const PAGE_LIMIT = 50;
 /** Each page is one API call; ~10 calls per city stays well inside the free monthly allowance. */
 const MAX_CATEGORY_PAGES = 6;
 const MAX_QUERY_PAGES = 1;
-const MAX_RADIUS_M = 100_000;
 
 const foursquareLimiter = new RateLimiter(1_000);
 
 export interface FoursquarePlace {
   fsq_place_id: string;
   name?: string;
+  latitude?: number;
+  longitude?: number;
   location?: { formatted_address?: string; address?: string; locality?: string };
   categories?: Array<{ name?: string }>;
   website?: string;
@@ -59,6 +61,9 @@ export function mapFoursquarePlace(place: FoursquarePlace): CompanyInput {
     phone: place.tel ?? null,
     emails: place.email ? [place.email] : [],
     address: place.location?.formatted_address ?? place.location?.address ?? null,
+    lat: place.latitude ?? null,
+    lng: place.longitude ?? null,
+    locality: place.location?.locality ?? null,
   };
 }
 
@@ -74,11 +79,12 @@ export class FoursquareSource implements Source {
 
   /** One search (by text or by categories), following Link-header pagination up to `maxPages`. */
   private async search(city: City, criteria: Record<string, string>, maxPages: number): Promise<FoursquarePlace[]> {
+    const area = searchArea(city);
     const url = new URL(SEARCH_URL);
     url.search = new URLSearchParams({
       ...criteria,
-      ll: `${city.lat},${city.lng}`,
-      radius: String(Math.min(city.radiusKm * 1000, MAX_RADIUS_M)),
+      sw: `${area.south},${area.west}`,
+      ne: `${area.north},${area.east}`,
       // Chains (Airtel, Samsung, bank branches) are never small software companies.
       exclude_all_chains: 'true',
       limit: String(PAGE_LIMIT),

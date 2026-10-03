@@ -14,6 +14,10 @@ export interface CompanyInput {
   emails?: readonly string[];
   githubOrg?: string | null;
   techStack?: readonly string[];
+  lat?: number | null;
+  lng?: number | null;
+  /** City-level part of the address (e.g. "Navi Mumbai"), used to tell neighbouring cities apart. */
+  locality?: string | null;
 }
 
 export interface Source {

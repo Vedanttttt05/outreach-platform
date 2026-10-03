@@ -8,6 +8,7 @@ import {
   OSM_OFFICE_VALUES,
 } from '../config/keywords.js';
 import type { City } from '../db/client.js';
+import { searchArea, type Area } from '../utils/geo.js';
 import { fetchJson, isTransientHttpError } from '../utils/http.js';
 import { createLogger } from '../utils/logger.js';
 import { RateLimiter } from '../utils/rateLimiter.js';
@@ -37,6 +38,10 @@ export interface OverpassElement {
   type: 'node' | 'way' | 'relation';
   id: number;
   tags?: Tags;
+  /** Nodes carry coordinates; ways/relations get a `center` from `out center`. */
+  lat?: number;
+  lon?: number;
+  center?: { lat: number; lon: number };
 }
 
 interface OverpassResponse {
@@ -45,22 +50,15 @@ interface OverpassResponse {
   remark?: string;
 }
 
-export interface BBox {
-  bboxSouth: number;
-  bboxWest: number;
-  bboxNorth: number;
-  bboxEast: number;
-}
-
 /** Escapes a literal for use inside an Overpass QL regex string ("..."). */
 function overpassRegexLiteral(term: string): string {
   const regexEscaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return regexEscaped.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
-/** Companies by name keyword, IT-ish office tags, or craft=software, within the city bbox. */
-export function buildOverpassQuery(city: BBox): string {
-  const box = `(${city.bboxSouth},${city.bboxWest},${city.bboxNorth},${city.bboxEast})`;
+/** Companies by name keyword, IT-ish office tags, or craft=software, within the search area. */
+export function buildOverpassQuery(area: Area): string {
+  const box = `(${area.south},${area.west},${area.north},${area.east})`;
   const names = COMPANY_NAME_KEYWORDS.map(overpassRegexLiteral).join('|');
   return [
     `[out:json][timeout:${QUERY_TIMEOUT_SEC}];`,
@@ -69,7 +67,7 @@ export function buildOverpassQuery(city: BBox): string {
     `  nwr["office"~"^(${OSM_OFFICE_VALUES.join('|')})$"]${box};`,
     `  nwr["craft"~"^(${OSM_CRAFT_VALUES.join('|')})$"]${box};`,
     ');',
-    'out tags;',
+    'out tags center;',
   ].join('\n');
 }
 
@@ -127,6 +125,9 @@ export function mapOverpassElement(element: OverpassElement): OverpassMapResult 
       phone: [tags.phone, tags['contact:phone'], tags['contact:mobile'], tags.mobile].filter(Boolean).join('; ') || null,
       address: buildAddress(tags),
       description: tags.description ?? null,
+      lat: element.lat ?? element.center?.lat ?? null,
+      lng: element.lon ?? element.center?.lon ?? null,
+      locality: tags['addr:city'] ?? null,
     },
   };
 }
@@ -169,7 +170,7 @@ export class OverpassSource implements Source {
 
   async discover(city: City): Promise<CompanyInput[]> {
     await overpassLimiter.acquire('overpass');
-    const response = await runQuery(buildOverpassQuery(city));
+    const response = await runQuery(buildOverpassQuery(searchArea(city)));
     if (response.remark) log.warn({ remark: response.remark }, 'Overpass reported a problem; results may be partial');
 
     const companies: CompanyInput[] = [];
