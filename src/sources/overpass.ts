@@ -20,6 +20,8 @@ const log = createLogger('overpass');
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
+  // Slower and updated less often; last resort.
+  'https://overpass.kumi.systems/api/interpreter',
 ];
 
 // Fair use: at most one query every 10 seconds, across all endpoints.

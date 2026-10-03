@@ -43,9 +43,34 @@ export function matchesCompanyNameKeywords(name: string): boolean {
   return COMPANY_NAME_REGEX.test(name) || COMPANY_NAME_REGEX.test(shortForm);
 }
 
-/** Names that contain IT keywords but belong to places, not employers ("Rajiv Gandhi Infotech Park"). */
-export const NON_COMPANY_NAME_REGEX =
-  /\b(?:it|infotech|info tech|tech|technology|software|knowledge|business)\s*park\b|\bsez\b|\bswimming pool\b|\bcampus\b|\bparking\b|\bbus (?:stop|stand|depot)\b|\bcanteen\b|\bhostel\b|\bgate\s*(?:no\.?\s*)?\d+\b|\b(?:store|showroom)\b/i;
+/**
+ * Name fragments of places and non-employers that OSM sometimes tags as companies
+ * ("Rajiv Gandhi Infotech Park", "A Wing, Technocity", "Turbhe MTNL Telephone Exchange").
+ * Matched as whole words, case-insensitively.
+ */
+const NON_COMPANY_NAME_PATTERNS: readonly string[] = [
+  String.raw`(?:it|infotech|info tech|tech|technology|software|knowledge|business)\s*park`,
+  String.raw`(?:tech|techno|info|cyber|it)\s*city`,
+  String.raw`(?:[a-z]|[ivx]+)[\s-]+wing`,
+  String.raw`twin towers?`,
+  'sez',
+  'campus',
+  'swimming pool',
+  'parking',
+  String.raw`bus (?:stop|stand|depot)`,
+  'canteen',
+  'hostel',
+  String.raw`gate\s*(?:no\.?\s*)?\d+`,
+  'store',
+  'showroom',
+  'telephone exchange',
+  'institute',
+  'academy',
+  'classes',
+  'coaching',
+];
+
+export const NON_COMPANY_NAME_REGEX = new RegExp(`\\b(?:${NON_COMPANY_NAME_PATTERNS.join('|')})\\b`, 'i');
 
 /**
  * Large employers, skipped at discovery: the target is small companies, and big-company
@@ -63,10 +88,32 @@ export const EXCLUDED_COMPANY_DOMAINS: readonly string[] = [
   'amazon.com', 'amazon.in', 'sap.com', 'vmware.com', 'dell.com', 'hp.com', 'hpe.com', 'cisco.com', 'intel.com',
   'nvidia.com', 'qualcomm.com', 'adobe.com', 'salesforce.com', 'atos.net', 'nttdata.com', 'dxc.com',
   'deloitte.com', 'pwc.com', 'pwc.in', 'ey.com', 'kpmg.com', 'siemens.com', 'bosch.com', 'bosch.in',
-  'tomtom.com', 'slb.com', 'barclays.com', 'citi.com', 'jpmorganchase.com', 'db.com', 'ubs.com',
+  'tomtom.com', 'slb.com', 'barclays.com', 'citi.com', 'jpmorganchase.com', 'db.com', 'ubs.com', 'ril.com',
+  'here.com', 'lionbridge.com',
   // Telecom
   'airtel.in', 'airtel.com', 'jio.com', 'myvi.in', 'bsnl.co.in',
 ];
+
+/**
+ * The same large employers by name, for places without a website (OSM often has a bare "IBM" or
+ * "Cognizant" office). Written in normalized form ("&" -> "and", no "pvt ltd") and matched as a
+ * name prefix. Only applied when there's no website, so "Amazon Web Solutions" with its own
+ * domain is still kept.
+ */
+export const EXCLUDED_COMPANY_NAMES: readonly string[] = [
+  'tata consultancy', 'tcs', 'infosys', 'wipro', 'hcl', 'tech mahindra', 'ltimindtree', 'lti mindtree', 'lti',
+  'mindtree', 'l and t', 'larsen and toubro', 'mphasis', 'hexaware', 'persistent systems', 'zensar', 'birlasoft',
+  'kpit', 'cybage', 'coforge', 'cyient', 'tata elxsi', 'mastek', 'eclerx', 'accenture', 'cognizant', 'capgemini',
+  'ibm', 'red hat', 'oracle', 'microsoft', 'amazon', 'vmware', 'cisco', 'intel', 'nvidia', 'qualcomm', 'adobe',
+  'salesforce', 'atos', 'ntt data', 'dxc', 'deloitte', 'pwc', 'kpmg', 'ernst and young', 'siemens', 'bosch',
+  'tomtom', 'schlumberger', 'here technologies', 'lionbridge', 'jio', 'airtel', 'vodafone', 'mtnl',
+  'bsnl',
+];
+
+/** True when a normalized company name is, or starts with, one of EXCLUDED_COMPANY_NAMES. */
+export function isExcludedCompanyName(normalizedName: string): boolean {
+  return EXCLUDED_COMPANY_NAMES.some((name) => normalizedName === name || normalizedName.startsWith(`${name} `));
+}
 
 // ─── OpenStreetMap (Overpass) ───────────────────────────────────────────────
 

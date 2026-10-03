@@ -1,5 +1,5 @@
 import { hostMatches } from '../config/domains.js';
-import { EXCLUDED_COMPANY_DOMAINS } from '../config/keywords.js';
+import { EXCLUDED_COMPANY_DOMAINS, isExcludedCompanyName } from '../config/keywords.js';
 import { Prisma, prisma, type Company, type CompanySource } from '../db/client.js';
 import type { CompanyInput } from '../sources/types.js';
 import {
@@ -37,8 +37,8 @@ function uniqueCaseInsensitive(values: readonly string[]): string[] {
 }
 
 /**
- * Cleans and normalizes raw source data. Returns null when there's no usable name or the
- * website belongs to an excluded large company.
+ * Cleans and normalizes raw source data. Returns null when there's no usable name or it's an
+ * excluded large company (by website domain, or by name when there's no website).
  */
 export function prepareCompany(input: CompanyInput): PreparedCompany | null {
   const name = cleanCompanyName(input.name);
@@ -46,7 +46,9 @@ export function prepareCompany(input: CompanyInput): PreparedCompany | null {
   if (normalizedName.length < 2) return null;
 
   const website = normalizeWebsite(input.website);
-  if (website?.domain && hostMatches(website.domain, EXCLUDED_COMPANY_DOMAINS)) return null;
+  if (website?.domain ? hostMatches(website.domain, EXCLUDED_COMPANY_DOMAINS) : isExcludedCompanyName(normalizedName)) {
+    return null;
+  }
   return {
     name,
     normalizedName,

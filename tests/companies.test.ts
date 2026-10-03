@@ -38,6 +38,12 @@ describe('prepareCompany', () => {
   it('skips nameless and excluded large companies', () => {
     expect(prepareCompany({ name: ' Pvt. Ltd. ', source: 'OVERPASS' })).toBeNull();
     expect(prepareCompany({ name: 'Tata Consultancy Services', source: 'OVERPASS', website: 'https://www.tcs.com' })).toBeNull();
+    expect(prepareCompany({ name: 'IBM', source: 'OVERPASS' })).toBeNull();
+    expect(prepareCompany({ name: 'L&T Finance - Mahape', source: 'OVERPASS' })).toBeNull();
+  });
+
+  it('only excludes by name when there is no website to tell them apart', () => {
+    expect(prepareCompany({ name: 'Amazon Web Solutions', source: 'OVERPASS', website: 'amazonwebsolutions.in' })).not.toBeNull();
   });
 });
 
