@@ -1,0 +1,30 @@
+async function request(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  return data;
+}
+
+const query = (params) => {
+  const clean = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '');
+  return clean.length ? `?${new URLSearchParams(clean)}` : '';
+};
+
+export const api = {
+  overview: () => request('GET', '/api/overview'),
+  cities: () => request('GET', '/api/cities'),
+  lookupCity: (q) => request('POST', '/api/cities/lookup', { query: q }),
+  addCity: (q) => request('POST', '/api/cities', { query: q }),
+  updateCity: (id, patch) => request('PATCH', `/api/cities/${id}`, patch),
+  deleteCity: (id) => request('DELETE', `/api/cities/${id}`),
+  companies: (params) => request('GET', `/api/companies${query(params)}`),
+  company: (id) => request('GET', `/api/companies/${id}`),
+  jobs: () => request('GET', '/api/jobs'),
+  job: (id) => request('GET', `/api/jobs/${id}`),
+  startJob: (body) => request('POST', '/api/jobs', body),
+  cancelJob: (id) => request('POST', `/api/jobs/${id}/cancel`),
+};

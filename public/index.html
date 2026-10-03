@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Outreach · cold-email</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <a class="brand" href="#/">
+          <span class="brand-mark">✉</span>
+          <span>Outreach</span>
+        </a>
+        <nav class="nav">
+          <a href="#/" data-nav="overview">Overview</a>
+          <a href="#/cities" data-nav="cities">Cities</a>
+          <a href="#/companies" data-nav="companies">Companies</a>
+          <a href="#/jobs" data-nav="jobs">Jobs</a>
+        </nav>
+        <div class="job-widget" id="job-widget"></div>
+      </aside>
+      <main class="main" id="view" aria-live="polite"></main>
+    </div>
+    <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+    <aside class="drawer" id="drawer" hidden></aside>
+    <div class="toasts" id="toasts"></div>
+    <script type="module" src="/js/main.js"></script>
+  </body>
+</html>

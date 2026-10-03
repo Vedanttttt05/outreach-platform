@@ -1,0 +1,349 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { env } from '../config/env.js';
+import { prisma, type Prisma } from '../db/client.js';
+import { discover, type DiscoverResult } from '../jobs/discover.js';
+import { enrich, type EnrichSummary } from '../jobs/enrich.js';
+import {
+  assertCityRemovable,
+  canonicalCityName,
+  cityNameFromQuery,
+  createCity,
+  DEFAULT_RADIUS_KM,
+  findCityByName,
+  removeCity,
+} from '../services/cities.js';
+import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
+import { quotaUsed } from '../services/quota.js';
+import { isSourceName, SOURCE_NAMES } from '../sources/index.js';
+import { UserError } from '../utils/errors.js';
+import { parseBoundary } from '../utils/geo.js';
+import { createLogger } from '../utils/logger.js';
+import type { JobRunner } from './jobRunner.js';
+
+const log = createLogger('ui');
+
+class NotFoundError extends Error {
+  override name = 'NotFoundError';
+}
+
+const idParam = z.object({ id: z.coerce.number().int().positive() });
+
+const companyQuery = z.object({
+  q: z.string().trim().optional(),
+  city: z.coerce.number().int().positive().optional(),
+  source: z.string().optional(),
+  status: z.enum(['all', 'pending', 'scored', 'qualified', 'below']).default('all'),
+  minScore: z.coerce.number().int().optional(),
+  hasEmail: z.stringbool().optional(),
+  sort: z.enum(['score', 'name', 'newest']).default('score'),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+const jobBody = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('discover'),
+    city: z.string().trim().min(1).optional(),
+    source: z.string().refine(isSourceName, `Source must be one of: ${SOURCE_NAMES.join(', ')}`).optional(),
+  }),
+  z.object({
+    type: z.literal('enrich'),
+    city: z.string().trim().min(1).optional(),
+    limit: z.number().int().positive().optional(),
+    force: z.boolean().optional(),
+    companyId: z.number().int().positive().optional(),
+  }),
+]);
+
+/** Per-city counts in one round trip each. */
+async function cityStats() {
+  const [cities, counts, leads] = await Promise.all([
+    prisma.city.findMany({ orderBy: { name: 'asc' } }),
+    prisma.$queryRaw<Array<{ cityId: number | null; companies: number; enriched: number; qualified: number }>>`
+      SELECT "cityId", count(*)::int AS companies, count("enrichedAt")::int AS enriched,
+             count(*) FILTER (WHERE "enrichedAt" IS NOT NULL AND score >= ${env.MIN_SCORE})::int AS qualified
+      FROM "Company" GROUP BY "cityId"`,
+    prisma.$queryRaw<Array<{ cityId: number | null; leads: number }>>`
+      SELECT c."cityId", count(l.id)::int AS leads
+      FROM "Lead" l JOIN "Company" c ON c.id = l."companyId"
+      WHERE l.status <> 'REJECTED' GROUP BY c."cityId"`,
+  ]);
+  return cities.map((city) => {
+    const count = counts.find((c) => c.cityId === city.id);
+    return {
+      id: city.id,
+      name: city.name,
+      state: city.state,
+      country: city.country,
+      active: city.active,
+      hasLimits: parseBoundary(city.boundary) !== null,
+      radiusKm: city.radiusKm,
+      lastDiscoveredAt: city.lastDiscoveredAt,
+      companies: count?.companies ?? 0,
+      enriched: count?.enriched ?? 0,
+      qualified: count?.qualified ?? 0,
+      leads: leads.find((l) => l.cityId === city.id)?.leads ?? 0,
+    };
+  });
+}
+
+function companyWhere(q: z.infer<typeof companyQuery>): Prisma.CompanyWhereInput {
+  const and: Prisma.CompanyWhereInput[] = [];
+  if (q.q) {
+    and.push({
+      OR: [
+        { name: { contains: q.q, mode: 'insensitive' } },
+        { domain: { contains: q.q, mode: 'insensitive' } },
+        { locality: { contains: q.q, mode: 'insensitive' } },
+        { techStack: { has: q.q } },
+      ],
+    });
+  }
+  if (q.city) and.push({ cityId: q.city });
+  if (q.source) and.push({ source: q.source.toUpperCase() as Prisma.CompanyWhereInput['source'] });
+  if (q.status === 'pending') and.push({ enrichedAt: null });
+  if (q.status === 'scored') and.push({ enrichedAt: { not: null } });
+  if (q.status === 'qualified') and.push({ enrichedAt: { not: null }, score: { gte: env.MIN_SCORE } });
+  if (q.status === 'below') and.push({ enrichedAt: { not: null }, score: { lt: env.MIN_SCORE } });
+  if (q.minScore !== undefined) and.push({ enrichedAt: { not: null }, score: { gte: q.minScore } });
+  if (q.hasEmail) and.push({ OR: [{ discoveredEmails: { isEmpty: false } }, { leads: { some: {} } }] });
+  return { AND: and };
+}
+
+const COMPANY_ORDER: Record<z.infer<typeof companyQuery>['sort'], Prisma.CompanyOrderByWithRelationInput[]> = {
+  score: [{ score: 'desc' }, { enrichedAt: { sort: 'desc', nulls: 'last' } }, { name: 'asc' }],
+  name: [{ name: 'asc' }],
+  newest: [{ discoveredAt: 'desc' }],
+};
+
+export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
+  app.setErrorHandler((thrown, _request, reply) => {
+    const error = thrown instanceof Error ? thrown : new Error(String(thrown));
+    if (error instanceof z.ZodError) {
+      return reply.status(400).send({ error: error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ') });
+    }
+    if (error instanceof UserError || error.name === 'JobConflictError') return reply.status(400).send({ error: error.message });
+    if (error instanceof NotFoundError) return reply.status(404).send({ error: error.message });
+    log.error({ err: error }, 'API request failed');
+    return reply.status(500).send({ error: error.message || 'Something went wrong' });
+  });
+
+  app.get('/api/overview', async () => {
+    const [cities, leadsByStatus, scores, hunterUsed] = await Promise.all([
+      cityStats(),
+      prisma.lead.groupBy({ by: ['status'], _count: true }),
+      prisma.$queryRaw<Array<{ score: number; count: number }>>`
+        SELECT score, count(*)::int AS count FROM "Company" WHERE "enrichedAt" IS NOT NULL GROUP BY score ORDER BY score`,
+      quotaUsed('hunter'),
+    ]);
+    const sum = (key: 'companies' | 'enriched' | 'qualified' | 'leads') => cities.reduce((s, c) => s + c[key], 0);
+    return {
+      config: {
+        minScore: env.MIN_SCORE,
+        dryRun: env.DRY_RUN,
+        dailyLimit: env.DAILY_LIMIT,
+        sources: {
+          overpass: true,
+          overture: true,
+          geoapify: Boolean(env.GEOAPIFY_API_KEY),
+          foursquare: Boolean(env.FOURSQUARE_API_KEY),
+          github: Boolean(env.GITHUB_TOKEN),
+          mca: 'needs a CSV file (CLI only)',
+        },
+        hunter: { enabled: Boolean(env.HUNTER_API_KEY), used: hunterUsed, limit: env.HUNTER_MONTHLY_LIMIT },
+      },
+      totals: {
+        cities: cities.length,
+        activeCities: cities.filter((c) => c.active).length,
+        companies: sum('companies'),
+        enriched: sum('enriched'),
+        qualified: sum('qualified'),
+        leads: sum('leads'),
+      },
+      leadsByStatus: Object.fromEntries(leadsByStatus.map((row) => [row.status, row._count])),
+      scoreDistribution: scores,
+      cities,
+    };
+  });
+
+  // ─── Cities ───────────────────────────────────────────────────────────────
+
+  app.get('/api/cities', async () => cityStats());
+
+  app.post('/api/cities/lookup', async (request) => {
+    const { query } = z.object({ query: z.string().trim().min(2) }).parse(request.body);
+    const requested = cityNameFromQuery(query);
+    const existing = await findCityByName(requested);
+    if (existing) throw new UserError(`"${existing.name}" is already saved.`);
+    const geo = await geocodeCity(query);
+    if (!geo) throw new UserError(`OpenStreetMap found nothing for "${query}". Try adding the state, e.g. "${requested}, Maharashtra".`);
+    const size = bboxSizeKm(geo.bbox);
+    return {
+      name: canonicalCityName(requested, geo),
+      displayName: geo.displayName,
+      state: geo.state,
+      country: geo.country,
+      placeType: geo.placeType,
+      hasLimits: geo.boundary !== null,
+      sizeKm: `${size.widthKm.toFixed(0)} x ${size.heightKm.toFixed(0)} km`,
+    };
+  });
+
+  app.post('/api/cities', async (request, reply) => {
+    const body = z
+      .object({ query: z.string().trim().min(2), radiusKm: z.number().int().min(1).max(100).default(DEFAULT_RADIUS_KM) })
+      .parse(request.body);
+    const requested = cityNameFromQuery(body.query);
+    const geo = await geocodeCity(body.query);
+    if (!geo) throw new UserError(`OpenStreetMap found nothing for "${body.query}".`);
+    const city = await createCity(canonicalCityName(requested, geo), geo, body.radiusKm);
+    return reply.status(201).send({ id: city.id, name: city.name });
+  });
+
+  app.patch('/api/cities/:id', async (request) => {
+    const { id } = idParam.parse(request.params);
+    const { active } = z.object({ active: z.boolean() }).parse(request.body);
+    const city = await prisma.city.update({ where: { id }, data: { active } }).catch(() => {
+      throw new NotFoundError('City not found');
+    });
+    return { id: city.id, active: city.active };
+  });
+
+  app.delete('/api/cities/:id', async (request) => {
+    const { id } = idParam.parse(request.params);
+    const city = await prisma.city.findUnique({ where: { id } });
+    if (!city) throw new NotFoundError('City not found');
+    await assertCityRemovable(city);
+    await removeCity(city);
+    return { ok: true };
+  });
+
+  // ─── Companies ────────────────────────────────────────────────────────────
+
+  app.get('/api/companies', async (request) => {
+    const q = companyQuery.parse(request.query);
+    const where = companyWhere(q);
+    const [total, rows] = await Promise.all([
+      prisma.company.count({ where }),
+      prisma.company.findMany({
+        where,
+        orderBy: COMPANY_ORDER[q.sort],
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: {
+          city: { select: { name: true } },
+          leads: { select: { email: true, confidence: true, status: true }, orderBy: { id: 'asc' } },
+        },
+      }),
+    ]);
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      minScore: env.MIN_SCORE,
+      items: rows.map((c) => ({
+        id: c.id,
+        name: c.name,
+        locality: c.locality,
+        city: c.city?.name ?? null,
+        website: c.website,
+        domain: c.domain,
+        phone: c.phone,
+        source: c.source,
+        score: c.enrichedAt ? c.score : null,
+        enrichError: c.enrichError,
+        techStack: c.techStack,
+        hasCareersPage: c.hasCareersPage,
+        mentionsInternship: c.mentionsInternship,
+        leads: c.leads,
+        listingEmails: c.discoveredEmails,
+      })),
+    };
+  });
+
+  app.get('/api/companies/:id', async (request) => {
+    const { id } = idParam.parse(request.params);
+    const company = await prisma.company.findUnique({
+      where: { id },
+      include: { city: { select: { name: true } }, leads: { orderBy: { id: 'asc' } } },
+    });
+    if (!company) throw new NotFoundError('Company not found');
+    return { ...company, city: company.city?.name ?? null, minScore: env.MIN_SCORE };
+  });
+
+  // ─── Jobs ─────────────────────────────────────────────────────────────────
+
+  app.get('/api/jobs', async () => jobs.list());
+
+  app.get('/api/jobs/:id', async (request) => {
+    const { id } = z.object({ id: z.string() }).parse(request.params);
+    const job = jobs.get(id);
+    if (!job) throw new NotFoundError('Job not found');
+    return job;
+  });
+
+  app.post('/api/jobs/:id/cancel', async (request) => {
+    const { id } = z.object({ id: z.string() }).parse(request.params);
+    return { cancelled: jobs.cancel(id) };
+  });
+
+  app.post('/api/jobs', async (request, reply) => {
+    const body = jobBody.parse(request.body);
+
+    if (body.type === 'discover') {
+      const label = `Discover · ${body.city ?? 'all active cities'} · ${body.source ?? 'all sources'}`;
+      const job = jobs.start('discover', label, async (ctx) => {
+        const results: DiscoverResult[] = await discover({
+          city: body.city,
+          source: body.source as (typeof SOURCE_NAMES)[number] | undefined,
+          signal: ctx.signal,
+          onProgress: (event) => {
+            if (event.type === 'source-start') {
+              ctx.progress(event.step - 1, event.steps);
+              ctx.log(`${event.city}: searching ${event.source}...`);
+            } else {
+              const r = event.result;
+              ctx.progress(event.step, event.steps);
+              ctx.log(
+                `${r.city} · ${r.source}: ${r.found} found, ${r.created} new, ${r.merged} updated, ${r.outside} in other cities` +
+                  (r.status === 'ok' ? '' : ` (${r.status})`),
+                r.status === 'ok' ? 'info' : 'warn',
+              );
+            }
+          },
+        });
+        return results;
+      });
+      return reply.status(202).send(job);
+    }
+
+    const target = body.companyId ? `company #${body.companyId}` : (body.city ?? 'all active cities');
+    const label = `Score · ${target}${body.limit ? ` (up to ${body.limit})` : ''}${body.force ? ' · re-score' : ''}`;
+    const job = jobs.start('enrich', label, async (ctx) => {
+      const summary: EnrichSummary = await enrich({
+        city: body.city,
+        limit: body.limit,
+        force: body.force,
+        companyIds: body.companyId ? [body.companyId] : undefined,
+        signal: ctx.signal,
+        onProgress: (event) => {
+          if (event.type === 'start') {
+            ctx.progress(0, event.total);
+            ctx.log(event.total === 0 ? 'Nothing to score: every company is already scored.' : `Scoring ${event.total} companies...`);
+          } else if (event.type === 'company') {
+            ctx.progress(event.done, event.total);
+            const o = event.outcome;
+            const leads = o.leadsCreated.map((l) => `${l.email} (${l.confidence})`).join(', ');
+            ctx.log(`[${o.score}] ${o.name}${o.error ? ` — ${o.error}` : ''}${leads ? ` — ${leads}` : ''}`, o.qualified ? 'info' : 'warn');
+          } else {
+            ctx.progress(event.done, event.total);
+            ctx.log(`${event.company}: ${event.reason}`, 'error');
+          }
+        },
+      });
+      return summary;
+    });
+    return reply.status(202).send(job);
+  });
+}

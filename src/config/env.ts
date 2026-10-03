@@ -58,6 +58,9 @@ const envSchema = z
     HUNTER_MONTHLY_LIMIT: intWithDefault(25).pipe(z.number().min(0)),
     GITHUB_TOKEN: optionalString,
 
+    /** Port for `npm run ui` (served on 127.0.0.1 only). */
+    UI_PORT: intWithDefault(3000).pipe(z.number().min(1).max(65535)),
+
     LOG_LEVEL: z.preprocess(
       blankToUndefined,
       z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info'),
