@@ -57,6 +57,18 @@ enum EmailType {
   FOLLOWUP_2
 }
 
+/// Who wrote a lead's opening line.
+enum LineSource {
+  /// The local Ollama model.
+  OLLAMA
+  /// The rule-based fallback ("Noticed X works on Y projects.").
+  FALLBACK
+  /// Written or edited by hand during review.
+  MANUAL
+  /// Imported from leads.csv.
+  CSV
+}
+
 /// A location that discovery runs against. Added via `npm run city:add`.
 model City {
   id               Int       @id @default(autoincrement())
@@ -133,9 +145,12 @@ model Lead {
   emailSource      EmailSource
   confidence       Confidence
   personalizedLine String?
+  lineSource       LineSource?
   subject          String?
   notes            String?
   status           LeadStatus  @default(NEW)
+  /// Set when a person approves, rejects or edits the lead; re-scoring never overrides those decisions.
+  reviewedAt       DateTime?
   /// Message-ID of the initial email (thread root).
   messageId        String?
   /// Message-ID of the most recent email we sent (used for In-Reply-To).

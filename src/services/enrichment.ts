@@ -118,7 +118,13 @@ export async function enrichCompany(company: Company): Promise<EnrichmentOutcome
   const leadsCreated = await prisma.$transaction(async (tx) => {
     // Re-enrichment rebuilds leads nobody has acted on yet (better extraction may find better ones).
     await tx.lead.deleteMany({
-      where: { companyId: company.id, status: { in: ['NEW', 'REJECTED'] }, personalizedLine: null, emailLogs: { none: {} } },
+      where: {
+        companyId: company.id,
+        status: { in: ['NEW', 'REJECTED'] },
+        personalizedLine: null,
+        reviewedAt: null,
+        emailLogs: { none: {} },
+      },
     });
     const existing = await tx.lead.findMany({ where: { companyId: company.id }, select: { email: true } });
     const taken = new Set(
@@ -140,9 +146,9 @@ export async function enrichCompany(company: Company): Promise<EnrichmentOutcome
       })),
       skipDuplicates: true,
     });
-    // Re-scoring can move untouched leads between NEW and REJECTED; approved or contacted ones stay as they are.
+    // Re-scoring can move untouched leads between NEW and REJECTED; reviewed, approved or contacted ones stay as they are.
     await tx.lead.updateMany({
-      where: { companyId: company.id, status: { in: ['NEW', 'REJECTED'] } },
+      where: { companyId: company.id, status: { in: ['NEW', 'REJECTED'] }, reviewedAt: null },
       data: { status: qualified ? 'NEW' : 'REJECTED' },
     });
 
