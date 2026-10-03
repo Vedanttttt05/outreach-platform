@@ -90,7 +90,8 @@ export const NON_COMPANY_NAME_REGEX = new RegExp(`\\b(?:${NON_COMPANY_NAME_PATTE
 export const EXCLUDED_COMPANY_DOMAINS: readonly string[] = [
   // Indian IT services
   'tcs.com', 'infosys.com', 'wipro.com', 'hcltech.com', 'hcl.com', 'techmahindra.com', 'ltimindtree.com',
-  'lntinfotech.com', 'mindtree.com', 'ltts.com', 'mphasis.com', 'hexaware.com', 'persistent.com', 'zensar.com',
+  'lntinfotech.com', 'mindtree.com', 'ltts.com', 'mphasis.com', 'hexaware.com', 'hexawarecareers.com', 'persistent.com',
+  'zensar.com',
   'birlasoft.com', 'kpit.com', 'cybage.com', 'coforge.com', 'cyient.com', 'tataelxsi.com', 'mastek.com',
   'happiestminds.com', 'sonata-software.com',
   // Global tech, consulting, banks

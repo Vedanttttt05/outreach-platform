@@ -49,7 +49,7 @@ Nothing is seeded. Discovery only runs for cities you add, and only for the acti
 ```bash
 npm run city:add -- "Navi Mumbai"            # geocodes via OpenStreetMap Nominatim, asks before saving
 npm run city:add -- "Aurangabad, Maharashtra" # add a region to disambiguate; saved as "Aurangabad"
-npm run city:add -- "Pune" --radius 20       # radius (km) for radius-based sources, default 15
+npm run city:add -- "Pune" --radius 20       # how far around the center sources search (km), default 15
 npm run city:list
 npm run city:disable -- "Pune"               # keep data, skip in discovery
 npm run city:enable -- "Pune"
@@ -59,6 +59,11 @@ npm run city:remove -- "Pune"                # only allowed while the city has n
 City names are case-insensitive in every command. `city:remove` refuses when a city has companies,
 so lead history (and the "never email the same person twice" guarantee) is never lost. Disable the
 city instead.
+
+`city:add` also stores the city's **official limits** (its boundary polygon) when OpenStreetMap has
+them, for example Navi Mumbai, Thane, Bengaluru and Panvel. Some big cities (Mumbai, Pune, Nashik)
+only exist as a point in OSM, and that's fine: see [Which city a company belongs to](#which-city-a-company-belongs-to).
+Cities saved before boundaries were stored get them on their next discovery run.
 
 ## Discovering companies
 
@@ -75,21 +80,36 @@ already known. Re-running discovery is safe: existing companies only get their e
 
 | Source | Needs | What it does |
 |---|---|---|
-| `overpass` | nothing | OpenStreetMap via the Overpass API, inside the city's bounding box. Finds places whose name matches the keyword list, or tagged `office=it/company/software/telecommunication` or `craft=software`. One query per 10 s. Retries move to a mirror when the main server is busy. |
-| `overture` | nothing | [Overture Maps](https://overturemaps.org) Places: open business listings from Meta, Microsoft, AWS, TomTom and others. This is the largest source by far. DuckDB reads the latest release straight from its public S3 bucket, fetching only the data around the city, in about 20 s. Keeps software/IT/web-design categories, plus keyword-named offices. Searches the city box widened to `radiusKm`. |
-| `geoapify` | `GEOAPIFY_API_KEY` | Geoapify Places (office and commercial-building categories) within `radiusKm` of the city center. IT and company offices are kept; other categories need a keyword name. Mostly OSM data, so it adds little on top of `overpass` + `overture`. It is slow (10–45 s per page). Free plan: 3,000 credits/day; one city costs at most 100. |
+| `overpass` | nothing | OpenStreetMap via the Overpass API. Finds places whose name matches the keyword list, or tagged `office=it/company/software/telecommunication` or `craft=software`. One query per 10 s. Retries move to a mirror when the main server is busy. |
+| `overture` | nothing | [Overture Maps](https://overturemaps.org) Places: open business listings from Meta, Microsoft, AWS, TomTom and others. This is the largest source by far. DuckDB reads the latest release straight from its public S3 bucket, fetching only the data around the city, in about 20 s. Keeps software/IT/web-design categories, plus keyword-named offices. |
+| `geoapify` | `GEOAPIFY_API_KEY` | Geoapify Places (office and commercial-building categories). IT and company offices are kept; other categories need a keyword name. Mostly OSM data, so it adds little on top of `overpass` + `overture`. It is slow (10–45 s per page). Free plan: 3,000 credits/day; one city costs at most 100. |
 | `foursquare` | `FOURSQUARE_API_KEY` | Foursquare Places in the Software Company, IT Service, Technology Business, Tech Startup and Website Designer categories, plus searches for "software company", "web development", "IT services" and "app development". Chains are excluded, as are repair shops and retail. About 10 API calls per city. Uses the 2025+ API, so the key must be a **service key**. |
 | `mca` | `--file` | A "Company Master Data" CSV you download from [data.gov.in](https://data.gov.in). Keeps active companies with keyword names, registered in the last 8 years, whose registered address mentions a saved city. Old city names such as Bangalore and Bombay are understood. Both known header styles are supported. |
 | `github` | `GITHUB_TOKEN` | GitHub organizations whose profile location is the city. Requires a website, skips student clubs, colleges and communities, and stores the org's top repo languages and public email. |
 
 Sources without their key are skipped with a log line. A failing source doesn't stop the others.
 
-For a sense of scale, Navi Mumbai yielded `overpass` 8, `overture` 1,004, `foursquare` 66 and
-`geoapify` 13 new companies. About 80% had a website and 58% an email.
+### Which city a company belongs to
 
-`radiusKm` (default 15) decides how far around the center the radius-based sources look. It is set with
-`city:add --radius`. Around a city that sits inside a bigger metro (like Navi Mumbai next to Mumbai), the
-area includes neighbouring suburbs.
+Sources search a generous window: the city's box widened to `radiusKm` around the center. That
+window always catches neighbouring cities (searching around Navi Mumbai finds Thane and Powai), so
+each place is then checked against the city:
+
+1. Inside this city's official limits → **kept**. Inside another saved city's limits → left for that city.
+2. Its address locality names this city → **kept**. This covers places just outside the limits that
+   people still call the city, such as Kharghar listings that say "Navi Mumbai".
+3. Outside this city's limits (when it has limits) → left out.
+4. Its locality names a different known city ("Thane", "Pimpri-Chinchwad") → left out.
+5. Otherwise (no locality, or just a neighbourhood like "Hinjawadi") → kept if inside the city's box.
+
+"Navi Mumbai" never counts as Mumbai, and "New Delhi" does count as Delhi. Known cities and aliases
+are in [`src/config/keywords.ts`](src/config/keywords.ts) (`KNOWN_CITY_NAMES`, `CITY_ALIASES`). Add a
+neighbouring city there, or save it with `city:add`, to keep it separate. The `outside` column of the
+discover summary counts places left out by this check. Registry (MCA) and GitHub results have their
+own address and location rules.
+
+For example, searching around Navi Mumbai found about 1,290 places. 743 were left out as Mumbai,
+Thane and others, and 471 Navi Mumbai companies were kept (80% with a website, 56% with an email).
 
 **Getting keys (all optional, all free tiers):**
 [Geoapify](https://myprojects.geoapify.com) API key ·
