@@ -526,6 +526,7 @@ export const GENERIC_MAILBOXES: readonly string[] = [
   'bd', 'bdm', 'presales', 'export', 'exports', 'online', 'enquire', 'ask', 'chat', 'call', 'start', 'build',
   'create', 'idea', 'ideas', 'global', 'india', 'world', 'group', 'helpdesk', 'servicedesk', 'hosting', 'server',
   'domains', 'erp', 'crm', 'accounting', 'tally', 'gst', 'tax', 'audit', 'welcome', 'namaste', 'greetings',
+  'manager', 'head', 'cell', 'dept', 'department', 'ict', 'resource', 'resources',
 ];
 
 /**

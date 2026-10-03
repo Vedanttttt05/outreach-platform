@@ -131,12 +131,27 @@ export function filterEmailCandidates(candidates: readonly EmailCandidate[], com
 
 const titleCase = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
+/** Two mailbox words run together: "itsupport", "salesteam". */
+function isRoleCompound(token: string): boolean {
+  for (let i = 2; i <= token.length - 2; i++) {
+    if (isRoleWord(token.slice(0, i)) && isRoleWord(token.slice(i))) return true;
+  }
+  return false;
+}
+
+/** "acme.infotech", "itsupport", "basudebit": a business or department rather than a person. */
+function looksLikeBusiness(local: string, tokens: readonly string[]): boolean {
+  if (BUSINESS_WORDS_REGEX.test(local) || tokens.some((t) => isRoleWord(t) || isRoleCompound(t))) return true;
+  // Plenty of names end in "it" (Amit, Abhijit, Harshit) but they're short; "basudebit" is "<name> IT".
+  return tokens.some((t) => t.length >= 9 && t.endsWith('it'));
+}
+
 /** "rahul.sharma" -> "Rahul Sharma" when the local part looks like a person's name. */
 export function personNameFromLocal(local: string, companyName = ''): string | null {
   const tokens = local.split(/[._+-]+/).filter(Boolean);
   if (tokens.length === 0 || tokens.length > 3 || local.length > 25) return null;
   if (!tokens.every((t) => /^[a-z]{1,15}$/.test(t)) || !tokens.some((t) => t.length >= 3)) return null;
-  if (!/[aeiou]/.test(local) || BUSINESS_WORDS_REGEX.test(local) || tokens.some(isRoleWord)) return null;
+  if (!/[aeiou]/.test(local) || looksLikeBusiness(local, tokens)) return null;
   const companyTokens = companyName.toLowerCase().split(/\s+/).filter((t) => t.length >= 4);
   if (companyTokens.some((t) => local.includes(t))) return null;
   return tokens.map(titleCase).join(' ');
