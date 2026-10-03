@@ -494,6 +494,13 @@ export const GENERIC_MAILBOXES: readonly string[] = [
   'inquiry', 'inquiries', 'office', 'mail', 'email', 'team', 'help', 'business', 'marketing', 'accounts',
   'account', 'billing', 'service', 'services', 'connect', 'query', 'queries', 'biz', 'general', 'webmaster',
   'web', 'website', 'feedback', 'partners', 'partnerships', 'media', 'press', 'legal', 'privacy', 'abuse',
+  // Department/role words that look like names to a naive check ("seo@", "experts@")
+  'seo', 'smm', 'digital', 'design', 'designs', 'creative', 'studio', 'dev', 'devs', 'developer', 'developers',
+  'development', 'tech', 'techsupport', 'it', 'ops', 'operations', 'project', 'projects', 'solutions', 'solution',
+  'consulting', 'consult', 'quote', 'quotes', 'order', 'orders', 'care', 'customercare', 'customer', 'customers',
+  'client', 'clients', 'partner', 'reach', 'talk', 'letstalk', 'getintouch', 'expert', 'experts', 'work', 'works',
+  'hire', 'training', 'academy', 'education', 'events', 'event', 'social', 'content', 'growth', 'success',
+  'reception', 'frontdesk', 'desk', 'mailbox', 'inbox', 'request', 'requests', 'corporate', 'official',
 ];
 
 /** Words that mark an email local part as a business name rather than a person ("acme.infotech@gmail.com"). */
