@@ -50,6 +50,31 @@ interface OverpassResponse {
   remark?: string;
 }
 
+/** Big areas time out on the public servers, so windows wider than this are queried in tiles. */
+const MAX_TILE_KM = 35;
+const KM_PER_DEG_LAT = 111.32;
+
+/** Splits an area into a grid of tiles no wider or taller than `maxKm`. */
+export function tileArea(area: Area, maxKm = MAX_TILE_KM): Area[] {
+  const midLat = ((area.north + area.south) / 2) * (Math.PI / 180);
+  const rows = Math.max(1, Math.ceil(((area.north - area.south) * KM_PER_DEG_LAT) / maxKm));
+  const cols = Math.max(1, Math.ceil(((area.east - area.west) * KM_PER_DEG_LAT * Math.cos(midLat)) / maxKm));
+  const dLat = (area.north - area.south) / rows;
+  const dLng = (area.east - area.west) / cols;
+  const tiles: Area[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      tiles.push({
+        south: area.south + r * dLat,
+        north: area.south + (r + 1) * dLat,
+        west: area.west + c * dLng,
+        east: area.west + (c + 1) * dLng,
+      });
+    }
+  }
+  return tiles;
+}
+
 /** Escapes a literal for use inside an Overpass QL regex string ("..."). */
 function overpassRegexLiteral(term: string): string {
   const regexEscaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -169,13 +194,25 @@ export class OverpassSource implements Source {
   }
 
   async discover(city: City): Promise<CompanyInput[]> {
-    await overpassLimiter.acquire('overpass');
-    const response = await runQuery(buildOverpassQuery(searchArea(city)));
-    if (response.remark) log.warn({ remark: response.remark }, 'Overpass reported a problem; results may be partial');
+    const tiles = tileArea(searchArea(city));
+    const elements = new Map<string, OverpassElement>();
+    let failures = 0;
+    for (const tile of tiles) {
+      try {
+        await overpassLimiter.acquire('overpass');
+        const response = await runQuery(buildOverpassQuery(tile));
+        if (response.remark) log.warn({ remark: response.remark }, 'Overpass reported a problem; results may be partial');
+        for (const element of response.elements) elements.set(`${element.type}/${element.id}`, element);
+      } catch (error) {
+        failures++;
+        log.warn({ city: city.name, reason: error instanceof Error ? error.message : String(error) }, `Overpass tile ${failures} failed`);
+      }
+    }
+    if (failures === tiles.length) throw new Error(`Overpass is unavailable (all ${tiles.length} queries failed); try again later`);
 
     const companies: CompanyInput[] = [];
     const skipped: Record<string, number> = {};
-    for (const element of response.elements) {
+    for (const element of elements.values()) {
       const result = mapOverpassElement(element);
       if ('company' in result) {
         companies.push(result.company);
@@ -187,8 +224,8 @@ export class OverpassSource implements Source {
     }
 
     log.info(
-      { city: city.name, elements: response.elements.length, kept: companies.length, skipped },
-      `Overpass: ${companies.length}/${response.elements.length} elements look like companies`,
+      { city: city.name, tiles: tiles.length, failedTiles: failures, elements: elements.size, kept: companies.length, skipped },
+      `Overpass: ${companies.length}/${elements.size} elements look like companies`,
     );
     return companies;
   }

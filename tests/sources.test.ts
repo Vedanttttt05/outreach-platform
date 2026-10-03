@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { isRelevantFoursquarePlace, mapFoursquarePlace } from '../src/sources/foursquare.js';
 import { mapGeoapifyFeature } from '../src/sources/geoapify.js';
 import { looksLikeCommunityOrg, topLanguages } from '../src/sources/github.js';
-import { buildOverpassQuery, mapOverpassElement, type OverpassElement } from '../src/sources/overpass.js';
+import { buildOverpassQuery, mapOverpassElement, tileArea, type OverpassElement } from '../src/sources/overpass.js';
 import { nextLinkFromHeader } from '../src/utils/http.js';
 
 const node = (tags: Record<string, string>): OverpassElement => ({ type: 'node', id: 1, tags });
@@ -68,6 +68,15 @@ describe('overpass', () => {
     [{ office: 'company' }, 'no name'],
   ])('skips %o (%s)', (tags, reason) => {
     expect(mapOverpassElement(node(tags))).toEqual({ skipped: reason });
+  });
+
+  it('splits wide search windows into tiles', () => {
+    // ~53 x 53 km (Delhi) -> 2 x 2 tiles of at most 35 km; a small city stays one query.
+    const delhi = tileArea({ south: 28.4, west: 76.84, north: 28.88, east: 77.385 });
+    expect(delhi).toHaveLength(4);
+    expect(delhi[0]).toMatchObject({ south: 28.4, west: 76.84 });
+    expect(delhi[3]).toMatchObject({ north: 28.88, east: 77.385 });
+    expect(tileArea({ south: 19.0, west: 72.98, north: 19.19, east: 73.05 })).toHaveLength(1);
   });
 
   it('keeps a shop-tagged element that is also an office', () => {

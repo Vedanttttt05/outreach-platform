@@ -125,6 +125,29 @@ function localityIs(locality: string, terms: readonly string[]): boolean {
   return terms.some((term) => segments.has(term) || (term.includes(' ') && termRegex(term).test(folded)));
 }
 
+/**
+ * The saved city a locality confidently names ("Sector 2, Noida" -> Noida), if any. Own names
+ * beat metro-area members, then longer names win ("Navi Mumbai" over "Mumbai"). Uses whole
+ * segments for single words, so "Kalyan Nagar" names no city.
+ */
+export function cityNamedByLocality<T extends NamedCity>(locality: string, cities: readonly T[]): T | null {
+  const names = cities.map((c) => c.name);
+  let best: T | null = null;
+  let bestScore = 0;
+  for (const city of cities) {
+    const others = names.filter((n) => n !== city.name);
+    for (const { term, kind } of cityTermList(city.name, others)) {
+      if (!localityIs(locality, [term])) continue;
+      const score = term.length + (kind === 'name' ? 1000 : 0);
+      if (score > bestScore) {
+        best = city;
+        bestScore = score;
+      }
+    }
+  }
+  return best;
+}
+
 /** Removes mentions of other cities whose names contain one of this city's ("Navi Mumbai" for Mumbai). */
 function maskContainingNames(text: string, ownTerms: readonly string[], otherCityNames: readonly string[]): string {
   const own = new Set(ownTerms);

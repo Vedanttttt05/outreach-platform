@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { prisma, type City } from '../db/client.js';
 import { backfillCityBoundary, findCityByName, getActiveCities, getAllCities } from '../services/cities.js';
 import { createMembershipCheck } from '../services/cityMembership.js';
-import { upsertCompany } from '../services/companies.js';
+import { reassignByLocality, upsertCompany } from '../services/companies.js';
 import { createSources, isSourceName, SOURCE_NAMES, type Source, type SourceName } from '../sources/index.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
@@ -20,7 +20,14 @@ export interface DiscoverOptions {
   source?: SourceName;
   /** data.gov.in company master CSV for the MCA source. */
   mcaFile?: string;
+  /** Stops before the next source when aborted (the UI's cancel button). */
+  signal?: AbortSignal;
+  onProgress?: (event: DiscoverProgress) => void;
 }
+
+export type DiscoverProgress =
+  | { type: 'source-start'; city: string; source: string; step: number; steps: number }
+  | { type: 'source-done'; result: DiscoverResult; step: number; steps: number };
 
 export interface DiscoverResult {
   city: string;
@@ -85,6 +92,8 @@ export async function discover(options: DiscoverOptions = {}): Promise<DiscoverR
   const activeCities = options.city ? await getActiveCities() : cities;
   const sources = selectSources(options, activeCities);
   const results: DiscoverResult[] = [];
+  const signal = options.signal ?? shutdownSignal;
+  const steps = cities.length * sources.length;
 
   for (const savedCity of cities) {
     const city = await withBoundary(savedCity);
@@ -92,7 +101,8 @@ export async function discover(options: DiscoverOptions = {}): Promise<DiscoverR
     const belongsToCity = createMembershipCheck(city, await getAllCities());
     let succeeded = 0;
     for (const source of sources) {
-      if (shutdownSignal.aborted) return results;
+      if (signal.aborted) return results;
+      options.onProgress?.({ type: 'source-start', city: city.name, source: source.name, step: results.length + 1, steps });
       const result: DiscoverResult = {
         city: city.name,
         source: source.name,
@@ -123,11 +133,15 @@ export async function discover(options: DiscoverOptions = {}): Promise<DiscoverR
         log.debug({ err: error }, 'Source failure details');
       }
       results.push(result);
+      options.onProgress?.({ type: 'source-done', result, step: results.length, steps });
     }
     if (succeeded > 0) {
       await prisma.city.update({ where: { id: city.id }, data: { lastDiscoveredAt: new Date() } });
     }
   }
+
+  const moved = await reassignByLocality();
+  if (moved > 0) log.info(`Moved ${moved} companies to the saved city their address names`);
   return results;
 }
 

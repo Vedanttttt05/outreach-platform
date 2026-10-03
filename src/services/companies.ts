@@ -2,6 +2,7 @@ import { hostMatches } from '../config/domains.js';
 import { EXCLUDED_COMPANY_DOMAINS, isExcludedCompanyName } from '../config/keywords.js';
 import { Prisma, prisma, type Company, type CompanySource } from '../db/client.js';
 import type { CompanyInput } from '../sources/types.js';
+import { cityForLocality } from './cityMembership.js';
 import {
   cleanCompanyName,
   cleanPhones,
@@ -142,6 +143,34 @@ async function mergeInto(existing: Company, company: PreparedCompany, cityId: nu
   if (Object.keys(patch).length === 0) return 'unchanged';
   await prisma.company.update({ where: { id: existing.id }, data: patch });
   return 'merged';
+}
+
+/**
+ * Moves companies whose locality names a different saved city to that city. Fixes placements made
+ * before that city was saved (or from listings with misplaced map pins). Returns how many moved.
+ */
+export async function reassignByLocality(): Promise<number> {
+  const cities = await prisma.city.findMany({ select: { id: true, name: true } });
+  const companies = await prisma.company.findMany({
+    where: { locality: { not: null } },
+    select: { id: true, locality: true, cityId: true, normalizedName: true },
+  });
+  const cache = new Map<string, number | null>();
+  let moved = 0;
+  for (const company of companies) {
+    const key = company.locality!;
+    if (!cache.has(key)) cache.set(key, cityForLocality(key, null, cities)?.id ?? null);
+    const targetId = cache.get(key);
+    if (!targetId || targetId === company.cityId) continue;
+    const clash = await prisma.company.findFirst({
+      where: { normalizedName: company.normalizedName, cityId: targetId },
+      select: { id: true },
+    });
+    if (clash) continue;
+    await prisma.company.update({ where: { id: company.id }, data: { cityId: targetId } });
+    moved++;
+  }
+  return moved;
 }
 
 const isUniqueViolation = (error: unknown) =>
