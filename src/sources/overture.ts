@@ -9,6 +9,7 @@ import {
 } from '../config/keywords.js';
 import type { City } from '../db/client.js';
 import { searchArea } from '../utils/geo.js';
+import { errorMessage } from '../utils/errors.js';
 import { fetchWithTimeout, HttpError } from '../utils/http.js';
 import { onShutdown } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
@@ -91,6 +92,11 @@ export async function latestOvertureRelease(): Promise<string> {
   return latest;
 }
 
+/** DuckDB reports S3/HTTP failures as "IO Error: ..." (DNS blips, resets, timeouts, throttling). */
+export function isTransientDuckDbError(error: unknown): boolean {
+  return /IO Error|Could not resolve|Connection|timed out|timeout|HTTP (?:429|5\d\d)/i.test(errorMessage(error));
+}
+
 let connection: Promise<DuckDBConnection> | undefined;
 
 function getConnection(): Promise<DuckDBConnection> {
@@ -143,15 +149,24 @@ export class OvertureSource implements Source {
     const conn = await getConnection();
 
     const started = Date.now();
-    const reader = await conn.runAndReadAll(placesQuery(release), [
-      area.west,
-      area.east,
-      area.south,
-      area.north,
-      OVERTURE_MIN_CONFIDENCE,
-      listValue([...OVERTURE_CATEGORIES]),
-      namePrefilterRegex(),
-    ]);
+    const reader = await withRetry(
+      () =>
+        conn.runAndReadAll(placesQuery(release), [
+          area.west,
+          area.east,
+          area.south,
+          area.north,
+          OVERTURE_MIN_CONFIDENCE,
+          listValue([...OVERTURE_CATEGORIES]),
+          namePrefilterRegex(),
+        ]),
+      {
+        baseDelayMs: 5_000,
+        shouldRetry: isTransientDuckDbError,
+        onRetry: (error, attempt, delayMs) =>
+          log.warn({ attempt, delayMs, reason: errorMessage(error) }, 'Network problem reading Overture data, retrying'),
+      },
+    );
     const places = reader.getRowObjectsJS() as unknown as OverturePlace[];
 
     const companies: CompanyInput[] = [];
