@@ -8,6 +8,7 @@ import {
   BOUNCE_SUBJECT,
   DELAY_NOTICE,
   GMAIL_IMAP,
+  INBOX_LOOKBACK_DAYS,
   OPT_OUT,
   QUOTE_START,
 } from '../config/sending.js';
@@ -223,7 +224,8 @@ export async function checkInbox(options: { signal?: AbortSignal } = {}): Promis
     summary.mailbox = await mailboxToScan(client);
     const lock = await client.getMailboxLock(summary.mailbox);
     try {
-      const uids = (await client.search({ since: addDays(firstSent, -1) }, { uid: true })) || [];
+      const since = new Date(Math.max(addDays(firstSent, -1).getTime(), addDays(new Date(), -INBOX_LOOKBACK_DAYS).getTime()));
+      const uids = (await client.search({ since }, { uid: true })) || [];
       summary.scanned = uids.length;
       const candidates: number[] = [];
       if (uids.length > 0) {

@@ -9,6 +9,9 @@ export const GMAIL_IMAP = { host: 'imap.gmail.com', port: 993 } as const;
  */
 export const BOUNCE_GUARD = { days: 14, minBounces: 3, maxRate: 0.08 } as const;
 
+/** How far back an inbox check reads (older mail was read by earlier checks). */
+export const INBOX_LOOKBACK_DAYS = 45;
+
 /** Senders of delivery-failure reports. */
 export const BOUNCE_SENDER = /mailer-daemon|postmaster|mail delivery (?:subsystem|system)|delivery status notification/i;
 export const BOUNCE_SUBJECT =
