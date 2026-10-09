@@ -46,6 +46,7 @@ export async function render(root) {
       <div class="stat"><div class="value">${fmt.number(totals.companies)}</div><div class="label">Companies found</div></div>
       <div class="stat"><div class="value">${fmt.number(totals.enriched)}</div><div class="label">Scored</div></div>
       <div class="stat"><div class="value">${fmt.number(totals.qualified)}</div><div class="label">Qualified (score ≥ ${config.minScore})</div></div>
+      ${totals.productCompanies === undefined ? "" : html`<div class="stat"><div class="value">${fmt.number(totals.productCompanies)}</div><div class="label">Product companies that qualify</div></div>`}
       <div class="stat"><div class="value">${fmt.number(totals.leads)}</div><div class="label">Contacts to email</div></div>
     </div>
 
@@ -58,11 +59,14 @@ export async function render(root) {
             <a class="btn" href="#/cities">${totals.cities === 0 ? 'Add a city' : 'Manage'}</a>
           </div>
           <div class="step">
-            <div><div class="title">2. Discover companies</div><div class="muted small">Search map and business-listing sources in every active city.</div></div>
-            <button class="btn" data-action="discover-all" ${totals.activeCities === 0 ? 'disabled' : ''}>Discover all</button>
+            <div><div class="title">2. Discover companies</div><div class="muted small">Search map and business listings, and YC's startup directory for product companies, in every active city. New companies are scored next.</div></div>
+            <div class="actions">
+              <button class="btn" data-action="discover-yc" ${totals.activeCities === 0 ? 'disabled' : ''} title="Only YC startups (product companies): takes seconds">Add YC startups</button>
+              <button class="btn" data-action="discover-all" ${totals.activeCities === 0 ? 'disabled' : ''}>Discover all</button>
+            </div>
           </div>
           <div class="step">
-            <div><div class="title">3. Score companies</div><div class="muted small">${pending > 0 ? `${fmt.number(pending)} not scored yet. Each site is read politely (about 20 s each, 16 at a time).` : 'Everything found so far is scored.'}</div></div>
+            <div><div class="title">3. Score companies</div><div class="muted small">${pending > 0 ? `${fmt.number(pending)} not scored yet. 32 sites are read at a time, at most one page a second per site; the AI check and opening lines follow as their own jobs.` : 'Everything found so far is scored.'}</div></div>
             <div class="actions">
               <button class="btn" data-action="score-sample" ${pending === 0 ? 'disabled' : ''}>Score 100</button>
               <button class="btn btn-primary" data-action="score-all" ${pending === 0 ? 'disabled' : ''}>Score all</button>
@@ -144,6 +148,7 @@ export async function render(root) {
     const { action, city } = button.dataset;
     withBusy(button, async () => {
       if (action === 'discover-all') await startJob({ type: 'discover' });
+      if (action === 'discover-yc') await startJob({ type: 'discover', source: 'yc' });
       if (action === 'score-all') await startJob({ type: 'enrich' });
       if (action === 'score-sample') await startJob({ type: 'enrich', limit: 100 });
       if (action === 'discover') await discoverCity(city);

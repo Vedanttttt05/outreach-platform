@@ -281,7 +281,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
   });
 
   app.get('/api/overview', async () => {
-    const [cities, leadsByStatus, scores, hunterUsed, review, ollama] = await Promise.all([
+    const [cities, leadsByStatus, scores, hunterUsed, review, ollama, productCompanies] = await Promise.all([
       cityStats(),
       prisma.lead.groupBy({ by: ['status'], _count: true }),
       prisma.$queryRaw<Array<{ score: number; count: number }>>`
@@ -289,6 +289,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
       quotaUsed('hunter'),
       reviewCounts(),
       ollamaStatus(),
+      prisma.company.count({ where: { ...PRODUCT_COMPANY_WHERE, score: { gte: env.MIN_SCORE } } }),
     ]);
     const sum = (key: 'companies' | 'enriched' | 'qualified' | 'leads') => cities.reduce((s, c) => s + c[key], 0);
     return {
@@ -299,6 +300,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         sources: {
           overpass: true,
           overture: true,
+          yc: true,
           geoapify: Boolean(env.GEOAPIFY_API_KEY),
           foursquare: Boolean(env.FOURSQUARE_API_KEY),
           github: Boolean(env.GITHUB_TOKEN),
@@ -314,6 +316,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         enriched: sum('enriched'),
         qualified: sum('qualified'),
         leads: sum('leads'),
+        productCompanies,
       },
       leadsByStatus: Object.fromEntries(leadsByStatus.map((row) => [row.status, row._count])),
       review,
@@ -661,7 +664,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         onProgress: (event) => {
           if (event.type === 'fetching') {
             ctx.progress(0, event.steps);
-            ctx.log(`${event.city}: searching ${event.sources.join(', ')} at the same time...`);
+            ctx.log(`${event.city}: searching ${event.sources.join(', ')}${event.sources.length > 1 ? ' at the same time' : ''}...`);
           } else if (event.type === 'source-start') {
             ctx.progress(event.step - 1, event.steps);
           } else {

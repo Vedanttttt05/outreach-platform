@@ -2,7 +2,8 @@ import { env } from '../config/env.js';
 import { errorMessage } from '../utils/errors.js';
 import { fetchJson } from '../utils/http.js';
 
-const STATUS_TIMEOUT_MS = 3_000;
+/** Generous: while 32 sites are being read, this process can take a moment to handle the answer. */
+const STATUS_TIMEOUT_MS = 5_000;
 /** The first request loads the model into memory; an 8B model on a laptop CPU can take a minute or two. */
 const GENERATE_TIMEOUT_MS = 180_000;
 
@@ -33,7 +34,7 @@ export async function ollamaStatus(): Promise<OllamaStatus> {
     const { models } = await fetchJson<{ models: Array<{ name: string }> }>(
       endpoint('/api/tags'),
       { timeoutMs: STATUS_TIMEOUT_MS },
-      { retries: 0 },
+      { retries: 1 },
     );
     const modelAvailable = models.some((m) => sameModel(m.name, env.OLLAMA_MODEL));
     return {

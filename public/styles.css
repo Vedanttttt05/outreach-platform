@@ -20,6 +20,96 @@
   background: var(--bg);
 }
 
+/* Light surfaces (the sidebar is dark in both themes). */
+:root {
+  --primary-button: #2563eb;
+  --hover: #f3f4f6;
+  --surface-2: #fafbfc;
+  --row-hover: #fafbff;
+  --chip-bg: #f1f3f5;
+  --chip-text: #374151;
+  --text-soft: #4b5563;
+  --track: #d1d5db;
+  --track-soft: #e5e7eb;
+  --primary-border: #c7d7fe;
+  --mid-border: #f1d48a;
+  --bad-border: #f5b5b5;
+  --li-bg: #e8f0fb;
+  --li-text: #0a66c2;
+  --product-bg: #ede9fe;
+  --product-text: #6d28d9;
+  color-scheme: light;
+}
+
+/* Dark theme: follows the system unless the switch in the sidebar picked one. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #0b1120;
+    --panel: #111827;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --border: #263041;
+    --primary: #60a5fa;
+    --primary-soft: rgba(96, 165, 250, 0.14);
+    --good: #4ade80;
+    --good-soft: rgba(74, 222, 128, 0.13);
+    --mid: #fbbf24;
+    --mid-soft: rgba(251, 191, 36, 0.13);
+    --bad: #f87171;
+    --bad-soft: rgba(248, 113, 113, 0.13);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+    --hover: #1f2937;
+    --surface-2: #0f1626;
+    --row-hover: #162033;
+    --chip-bg: #1f2937;
+    --chip-text: #d1d5db;
+    --text-soft: #cbd5e1;
+    --track: #374151;
+    --track-soft: #1f2937;
+    --primary-border: rgba(96, 165, 250, 0.35);
+    --mid-border: rgba(251, 191, 36, 0.35);
+    --bad-border: rgba(248, 113, 113, 0.35);
+    --li-bg: rgba(10, 102, 194, 0.22);
+    --li-text: #7cb8f2;
+    --product-bg: rgba(139, 92, 246, 0.2);
+    --product-text: #c4b5fd;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme='dark'] {
+  --bg: #0b1120;
+  --panel: #111827;
+  --text: #e5e7eb;
+  --muted: #9ca3af;
+  --border: #263041;
+  --primary: #60a5fa;
+  --primary-soft: rgba(96, 165, 250, 0.14);
+  --good: #4ade80;
+  --good-soft: rgba(74, 222, 128, 0.13);
+  --mid: #fbbf24;
+  --mid-soft: rgba(251, 191, 36, 0.13);
+  --bad: #f87171;
+  --bad-soft: rgba(248, 113, 113, 0.13);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --hover: #1f2937;
+  --surface-2: #0f1626;
+  --row-hover: #162033;
+  --chip-bg: #1f2937;
+  --chip-text: #d1d5db;
+  --text-soft: #cbd5e1;
+  --track: #374151;
+  --track-soft: #1f2937;
+  --primary-border: rgba(96, 165, 250, 0.35);
+  --mid-border: rgba(251, 191, 36, 0.35);
+  --bad-border: rgba(248, 113, 113, 0.35);
+  --li-bg: rgba(10, 102, 194, 0.22);
+  --li-text: #7cb8f2;
+  --product-bg: rgba(139, 92, 246, 0.2);
+  --product-text: #c4b5fd;
+  color-scheme: dark;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -253,7 +343,7 @@ h3 {
 }
 
 .btn:hover {
-  background: #f3f4f6;
+  background: var(--hover);
 }
 
 .btn:disabled {
@@ -262,8 +352,8 @@ h3 {
 }
 
 .btn-primary {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--primary-button);
+  border-color: var(--primary-button);
   color: #fff;
 }
 
@@ -350,7 +440,7 @@ select:focus {
 .switch span {
   position: absolute;
   inset: 0;
-  background: #d1d5db;
+  background: var(--track);
   border-radius: 20px;
   cursor: pointer;
   transition: background 0.15s;
@@ -399,13 +489,13 @@ th {
   font-size: 12px;
   color: var(--muted);
   font-weight: 600;
-  background: #fafbfc;
+  background: var(--surface-2);
   position: sticky;
   top: 0;
 }
 
 tbody tr:hover {
-  background: #fafbff;
+  background: var(--row-hover);
 }
 
 tr.clickable {
@@ -458,7 +548,7 @@ th.num {
 }
 
 .score-none {
-  background: #f1f3f5;
+  background: var(--chip-bg);
   color: var(--muted);
 }
 
@@ -468,8 +558,8 @@ th.num {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-  background: #eef0f3;
-  color: #374151;
+  background: var(--chip-bg);
+  color: var(--chip-text);
   white-space: nowrap;
 }
 
@@ -515,8 +605,8 @@ th.num {
   font-size: 11px;
   padding: 1px 7px;
   border-radius: 6px;
-  background: #f1f3f5;
-  color: #374151;
+  background: var(--chip-bg);
+  color: var(--chip-text);
 }
 
 .dot {
@@ -525,7 +615,7 @@ th.num {
   height: 8px;
   border-radius: 50%;
   margin-right: 6px;
-  background: #d1d5db;
+  background: var(--track);
 }
 
 .dot.on {
@@ -537,7 +627,7 @@ th.num {
 .bar {
   height: 8px;
   border-radius: 8px;
-  background: #e5e7eb;
+  background: var(--track-soft);
   overflow: hidden;
   margin: 6px 0;
 }
@@ -601,7 +691,7 @@ th.num {
   padding: 12px 16px;
   border-radius: var(--radius);
   background: var(--primary-soft);
-  border: 1px solid #c7d7fe;
+  border: 1px solid var(--primary-border);
   margin-bottom: 16px;
 }
 
@@ -612,12 +702,12 @@ th.num {
 
 .banner-warn {
   background: var(--mid-soft);
-  border-color: #f1d48a;
+  border-color: var(--mid-border);
 }
 
 .banner-error {
   background: var(--bad-soft);
-  border-color: #f5b5b5;
+  border-color: var(--bad-border);
 }
 
 /* ─── Review ─────────────────────────────────────────────────────────────── */
@@ -651,10 +741,10 @@ th.num {
   padding: 0 6px;
   margin-left: 4px;
   border-radius: 999px;
-  background: #eef0f3;
+  background: var(--chip-bg);
   font-size: 11px;
   font-weight: 600;
-  color: #374151;
+  color: var(--chip-text);
 }
 
 .bulk {
@@ -840,12 +930,12 @@ th.num {
 }
 
 .excerpt {
-  background: #fafbfc;
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px;
   font-size: 12px;
-  color: #4b5563;
+  color: var(--text-soft);
   max-height: 160px;
   overflow: auto;
 }
@@ -926,8 +1016,8 @@ th.num {
 }
 
 .li-chip {
-  background: #e8f0fb;
-  color: #0a66c2;
+  background: var(--li-bg);
+  color: var(--li-text);
   font-weight: 600;
   vertical-align: middle;
 }
@@ -1128,9 +1218,33 @@ h2 .count {
   color: #fff;
 }
 
-/* The dark theme isn't finished yet; the switch stays hidden until it is. */
 .theme-toggle {
-  display: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 8px 10px;
+  border: 1px solid #1f2937;
+  border-radius: 8px;
+  background: transparent;
+  color: #94a3b8;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.theme-toggle:hover {
+  background: #1f2937;
+  color: #e5e7eb;
+}
+
+textarea,
+input[type='text'],
+input[type='search'],
+input[type='number'],
+select {
+  background: var(--panel);
+  color: var(--text);
 }
 
 .badge {
@@ -1144,8 +1258,8 @@ h2 .count {
 }
 
 .badge-product {
-  background: #ede9fe;
-  color: #6d28d9;
+  background: var(--product-bg);
+  color: var(--product-text);
 }
 
 .badge-hiring {
@@ -1156,4 +1270,9 @@ h2 .count {
 .job-card-head .grow {
   flex: 1;
   min-width: 0;
+}
+
+/* Tech tags flow two or three to a line instead of one under another. */
+td .chips {
+  min-width: 200px;
 }

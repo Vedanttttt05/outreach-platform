@@ -56,24 +56,33 @@ npm run ui        # then open http://localhost:3000
 
 Everything below can be done from the UI:
 
-- **Overview:** totals, the pipeline with one-click Discover and Score buttons, score distribution
-  (with Recalculate scores and AI check) and which sources are enabled.
+- **Overview:** totals (including qualifying product companies), the pipeline with one-click Discover,
+  Add YC startups and Score buttons, score distribution (with Recalculate scores and AI check) and which
+  sources are enabled.
 - **Cities:** look up and add cities (shows whether OSM has official limits), enable or disable
   them, and discover or score a city.
-- **Companies:** ranked by score, with filters (city, status, source, minimum score, has email) and
+- **Companies:** ranked by score, with filters (city, status, kind: product companies or hiring now,
+  source, minimum score, has email) and
   full-text search over name, domain, locality and tech. Click a company to see why it scored what
   it did, the AI check's verdict, its contacts and LinkedIn links, phone, address and homepage excerpt,
-  or to re-score it.
+  or to re-score it. Product companies and companies hiring now carry a badge, and an **Apply** link
+  opens their jobs or careers page.
 - **Review:** write opening lines (Ollama or rule-based), edit them and the greeting, see which of your
   projects each email mentions, preview the full email (or send it to yourself as a test), and approve
-  or reject each lead. Approved and rejected leads have their own tabs.
+  or reject each lead. Each card shows the start of the email as it will go out. Approved and rejected
+  leads have their own tabs; a filter shows only product companies or companies hiring now.
 - **LinkedIn:** companies that fit, with their LinkedIn page, people linked from their website, searches
   for HR and founders at the company, a ready connection note, and a "contacted" mark.
 - **Outreach:** send approved emails and due follow-ups, check the inbox, and see who is waiting,
   who replied and what bounced.
 - **Jobs:** discovery, scoring, AI checks, opening lines, sending and inbox checks run in the background
-  with a live progress bar and activity log. You can cancel a job, and see recent results. One job runs
-  at a time, so a long sending run (emails are minutes apart) holds the slot until it finishes or you cancel it.
+  with a live progress bar and activity log. Start as many as you like: jobs that use different things
+  run at the same time (web: discovery and scoring; AI: AI checks and opening lines; mail: sending and the
+  inbox), and the others wait in a queue you can remove them from. Steps follow on their own: discovery
+  queues scoring of the new companies, and scoring a city queues its AI check and opening lines.
+
+The sidebar shows how many contacts wait for review, replies, and running jobs. The theme follows your
+system (light or dark); the switch at the bottom of the sidebar overrides it.
 
 The server only listens on `127.0.0.1`, so it isn't reachable from other machines. Use `UI_PORT` in
 `.env` to change the port. The CLI commands below do the same things and are handy for scripting.
@@ -124,8 +133,11 @@ already known. Re-running discovery is safe: existing companies only get their e
 | `foursquare` | `FOURSQUARE_API_KEY` | Foursquare Places in the Software Company, IT Service, Technology Business, Tech Startup and Website Designer categories, plus searches for "software company", "web development", "IT services" and "app development". Chains are excluded, as are repair shops and retail. About 10 API calls per city. Uses the 2025+ API, so the key must be a **service key**. |
 | `mca` | `--file` | A "Company Master Data" CSV you download from [data.gov.in](https://data.gov.in). Keeps active companies with keyword names, registered in the last 8 years, whose registered address mentions a saved city. Old city names such as Bangalore and Bombay are understood. Both known header styles are supported. |
 | `github` | `GITHUB_TOKEN` | GitHub organizations whose profile location is the city. Requires a website, skips student clubs, colleges and communities, and stores the org's top repo languages and public email. |
+| `yc` | nothing | Product startups: active Y Combinator companies based in the city, from the open [yc-oss](https://github.com/yc-oss/api) copy of YC's public directory (one ~10 MB download, seconds). They're marked as product companies (+3 points, since startup sites rarely name their stack), with their YC jobs page as the Apply link when they're hiring. A startup the map sources already found gets these details merged in. |
 
-Sources without their key are skipped with a log line. A failing source doesn't stop the others.
+Sources without their key are skipped with a log line. A failing source doesn't stop the others. All
+sources are searched at the same time, then saved one after another with a few batched queries each (the
+database is a network hop away, so saving company by company took longer than searching).
 
 ### Which city a company belongs to
 
@@ -217,12 +229,14 @@ npm run fitcheck                        # AI check of companies scored before Ol
 For each company, enrichment:
 
 1. **Finds the website.** If there isn't one, it tries `<name>.com/.in/.co.in/.tech/.io` (and the first
-   word for distinctive brands). A guess is accepted only if it returns HTTP 200 and the page names
-   the company.
+   word for distinctive brands): the guesses that exist in DNS are read at the same time. A guess is
+   accepted only if it returns HTTP 200 and the page names the company.
 2. **Reads the site politely:** the homepage plus up to 6 useful pages (careers, services,
-   technologies, about, team, contact). It respects robots.txt, waits at least 2 s between requests
+   technologies, about, team, contact). It respects robots.txt, waits at least 1 s between requests
    to the same site, uses a 10 s timeout and a descriptive User-Agent, and falls back to http:// when a
-   site's HTTPS is broken. 16 different sites are read in parallel.
+   site's HTTPS is broken. 32 different sites are read in parallel. The AI check runs afterwards, as its
+   own pass (`npm run enrich` runs it at the end; in the UI it's a queued job), so crawling never waits
+   for the GPU.
 3. **Collects contacts** from mailto links, page text (including "name [at] domain [dot] com"),
    Cloudflare-protected addresses, the directory listings, GitHub org members (with `GITHUB_TOKEN`),
    and Hunter (with `HUNTER_API_KEY`, only for companies without a named contact that would score 7+ with one,
@@ -256,6 +270,7 @@ Keywords are matched on the homepage, services/technology, about and careers pag
 | Marketing/SEO/social media agency with no development services | −2 |
 | Only generic or guessed emails | −1 |
 | Training institute or course seller: two or more of "job-oriented courses", "100% placement", "next batch", "our trainers", "diploma in"... | −5 |
+| Product company (a YC startup) | +3 |
 | AI check (only when Ollama runs): builds software with backend work | +1 |
 | AI check: training institute, staffing agency, IT hardware/CCTV/AMC shop, marketing agency or other non-software business | −4 |
 
