@@ -3,6 +3,7 @@ import { linkedinNote, LINKEDIN_NOTE_LIMIT } from '../src/services/composer.js';
 import { parsePage } from '../src/services/crawler.js';
 import {
   collectPeople,
+  parseStoredPeople,
   linkedinSearchLinks,
   looksLikePersonName,
   nameFromProfileSlug,
@@ -157,5 +158,15 @@ describe('linkedinNote', () => {
 
   it('rejects a subject line', () => {
     expect(() => parseTemplate('linkedin', 'Subject: hi\n\nHello')).toThrow(/no subject/);
+  });
+});
+
+describe('honorifics', () => {
+  it('are dropped from stored and found names', () => {
+    const links: LinkedinLink[] = [
+      { kind: 'person', url: 'https://www.linkedin.com/in/tanveer', slug: 'tanveer', name: 'Mr. Tanveer Patel', role: 'Founder' },
+    ];
+    expect(collectPeople(links)[0]!.name).toBe('Tanveer Patel');
+    expect(parseStoredPeople([{ url: 'https://www.linkedin.com/in/x', name: 'Dr. Asha Rao', role: null }])[0]!.name).toBe('Asha Rao');
   });
 });

@@ -155,6 +155,13 @@ export function cleanPhones(...values: Array<string | null | undefined>): string
   return byDigits.size > 0 ? [...byDigits.values()].join('; ') : null;
 }
 
+const HONORIFICS = /^(?:(?:mr|mrs|ms|miss|mx|dr|er|prof|shri|sri|smt|kum|adv|capt)\.?\s+)+/i;
+
+/** "Mr. Tanveer Patel" -> "Tanveer Patel", "Dr. A. K. Mehta" -> "A. K. Mehta". */
+export function stripHonorifics(name: string): string {
+  return name.trim().replace(HONORIFICS, '');
+}
+
 /** Trims, collapses whitespace, and returns null for empty strings. */
 export function cleanText(value: string | null | undefined): string | null {
   const text = value?.replace(/\s+/g, ' ').trim();

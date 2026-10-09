@@ -1,6 +1,6 @@
 import type { CheerioAPI } from 'cheerio';
 import { BUSINESS_WORDS_REGEX } from '../config/keywords.js';
-import { shortCompanyName } from '../utils/normalize.js';
+import { shortCompanyName, stripHonorifics } from '../utils/normalize.js';
 import { isRoleWord } from './emailExtractor.js';
 
 /** A DOM node, as cheerio's $() accepts it. */
@@ -208,14 +208,17 @@ export function collectPeople(links: readonly LinkedinLink[], companyName = '', 
   for (const link of links) {
     if (link.kind !== 'person' || isCompanyProfile(link, own)) continue;
     const known = byUrl.get(link.url);
-    byUrl.set(link.url, { url: link.url, name: known?.name ?? link.name, role: known?.role ?? link.role });
+    const name = link.name ? stripHonorifics(link.name) : null;
+    byUrl.set(link.url, { url: link.url, name: known?.name ?? name, role: known?.role ?? link.role });
   }
   return [...byUrl.values()].sort((a, b) => rolePriority(a.role) - rolePriority(b.role)).slice(0, MAX_LINKEDIN_PEOPLE);
 }
 
 export function parseStoredPeople(value: unknown): LinkedinPerson[] {
   if (!Array.isArray(value)) return [];
-  return value.filter((p): p is LinkedinPerson => typeof p === 'object' && p !== null && typeof p.url === 'string');
+  return value
+    .filter((p): p is LinkedinPerson => typeof p === 'object' && p !== null && typeof p.url === 'string')
+    .map((p) => ({ ...p, name: p.name ? stripHonorifics(p.name) : null }));
 }
 
 export interface LinkedinSearchLinks {
