@@ -55,6 +55,8 @@ export interface ProjectMatch {
   sharedTech: string[];
   /** Your project's topics found on the company's site. */
   topics: string[];
+  /** The specific tech used in most of your projects, most used first: your stack, when nothing matches. */
+  stack: string[];
 }
 
 /** "Node.js", "node", "NodeJS" -> "nodejs"; aliases map to one spelling. */
@@ -65,6 +67,22 @@ export function canonicalTech(label: string): string {
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const UNSPECIFIC = new Set(UNSPECIFIC_TECH.map(canonicalTech));
+
+/** Up to three specific technologies, the ones used in most projects first (ties: as first listed). */
+export function mainStack(projects: readonly Project[]): string[] {
+  const counts = new Map<string, { label: string; count: number }>();
+  for (const project of projects) {
+    for (const tech of new Set(project.tech.map(canonicalTech))) {
+      if (UNSPECIFIC.has(tech)) continue;
+      const label = project.tech.find((t) => canonicalTech(t) === tech)!;
+      const entry = counts.get(tech) ?? { label, count: 0 };
+      entry.count++;
+      counts.set(tech, entry);
+    }
+  }
+  // Map keeps insertion order and sort is stable, so ties stay in the order first listed.
+  return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 3).map((entry) => entry.label);
+}
 
 /**
  * The project to mention: the most shared specific tech (Node.js, Django...) wins, then shared general
@@ -84,11 +102,11 @@ export function pickProject(projects: readonly Project[], company: ProjectCompan
     const topics = project.topics.filter((topic) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(topic)}(?![\\p{L}\\p{N}])`, 'iu').test(text));
     const points = specific.length * 3 + (shared.length - specific.length) + topics.length * 2;
     if (!best || points > best.points) {
-      best = { project, sharedTech: specific.map((tech) => companyTech.get(tech)!), topics, points };
+      best = { project, sharedTech: specific.map((tech) => companyTech.get(tech)!), topics, stack: [], points };
     }
   }
   const { points: _points, ...match } = best!;
-  return match;
+  return { ...match, stack: mainStack(projects) };
 }
 
 const joinList = (items: readonly string[]) =>
@@ -104,6 +122,7 @@ export function projectLine(match: ProjectMatch): string {
     pattern.replace(/\{\{(\w+)\}\}/g, (_m, key: string) => values[key] ?? '');
   if (sharedTech.length > 0) return fill(PROJECT_LINE.sharedTech, { tech: joinList(sharedTech.slice(0, 2)), pitch });
   if (topics.length > 0) return fill(PROJECT_LINE.topic, { topic: topics[0]!, pitch });
-  if (project.tech.length > 0) return fill(PROJECT_LINE.projectTech, { tech: joinList(project.tech.slice(0, 3)), pitch });
+  const stack = match.stack.length > 0 ? match.stack : project.tech.slice(0, 3);
+  if (stack.length > 0) return fill(PROJECT_LINE.projectTech, { tech: joinList(stack), pitch });
   return `${pitch}.`;
 }

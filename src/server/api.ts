@@ -21,6 +21,7 @@ import {
   firstNameFor,
   GREETING_FALLBACK,
   LINKEDIN_NOTE_LIMIT,
+  lineContext,
   linkedinNote,
   projectFor,
   sendingSetupIssues,
@@ -501,7 +502,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
   app.get('/api/leads', async (request) => {
     const q = leadQuery.parse(request.query);
     const where = leadWhere(q);
-    const [total, rows, projects] = await Promise.all([
+    const [total, rows, projects, template] = await Promise.all([
       prisma.lead.count({ where }),
       prisma.lead.findMany({
         where,
@@ -510,8 +511,9 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         take: q.pageSize,
         include: { company: { select: { ...LEAD_COMPANY_SELECT, homepageText: true } } },
       }),
-      // A broken projects.json shows up in the email preview; the list still loads.
+      // A broken projects.json or template shows up in the email preview; the list still loads.
       loadProjects().catch(() => null),
+      loadTemplate('initial').catch(() => null),
     ]);
     return {
       total,
@@ -526,6 +528,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
           greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK,
           company: company && { ...companyFields, city: company.city?.name ?? null },
           project: match && { name: match.project.name, because: match.sharedTech.length ? match.sharedTech : match.topics },
+          // The email around the opening line, so the card reads like the email it edits.
+          context: template ? lineContext(template, { lead, company }, projects) : null,
         };
       }),
     };

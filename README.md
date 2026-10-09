@@ -357,8 +357,9 @@ Nothing is sent without your approval. Use the **Review** page of the UI, or `np
 terminal (`--city`, `--min-score`):
 
 - Leads are listed best company first, with the company, city, website, score, keywords found, the
-  contact (email, name, where it was found, confidence), the opening line and which of your projects
-  the email mentions (and why).
+  contact (email, name, where it was found, confidence), and the start of the email as it will be
+  sent: the greeting, your introduction, the opening line, and the sentences about the project that
+  fits this company best (and why it was picked).
 - Edit the opening line, or the name used in "Hi <name>," (empty means "Hi there,"). Edits save when
   you leave the field.
 - **Preview** shows the full email exactly as it would be sent, plus anything in `.env` still to
@@ -416,7 +417,12 @@ Spring Boot... count more than "REST API"; MERN and MEAN count as their parts), 
 
 - Shared tech: "Like your team, I work with Node.js and PostgreSQL. During an internship I built …"
 - A topic: "During an internship I built …, which is close to your fintech work."
-- Nothing in common: "Most of my work is in Node.js, TypeScript and PostgreSQL. During an internship I built …"
+- Nothing in common: "Most of my work is in Node.js, Express.js and PostgreSQL. During my internship I built …",
+  naming the specific tech used in most of your projects.
+
+List the project to mention when nothing matches first. Frontend or mobile tech (React Native) reads
+better as a topic than as tech: "…, which is close to your app development work" instead of "Like your
+team, I work with React Native" in an email asking for a backend internship.
 
 Write `pitch` as a sentence without the full stop. `url` is optional; when set it follows the pitch in
 brackets. The wording is in `PROJECT_LINE` in

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { firstNameFor, LINKEDIN_NOTE_LIMIT, resumeFileName, templateValues } from '../src/services/composer.js';
+import { firstNameFor, lineContext, LINKEDIN_NOTE_LIMIT, resumeFileName, templateValues } from '../src/services/composer.js';
 import { loadTemplate, parseTemplate, renderTemplate, TEMPLATE_NAMES, TemplateError, textToHtml } from '../src/services/template.js';
 
 const values = { firstName: 'Priya', company: 'Acme', personalizedLine: 'I saw that Acme builds fleet software.', senderName: 'Vedant Patil', senderFirstName: 'Vedant' };
@@ -67,6 +67,35 @@ describe('shipped templates', () => {
       const long = renderTemplate(template, { ...values, firstName: 'Tanveer', company: 'Bluebenz Digitizations', topic: 'Python and MongoDB' });
       expect(long.text.length).toBeLessThanOrEqual(LINKEDIN_NOTE_LIMIT);
     }
+  });
+});
+
+describe('lineContext', () => {
+  const parts = {
+    lead: { name: 'Ajay', personalizedLine: 'I saw that Acme builds ERP software.' },
+    company: { name: 'Acme Pvt Ltd', techStack: ['Java'] },
+  };
+  const projects = [{ name: 'API', pitch: 'I built a booking API', tech: ['Node.js'], topics: [] }];
+
+  it('gives the review card the email around the opening line, without the greeting', () => {
+    const template = parseTemplate(
+      'initial',
+      "Subject: Hi\n\nHi {{firstName}},\n\nI'm a student looking for an internship. {{personalizedLine}}\n\n{{projectLine}}\n\nWould you have room?",
+    );
+    expect(lineContext(template, parts, projects)).toEqual({
+      before: "I'm a student looking for an internship.",
+      after: 'Most of my work is in Node.js. I built a booking API.',
+    });
+  });
+
+  it('handles a line right after the greeting, and templates it cannot show', () => {
+    expect(lineContext(parseTemplate('initial', 'Subject: Hi\n\nHi {{firstName}}, {{personalizedLine}}\n\nBye'), parts, projects)).toEqual({
+      before: '',
+      after: 'Bye',
+    });
+    expect(lineContext(parseTemplate('initial', 'Subject: Hi\n\nHi {{firstName}}'), parts, projects)).toBeNull();
+    // {{projectLine}} without projects.json can't be rendered: the card falls back to the line alone.
+    expect(lineContext(parseTemplate('initial', 'Subject: Hi\n\n{{personalizedLine}}\n\n{{projectLine}}'), parts, null)).toBeNull();
   });
 });
 

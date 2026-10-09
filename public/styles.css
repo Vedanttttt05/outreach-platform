@@ -707,8 +707,21 @@ th.num {
 }
 
 .greeting {
-  margin-left: auto;
   white-space: nowrap;
+}
+
+/* The start of the email on a review card: greeting, your intro, the editable line, the project sentences. */
+.draft {
+  display: grid;
+  gap: 6px;
+  padding-left: 12px;
+  border-left: 3px solid var(--border);
+}
+
+.draft-text {
+  margin: 0;
+  white-space: pre-line;
+  line-height: 1.5;
 }
 
 .greeting input {

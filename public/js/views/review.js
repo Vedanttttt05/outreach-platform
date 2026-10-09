@@ -119,9 +119,13 @@ function leadCard(lead, view, minScore) {
         <span>To <strong>${lead.email}</strong>${lead.name ? html` <span class="muted">(${lead.name}${lead.role ? `, ${lead.role}` : ''})</span>` : lead.role ? html` <span class="muted">(${lead.role})</span>` : ''}</span>
         ${confidencePill(lead.confidence)}
         <span class="muted small">found via ${EMAIL_SOURCES[lead.emailSource] ?? lead.emailSource}</span>
-        <label class="greeting" title="Name used in the greeting; leave empty for “Hi there,”">Hi <input type="text" name="name" value="${lead.greeting === 'there' ? '' : lead.greeting}" placeholder="there">,</label>
       </div>
-      <textarea name="line" rows="2" placeholder="No opening line yet. Write one, or use “Write opening lines” above.">${lead.personalizedLine ?? ''}</textarea>
+      <div class="draft" title="The start of the email; “Preview email” shows all of it">
+        <label class="greeting" title="Name used in the greeting; leave empty for “Hi there,”">Hi <input type="text" name="name" value="${lead.greeting === 'there' ? '' : lead.greeting}" placeholder="there">,</label>
+        ${lead.context?.before ? html`<p class="draft-text">${lead.context.before}</p>` : ''}
+        <textarea name="line" rows="2" placeholder="No opening line yet. Write one, or use “Write opening lines” above.">${lead.personalizedLine ?? ''}</textarea>
+        ${lead.context?.after ? html`<p class="draft-text muted">${lead.context.after}</p>` : ''}
+      </div>
       ${lead.project
         ? html`<div class="muted small" title="Picked from templates/projects.json by the tech and topics on their site">Mentions your project: <strong>${lead.project.name}</strong>${lead.project.because.length ? ` (matches ${lead.project.because.join(', ')})` : ''}</div>`
         : ''}

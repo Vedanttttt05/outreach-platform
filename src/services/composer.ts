@@ -90,6 +90,39 @@ export async function composeEmail(type: TemplateName, parts: EmailParts): Promi
   return renderTemplate(template, templateValues(parts, projects), HINTS);
 }
 
+/** The email around a lead's opening line, as the review card shows it. */
+export interface LineContext {
+  /** From after the greeting up to the line: "I'm Vedant, a final-year ... internship." */
+  before: string;
+  /** The rest of the line's paragraph and the paragraph after it (the project sentences). */
+  after: string;
+}
+
+const GREETING_MARK = '\u0001';
+const LINE_MARK = '\u0002';
+
+/** null when the template has no {{personalizedLine}} or can't be rendered for this lead yet. */
+export function lineContext(template: Template, parts: EmailParts, projects: readonly Project[] | null): LineContext | null {
+  if (!usesPlaceholder(template, 'personalizedLine')) return null;
+  let text: string;
+  try {
+    const values = { ...templateValues(parts, projects), firstName: GREETING_MARK, personalizedLine: LINE_MARK };
+    text = renderTemplate(template, values, HINTS).text;
+  } catch {
+    return null;
+  }
+  const [head = '', tail = ''] = text.split(LINE_MARK);
+  // The card edits the greeting ("Hi <name>,") itself: keep only what follows the greeting's line.
+  const greeting = head.indexOf(GREETING_MARK);
+  const greetingLineEnd = greeting >= 0 ? head.indexOf('\n', greeting) : -1;
+  const before = greeting < 0 ? head : greetingLineEnd >= 0 ? head.slice(greetingLineEnd) : '';
+  const [rest = '', next = ''] = tail.split(/\n{2,}/);
+  return {
+    before: before.replaceAll(GREETING_MARK, '').trim(),
+    after: [rest.trim(), next.trim()].filter(Boolean).join('\n\n').replaceAll(GREETING_MARK, ''),
+  };
+}
+
 /** LinkedIn's limit for the note on a connection request from a free account (Premium allows 300). */
 export const LINKEDIN_NOTE_LIMIT = 200;
 
