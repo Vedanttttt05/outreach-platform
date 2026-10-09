@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { basename, extname, resolve } from 'node:path';
 import { env } from '../config/env.js';
 import { BUSINESS_WORDS_REGEX } from '../config/keywords.js';
 import type { Company, Lead, Prisma } from '../db/client.js';
@@ -115,7 +115,23 @@ export function resumeFile(): string | null {
   return file && existsSync(file) ? file : null;
 }
 
-export const resumeName = (): string | null => (env.RESUME_PATH ? basename(env.RESUME_PATH) : null);
+/**
+ * The name recipients see on the resume: "Vedant_Patil_Resume.pdf" instead of yet another "resume.pdf"
+ * in their downloads. The file on disk keeps its name.
+ */
+export function resumeFileName(senderName: string | null | undefined, resumePath: string): string {
+  const name = senderName?.trim() && senderName.trim() !== EXAMPLE_SENDER_NAME ? senderName.trim() : null;
+  if (!name) return basename(resumePath);
+  return `${name.replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '')}_Resume${extname(resumePath) || '.pdf'}`;
+}
+
+export const resumeName = (): string | null => (env.RESUME_PATH ? resumeFileName(env.SENDER_NAME, env.RESUME_PATH) : null);
+
+/** The resume to attach to first emails: where it is and the name it's sent under (null without one). */
+export function resumeAttachment(): { path: string; filename: string } | null {
+  const path = resumeFile();
+  return path ? { path, filename: resumeFileName(env.SENDER_NAME, path) } : null;
+}
 
 /** Settings that must be fixed before real emails go out (shown in the review screen, checked before sending). */
 export async function sendingSetupIssues(): Promise<string[]> {

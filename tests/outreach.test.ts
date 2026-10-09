@@ -75,11 +75,11 @@ describe('describeEmail', () => {
   it('writes a readable dry-run record', () => {
     const text = describeEmail(
       'Vedant <me@gmail.com>',
-      { to: { email: 'hr@acme.in', name: null }, subject: 'Hi', text: 'Body', html: '', messageId: '<x@gmail.com>', attachment: 'D:/cv/resume.pdf' },
+      { to: { email: 'hr@acme.in', name: null }, subject: 'Hi', text: 'Body', html: '', messageId: '<x@gmail.com>', attachment: { path: 'D:/cv/resume.pdf', filename: 'Vedant_Patil_Resume.pdf' } },
       day('2026-10-09T10:00:00Z'),
     );
     expect(text).toContain('To: hr@acme.in');
-    expect(text).toContain('Attachment: resume.pdf');
+    expect(text).toContain('Attachment: Vedant_Patil_Resume.pdf');
     expect(text).toContain('\nBody\n');
   });
 });

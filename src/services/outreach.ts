@@ -6,7 +6,7 @@ import { mailDeliverability } from '../utils/dns.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
 import { addDays, startOfDay } from '../utils/time.js';
-import { composeEmail, EMAIL_COMPANY_SELECT, resumeFile, sendingSetupIssues } from './composer.js';
+import { composeEmail, EMAIL_COMPANY_SELECT, resumeAttachment, sendingSetupIssues } from './composer.js';
 import { isFreeEmail } from './emailExtractor.js';
 import { AWAITING_REPLY, checkInbox, type InboxSummary } from './inbox.js';
 import {
@@ -145,7 +145,7 @@ export function buildEmail(lead: OutreachLead, type: EmailType, rendered: { subj
     // Follow-ups answer the last email and reference the whole thread, so they stay in one conversation.
     inReplyTo: type === 'INITIAL' ? null : (lead.lastMessageId ?? initial?.messageId ?? null),
     references: type === 'INITIAL' ? [] : lead.emailLogs.map((l) => l.messageId),
-    attachment: type === 'INITIAL' ? resumeFile() : null,
+    attachment: type === 'INITIAL' ? resumeAttachment() : null,
   };
 }
 

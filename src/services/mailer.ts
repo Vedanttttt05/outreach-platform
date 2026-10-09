@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir } from 'node:fs/promises';
-import { basename, dirname } from 'node:path';
+import { dirname } from 'node:path';
 import nodemailer, { type SendMailOptions } from 'nodemailer';
 import type { MailConfig } from '../config/env.js';
 import { GMAIL_SMTP } from '../config/sending.js';
@@ -17,8 +17,8 @@ export interface OutgoingEmail {
   /** Follow-ups: the email they answer, and the whole thread, so they land in the same conversation. */
   inReplyTo?: string | null;
   references?: readonly string[];
-  /** Path of a file to attach (the resume, on first emails). */
-  attachment?: string | null;
+  /** A file to attach (the resume, on first emails) and the name the recipient sees. */
+  attachment?: { path: string; filename: string } | null;
 }
 
 export interface Mailer {
@@ -78,7 +78,7 @@ function message(from: { name: string; address: string }, email: OutgoingEmail):
     messageId: email.messageId,
     ...(email.inReplyTo ? { inReplyTo: email.inReplyTo } : {}),
     ...(email.references?.length ? { references: [...email.references] } : {}),
-    attachments: email.attachment ? [{ filename: basename(email.attachment), path: email.attachment, contentType: 'application/pdf' }] : [],
+    attachments: email.attachment ? [{ filename: email.attachment.filename, path: email.attachment.path, contentType: 'application/pdf' }] : [],
   };
 }
 
@@ -114,7 +114,7 @@ export function describeEmail(from: string, email: OutgoingEmail, when = new Dat
     `To: ${email.to.name ? `${email.to.name} <${email.to.email}>` : email.to.email}`,
     `Subject: ${email.subject}`,
     email.inReplyTo ? `In-Reply-To: ${email.inReplyTo}` : null,
-    `Attachment: ${email.attachment ? basename(email.attachment) : '(none)'}`,
+    `Attachment: ${email.attachment ? email.attachment.filename : '(none)'}`,
     '',
     email.text,
     '',

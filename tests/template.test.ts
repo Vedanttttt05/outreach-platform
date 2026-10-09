@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { firstNameFor, LINKEDIN_NOTE_LIMIT, templateValues } from '../src/services/composer.js';
+import { firstNameFor, LINKEDIN_NOTE_LIMIT, resumeFileName, templateValues } from '../src/services/composer.js';
 import { loadTemplate, parseTemplate, renderTemplate, TEMPLATE_NAMES, TemplateError, textToHtml } from '../src/services/template.js';
 
 const values = { firstName: 'Priya', company: 'Acme', personalizedLine: 'I saw that Acme builds fleet software.', senderName: 'Vedant Patil', senderFirstName: 'Vedant' };
@@ -67,6 +67,15 @@ describe('shipped templates', () => {
       const long = renderTemplate(template, { ...values, firstName: 'Tanveer', company: 'Bluebenz Digitizations', topic: 'Python and MongoDB' });
       expect(long.text.length).toBeLessThanOrEqual(LINKEDIN_NOTE_LIMIT);
     }
+  });
+});
+
+describe('resumeFileName', () => {
+  it('sends the resume under your name, keeping the file on disk as it is', () => {
+    expect(resumeFileName('Vedant Patil', './resume.pdf')).toBe('Vedant_Patil_Resume.pdf');
+    expect(resumeFileName('  Vedant P. ', 'D:/cv/cv-2026.PDF')).toBe('Vedant_P_Resume.PDF');
+    expect(resumeFileName('Your Name', './resume.pdf')).toBe('resume.pdf'); // the .env example
+    expect(resumeFileName(undefined, './resume.pdf')).toBe('resume.pdf');
   });
 });
 
