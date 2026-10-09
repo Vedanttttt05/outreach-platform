@@ -18,6 +18,12 @@ export interface CompanyInput {
   lng?: number | null;
   /** City-level part of the address (e.g. "Navi Mumbai"), used to tell neighbouring cities apart. */
   locality?: string | null;
+  /** Builds its own product (YC startups). */
+  productCompany?: boolean;
+  /** Where to apply (the company's jobs page). */
+  jobsUrl?: string | null;
+  /** Hiring right now, when the source says so. */
+  hiring?: boolean | null;
 }
 
 export interface Source {

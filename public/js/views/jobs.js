@@ -33,19 +33,60 @@ function summary(job) {
   return '';
 }
 
-function currentJob(job) {
-  if (!job) return html`<div class="card"><h2>Running now</h2><p class="muted">Nothing is running. Start discovery or scoring from the Overview or Cities page, or opening lines from the Review page.</p></div>`;
+/** What a job type uses, as the queue does: jobs sharing a lane wait for each other. */
+const LANE_LABEL = {
+  discover: 'web',
+  enrich: 'web',
+  fitcheck: 'AI',
+  personalize: 'AI',
+  send: 'mail',
+  inbox: 'mail',
+  recalculate: 'web + AI',
+};
+
+function runningCard(job) {
   const { done, total } = job.progress;
+  const percent = total ? Math.floor((done / total) * 100) : 0;
   return html`
-    <div class="card">
-      <div class="page-header" style="margin-bottom:8px">
-        <div><h2 style="margin:0">${job.label}</h2><div class="muted small">Started ${fmt.ago(job.startedAt)} · ${fmt.duration(job.startedAt)}</div></div>
-        <button class="btn btn-danger" data-action="cancel" data-id="${job.id}">Cancel</button>
+    <div class="card job-card" data-job="${job.id}">
+      <div class="job-card-head">
+        <div class="grow">
+          <h2>${job.label}</h2>
+          <div class="muted small">
+            <span class="lane">${LANE_LABEL[job.type] ?? ''}</span>
+            Started ${fmt.ago(job.startedAt)} · running ${fmt.duration(job.startedAt)}
+          </div>
+        </div>
+        <button class="btn btn-danger btn-sm" data-action="cancel" data-id="${job.id}">Cancel</button>
       </div>
       ${progressBar(done, total)}
-      <div class="muted small">${total ? `${fmt.number(done)} of ${fmt.number(total)}` : 'Starting…'}</div>
-      <h3>Activity</h3>
-      <div class="log" id="job-log">${job.events.map((e) => html`<div class="${e.level}">${new Date(e.at).toLocaleTimeString()}  ${e.message}</div>`)}</div>
+      <div class="muted small">${total ? `${fmt.number(done)} of ${fmt.number(total)} · ${percent}%` : 'Starting…'}</div>
+      <div class="log" data-log="${job.id}">${job.events.map((e) => html`<div class="${e.level}">${new Date(e.at).toLocaleTimeString()}  ${e.message}</div>`)}</div>
+    </div>`;
+}
+
+function runningSection(running) {
+  if (running.length === 0) {
+    return html`<div class="card"><h2>Running now</h2><p class="muted">Nothing is running. Start discovery or scoring from the Overview or Cities page, or opening lines from the Review page.</p></div>`;
+  }
+  return html`${running.map(runningCard)}`;
+}
+
+function queuedSection(queued) {
+  if (queued.length === 0) return html``;
+  return html`
+    <div class="card">
+      <h2>Queued <span class="count">${queued.length}</span></h2>
+      <p class="muted small">Each starts as soon as the job ahead of it in the same lane (web, AI or mail) finishes; different lanes run at the same time.</p>
+      <ul class="queue">
+        ${queued.map(
+          (job, index) => html`<li>
+            <span class="queue-pos">${index + 1}</span>
+            <div class="grow"><strong>${job.label}</strong><div class="muted small"><span class="lane">${LANE_LABEL[job.type] ?? ''}</span> queued ${fmt.ago(job.queuedAt)}</div></div>
+            <button class="btn btn-sm" data-action="cancel" data-id="${job.id}">Remove</button>
+          </li>`,
+        )}
+      </ul>
     </div>`;
 }
 
@@ -55,45 +96,50 @@ function history(jobs) {
     (job) => html`<tr>
       <td><strong>${job.label}</strong></td>
       <td>${statusPill(job.status)}</td>
-      <td>${fmt.date(job.startedAt)}</td>
-      <td>${fmt.duration(job.startedAt, job.finishedAt)}</td>
+      <td>${job.startedAt ? fmt.date(job.startedAt) : '—'}</td>
+      <td>${job.startedAt ? fmt.duration(job.startedAt, job.finishedAt) : '—'}</td>
       <td class="small">${summary(job)}</td>
     </tr>`,
   );
 }
 
 export async function render(root) {
-  const { current, history: past } = await api.jobs();
+  const { running, queued, history: past } = await api.jobs();
   root.innerHTML = html`
-    <div class="page-header"><div><h1>Jobs</h1><p class="muted">Discovery, scoring and opening lines run in the background; you can keep using the app.</p></div></div>
-    <div id="current">${currentJob(current)}</div>
+    <div class="page-header"><div><h1>Jobs</h1><p class="muted">Discovery, scoring, AI checks and sending run in the background, side by side when they can. Start as many as you like: the rest wait in the queue.</p></div></div>
+    <div id="running">${runningSection(running)}</div>
+    <div id="queued">${queuedSection(queued)}</div>
     <div class="card flush">
       <div class="table-wrap"><table>
-        <thead><tr><th>Job</th><th>Status</th><th>Started</th><th>Took</th><th>Result</th></tr></thead>
+        <thead><tr><th>Finished job</th><th>Status</th><th>Started</th><th>Took</th><th>Result</th></tr></thead>
         <tbody>${history(past)}</tbody>
       </table></div>
     </div>`.toString();
 
-  const log = root.querySelector('#job-log');
-  if (log) log.scrollTop = log.scrollHeight;
+  for (const log of root.querySelectorAll('.log')) log.scrollTop = log.scrollHeight;
 
   root.onclick = (event) => {
     const button = event.target.closest('button[data-action="cancel"]');
     if (!button) return;
     withBusy(button, async () => {
       await api.cancelJob(button.dataset.id);
-      toast('Cancelling after the current step…');
+      toast(button.textContent.trim() === 'Remove' ? 'Removed from the queue' : 'Cancelling after the current step…');
     });
   };
 }
 
-/** Live-updates the running job card without re-rendering the page (called by the app shell). */
-export function update(root, job) {
-  const container = root.querySelector('#current');
+/** Live-updates the running and queued jobs without re-rendering the page (called by the app shell). */
+export function update(root, { running, queued }) {
+  const container = root.querySelector('#running');
   if (!container) return;
-  const log = root.querySelector('#job-log');
-  const atBottom = !log || log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
-  container.innerHTML = currentJob(job).toString();
-  const newLog = root.querySelector('#job-log');
-  if (newLog && atBottom) newLog.scrollTop = newLog.scrollHeight;
+  // Keep each log where the reader left it: pinned to the bottom unless they scrolled up.
+  const pinned = new Map(
+    [...root.querySelectorAll('.log')].map((log) => [log.dataset.log, log.scrollTop + log.clientHeight >= log.scrollHeight - 20]),
+  );
+  const offsets = new Map([...root.querySelectorAll('.log')].map((log) => [log.dataset.log, log.scrollTop]));
+  container.innerHTML = runningSection(running).toString();
+  root.querySelector('#queued').innerHTML = queuedSection(queued).toString();
+  for (const log of root.querySelectorAll('.log')) {
+    log.scrollTop = pinned.get(log.dataset.log) === false ? (offsets.get(log.dataset.log) ?? 0) : log.scrollHeight;
+  }
 }

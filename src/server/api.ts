@@ -260,7 +260,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     if (error instanceof z.ZodError) {
       return reply.status(400).send({ error: error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ') });
     }
-    if (error instanceof UserError || error.name === 'JobConflictError') return reply.status(400).send({ error: error.message });
+    if (error instanceof UserError) return reply.status(400).send({ error: error.message });
     if (error instanceof NotFoundError) return reply.status(404).send({ error: error.message });
     log.error({ err: error }, 'API request failed');
     return reply.status(500).send({ error: error.message || 'Something went wrong' });
@@ -632,156 +632,67 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     return { cancelled: jobs.cancel(id) };
   });
 
-  app.post('/api/jobs', async (request, reply) => {
-    const body = jobBody.parse(request.body);
+  // Each kind of job, startable from the API or queued by another job when it finishes.
 
-    if (body.type === 'discover') {
-      const label = `Discover · ${body.city ?? 'all active cities'} · ${body.source ?? 'all sources'}`;
-      const job = jobs.start('discover', label, async (ctx) => {
-        const results: DiscoverResult[] = await discover({
-          city: body.city,
-          source: body.source as (typeof SOURCE_NAMES)[number] | undefined,
-          signal: ctx.signal,
-          onProgress: (event) => {
-            if (event.type === 'source-start') {
-              ctx.progress(event.step - 1, event.steps);
-              ctx.log(`${event.city}: searching ${event.source}...`);
-            } else {
-              const r = event.result;
-              ctx.progress(event.step, event.steps);
-              ctx.log(
-                `${r.city} · ${r.source}: ${r.found} found, ${r.created} new, ${r.merged} updated, ${r.outside} in other cities` +
-                  (r.status === 'ok' ? '' : ` (${r.status})`),
-                r.status === 'ok' ? 'info' : 'warn',
-              );
-            }
-          },
-        });
-        return results;
+  const startDiscover = (params: { city?: string; source?: string }) => {
+    const label = `Discover · ${params.city ?? 'all active cities'} · ${params.source ?? 'all sources'}`;
+    return jobs.start('discover', label, async (ctx) => {
+      const results: DiscoverResult[] = await discover({
+        city: params.city,
+        source: params.source as (typeof SOURCE_NAMES)[number] | undefined,
+        signal: ctx.signal,
+        onProgress: (event) => {
+          if (event.type === 'fetching') {
+            ctx.progress(0, event.steps);
+            ctx.log(`${event.city}: searching ${event.sources.join(', ')} at the same time...`);
+          } else if (event.type === 'source-start') {
+            ctx.progress(event.step - 1, event.steps);
+          } else {
+            const r = event.result;
+            ctx.progress(event.step, event.steps);
+            ctx.log(
+              `${r.city} · ${r.source}: ${r.found} found, ${r.created} new, ${r.merged} updated, ${r.outside} in other cities` +
+                (r.status === 'ok' ? '' : ` (${r.status})`),
+              r.status === 'ok' ? 'info' : 'warn',
+            );
+          }
+        },
       });
-      return reply.status(202).send(job);
-    }
+      // New companies are worth nothing until scored: queue that (cancel it on the Jobs page to skip).
+      if (!ctx.signal.aborted) {
+        const next = [
+          ...(results.some((r) => r.created > 0) ? [startScore({ city: params.city })] : []),
+          // YC details merged into companies scored earlier: a recalculation gives them their product points.
+          ...(results.some((r) => r.source === 'yc' && r.merged > 0) ? [startRecalculate({ city: params.city })] : []),
+        ];
+        if (next.length > 0) ctx.log(`Queued next: ${next.map((job) => job.label).join(', then ')}`);
+      }
+      return results;
+    });
+  };
 
-    if (body.type === 'send') {
-      const what = body.followupsOnly ? 'follow-ups' : 'follow-ups and first emails';
-      const label = `${env.DRY_RUN ? 'Dry run' : 'Send'} · ${what}${body.limit ? ` (up to ${body.limit})` : ''}`;
-      const job = jobs.start('send', label, async (ctx) => {
-        const summary: OutreachSummary = await runOutreach({
-          limit: body.limit,
-          initial: !body.followupsOnly,
-          signal: ctx.signal,
-          onProgress: (event) => {
-            if (event.type === 'plan') ctx.progress(0, event.total);
-            if (event.type === 'email') ctx.progress(event.done, event.total);
-            const line = describeOutreachEvent(event);
-            if (line) ctx.log(line.message, line.level);
-          },
-        });
-        if (summary.dryRun && summary.sent > 0) ctx.log('Dry run: the emails are in logs/dry-run.log. Set DRY_RUN=false in .env and restart the UI to send for real.');
-        return summary;
-      });
-      return reply.status(202).send(job);
-    }
-
-    if (body.type === 'inbox') {
-      const job = jobs.start('inbox', 'Check inbox', async (ctx) => {
-        ctx.log('Reading Gmail for replies and bounces...');
-        const summary: InboxSummary = await checkInbox({ signal: ctx.signal });
-        ctx.log(
-          summary.mailbox
-            ? `${summary.scanned} messages in ${summary.mailbox}: ${summary.replies} replies, ${summary.optOuts} opt-outs, ${summary.bounces} bounces, ${summary.autoReplies} automatic replies.`
-            : 'No sent emails are waiting for an answer.',
-        );
-        return summary;
-      });
-      return reply.status(202).send(job);
-    }
-
-    if (body.type === 'recalculate') {
-      const job = jobs.start('recalculate', `Recalculate scores · ${body.city ?? 'all cities'}`, async (ctx) => {
-        ctx.log('Applying the current SCORE_POINTS and MIN_SCORE to stored breakdowns (no sites are read)...');
-        const summary: RecalculateSummary = await recalculate(body.city);
-        ctx.progress(summary.checked, summary.checked);
-        ctx.log(
-          `${summary.checked} companies, ${summary.changed} changed. Qualified: ${summary.qualifiedBefore} before, ${summary.qualifiedAfter} now. ` +
-            `${summary.leadsQueued} contacts moved into review, ${summary.leadsRejected} out of it.`,
-        );
-        return summary;
-      });
-      return reply.status(202).send(job);
-    }
-
-    if (body.type === 'fitcheck') {
-      const label = `AI check · ${body.city ?? 'all active cities'}${body.force ? ' · again' : ''}`;
-      const job = jobs.start('fitcheck', label, async (ctx) => {
-        const summary: FitCheckSummary = await fitCheck({
-          city: body.city,
-          limit: body.limit,
-          force: body.force,
-          signal: ctx.signal,
-          onProgress: (event) => {
-            if (event.type === 'start') {
-              ctx.progress(0, event.total);
-              ctx.log(event.total === 0 ? 'Every company near or above MIN_SCORE is already checked.' : `Checking ${event.total} companies with ${event.model}...`);
-            } else if (event.type === 'company') {
-              ctx.progress(event.done, event.total);
-              const change = event.before === event.after ? `${event.after}` : `${event.before} → ${event.after}`;
-              const good = SOFTWARE_KINDS.includes(event.verdict.kind);
-              ctx.log(`[${change}] ${event.company}: ${kindLabel(event.verdict)}. ${event.verdict.reason}`, good ? 'info' : 'warn');
-            } else {
-              ctx.progress(event.done, event.total);
-              ctx.log(`${event.company}: ${event.reason}`, 'error');
-            }
-          },
-        });
-        return summary;
-      });
-      return reply.status(202).send(job);
-    }
-
-    if (body.type === 'personalize') {
-      const label = `Opening lines · ${body.city ?? 'all active cities'}${body.redoFallback ? ' · redo rule-based' : ''}`;
-      const job = jobs.start('personalize', label, async (ctx) => {
-        const summary: PersonalizeSummary = await personalize({
-          city: body.city,
-          limit: body.limit,
-          redoFallback: body.redoFallback,
-          signal: ctx.signal,
-          onProgress: (event) => {
-            if (event.type === 'start') {
-              ctx.progress(0, event.total);
-              ctx.log(event.ollama.problem ? `${event.ollama.problem}. Using rule-based lines.` : `Using Ollama (${event.ollama.model}).`, event.ollama.problem ? 'warn' : 'info');
-              ctx.log(event.total === 0 ? 'Every queued lead already has an opening line.' : `Writing lines for ${event.total} companies...`);
-            } else if (event.type === 'company') {
-              ctx.progress(event.done, event.total);
-              const how = event.result.source === 'OLLAMA' ? '' : ' (rule-based)';
-              ctx.log(`${event.company}${how}: ${event.result.line}`, event.result.error ? 'warn' : 'info');
-            } else {
-              ctx.progress(event.done, event.total);
-              ctx.log(`${event.company}: ${event.reason}`, 'error');
-            }
-          },
-        });
-        return summary;
-      });
-      return reply.status(202).send(job);
-    }
-
-    const target = body.companyId ? `company #${body.companyId}` : (body.city ?? 'all active cities');
-    const label = `Score · ${target}${body.limit ? ` (up to ${body.limit})` : ''}${body.force ? ' · re-score' : ''}${body.minFit !== undefined ? ` · fit ${body.minFit}+ again` : ''}`;
-    const job = jobs.start('enrich', label, async (ctx) => {
+  const startScore = (params: { city?: string; limit?: number; force?: boolean; minFit?: number; companyId?: number }) => {
+    const target = params.companyId ? `company #${params.companyId}` : (params.city ?? 'all active cities');
+    const label =
+      `Score · ${target}${params.limit ? ` (up to ${params.limit})` : ''}${params.force ? ' · re-score' : ''}` +
+      `${params.minFit !== undefined ? ` · fit ${params.minFit}+ again` : ''}`;
+    // One company (re-scored from its page) gets its AI check at once; bulk runs queue the AI check
+    // as its own job, so crawling never waits for the GPU and the next city can be scored meanwhile.
+    const single = params.companyId !== undefined;
+    return jobs.start('enrich', label, async (ctx) => {
       const summary: EnrichSummary = await enrich({
-        city: body.city,
-        limit: body.limit,
-        force: body.force,
-        minFit: body.minFit,
-        companyIds: body.companyId ? [body.companyId] : undefined,
+        city: params.city,
+        limit: params.limit,
+        force: params.force,
+        minFit: params.minFit,
+        companyIds: single ? [params.companyId!] : undefined,
+        aiCheck: single,
         signal: ctx.signal,
         onProgress: (event) => {
           if (event.type === 'start') {
             ctx.progress(0, event.total);
             ctx.log(event.total === 0 ? 'Nothing to score: every company is already scored.' : `Scoring ${event.total} companies...`);
-            if (event.total > 0 && event.fitCheck) ctx.log('Ollama is running: companies near or above MIN_SCORE also get an AI check.');
+            if (event.total > 0 && event.fitCheck) ctx.log('Ollama is running: this company also gets an AI check.');
           } else if (event.type === 'company') {
             ctx.progress(event.done, event.total);
             const o = event.outcome;
@@ -793,8 +704,133 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
           }
         },
       });
+      if (!single && !ctx.signal.aborted && summary.processed > 0) {
+        const ollama = await ollamaStatus();
+        const next = [
+          ...(ollama.problem ? [] : [startFitcheck({ city: params.city })]),
+          startPersonalize({ city: params.city }),
+        ];
+        ctx.log(`Queued next: ${next.map((job) => job.label).join(', then ')}`);
+        if (ollama.problem) ctx.log(`No AI check: ${ollama.problem}.`, 'warn');
+      }
       return summary;
     });
-    return reply.status(202).send(job);
+  };
+
+  const startFitcheck = (params: { city?: string; limit?: number; force?: boolean }) => {
+    const label = `AI check · ${params.city ?? 'all active cities'}${params.force ? ' · again' : ''}`;
+    return jobs.start('fitcheck', label, async (ctx) => {
+      const summary: FitCheckSummary = await fitCheck({
+        city: params.city,
+        limit: params.limit,
+        force: params.force,
+        signal: ctx.signal,
+        onProgress: (event) => {
+          if (event.type === 'start') {
+            ctx.progress(0, event.total);
+            ctx.log(event.total === 0 ? 'Every company near or above MIN_SCORE is already checked.' : `Checking ${event.total} companies with ${event.model}...`);
+          } else if (event.type === 'company') {
+            ctx.progress(event.done, event.total);
+            const change = event.before === event.after ? `${event.after}` : `${event.before} → ${event.after}`;
+            const good = SOFTWARE_KINDS.includes(event.verdict.kind);
+            ctx.log(`[${change}] ${event.company}: ${kindLabel(event.verdict)}. ${event.verdict.reason}`, good ? 'info' : 'warn');
+          } else {
+            ctx.progress(event.done, event.total);
+            ctx.log(`${event.company}: ${event.reason}`, 'error');
+          }
+        },
+      });
+      return summary;
+    });
+  };
+
+  const startPersonalize = (params: { city?: string; limit?: number; redoFallback?: boolean }) => {
+    const label = `Opening lines · ${params.city ?? 'all active cities'}${params.redoFallback ? ' · redo rule-based' : ''}`;
+    return jobs.start('personalize', label, async (ctx) => {
+      const summary: PersonalizeSummary = await personalize({
+        city: params.city,
+        limit: params.limit,
+        redoFallback: params.redoFallback,
+        signal: ctx.signal,
+        onProgress: (event) => {
+          if (event.type === 'start') {
+            ctx.progress(0, event.total);
+            ctx.log(event.ollama.problem ? `${event.ollama.problem}. Using rule-based lines.` : `Using Ollama (${event.ollama.model}).`, event.ollama.problem ? 'warn' : 'info');
+            ctx.log(event.total === 0 ? 'Every queued lead already has an opening line.' : `Writing lines for ${event.total} companies...`);
+          } else if (event.type === 'company') {
+            ctx.progress(event.done, event.total);
+            const how = event.result.source === 'OLLAMA' ? '' : ' (rule-based)';
+            ctx.log(`${event.company}${how}: ${event.result.line}`, event.result.error ? 'warn' : 'info');
+          } else {
+            ctx.progress(event.done, event.total);
+            ctx.log(`${event.company}: ${event.reason}`, 'error');
+          }
+        },
+      });
+      return summary;
+    });
+  };
+
+  const startSend = (params: { limit?: number; followupsOnly?: boolean }) => {
+    const what = params.followupsOnly ? 'follow-ups' : 'follow-ups and first emails';
+    const label = `${env.DRY_RUN ? 'Dry run' : 'Send'} · ${what}${params.limit ? ` (up to ${params.limit})` : ''}`;
+    return jobs.start('send', label, async (ctx) => {
+      const summary: OutreachSummary = await runOutreach({
+        limit: params.limit,
+        initial: !params.followupsOnly,
+        signal: ctx.signal,
+        onProgress: (event) => {
+          if (event.type === 'plan') ctx.progress(0, event.total);
+          if (event.type === 'email') ctx.progress(event.done, event.total);
+          const line = describeOutreachEvent(event);
+          if (line) ctx.log(line.message, line.level);
+        },
+      });
+      if (summary.dryRun && summary.sent > 0) ctx.log('Dry run: the emails are in logs/dry-run.log. Set DRY_RUN=false in .env and restart the UI to send for real.');
+      return summary;
+    });
+  };
+
+  const startInbox = () =>
+    jobs.start('inbox', 'Check inbox', async (ctx) => {
+      ctx.log('Reading Gmail for replies and bounces...');
+      const summary: InboxSummary = await checkInbox({ signal: ctx.signal });
+      ctx.log(
+        summary.mailbox
+          ? `${summary.scanned} messages in ${summary.mailbox}: ${summary.replies} replies, ${summary.optOuts} opt-outs, ${summary.bounces} bounces, ${summary.autoReplies} automatic replies.`
+          : 'No sent emails are waiting for an answer.',
+      );
+      return summary;
+    });
+
+  const startRecalculate = (params: { city?: string }) =>
+    jobs.start('recalculate', `Recalculate scores · ${params.city ?? 'all cities'}`, async (ctx) => {
+      ctx.log('Applying the current SCORE_POINTS and MIN_SCORE to stored breakdowns (no sites are read)...');
+      const summary: RecalculateSummary = await recalculate(params.city);
+      ctx.progress(summary.checked, summary.checked);
+      ctx.log(
+        `${summary.checked} companies, ${summary.changed} changed. Qualified: ${summary.qualifiedBefore} before, ${summary.qualifiedAfter} now. ` +
+          `${summary.leadsQueued} contacts moved into review, ${summary.leadsRejected} out of it.`,
+      );
+      return summary;
+    });
+
+  app.post('/api/jobs', async (request, reply) => {
+    const body = jobBody.parse(request.body);
+    const job =
+      body.type === 'discover'
+        ? startDiscover(body)
+        : body.type === 'send'
+          ? startSend(body)
+          : body.type === 'inbox'
+            ? startInbox()
+            : body.type === 'recalculate'
+              ? startRecalculate(body)
+              : body.type === 'fitcheck'
+                ? startFitcheck(body)
+                : body.type === 'personalize'
+                  ? startPersonalize(body)
+                  : startScore(body);
+    return reply.status(202).send({ ...job, waitingFor: jobs.waitingFor(job.id) });
   });
 }

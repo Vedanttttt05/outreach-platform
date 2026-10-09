@@ -6,11 +6,12 @@ import { GitHubSource } from './github.js';
 import { McaSource } from './mca.js';
 import { OverpassSource } from './overpass.js';
 import { OvertureSource } from './overture.js';
+import { YcSource } from './yc.js';
 import type { Source } from './types.js';
 
 export type { CompanyInput, Source } from './types.js';
 
-export const SOURCE_NAMES = ['overpass', 'overture', 'geoapify', 'foursquare', 'mca', 'github'] as const;
+export const SOURCE_NAMES = ['overpass', 'overture', 'geoapify', 'foursquare', 'yc', 'mca', 'github'] as const;
 export type SourceName = (typeof SOURCE_NAMES)[number];
 
 export const isSourceName = (value: string): value is SourceName =>
@@ -30,6 +31,8 @@ export function createSources({ cities, mcaFile }: SourceOptions): Source[] {
     new OvertureSource(),
     new GeoapifySource(env.GEOAPIFY_API_KEY),
     new FoursquareSource(env.FOURSQUARE_API_KEY),
+    // After the map sources, so a startup they already list gets its product and hiring details merged in.
+    new YcSource(),
     new McaSource(mcaFile, cities),
     new GitHubSource(env.GITHUB_TOKEN),
   ];

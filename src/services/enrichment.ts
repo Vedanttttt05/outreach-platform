@@ -81,8 +81,9 @@ async function deliverableOnly(emails: readonly ClassifiedEmail[], companyName: 
   return kept;
 }
 
-function scorePages(pages: readonly CrawledPage[], emailConfidences: readonly Confidence[]): ScoreResult {
+function scorePages(pages: readonly CrawledPage[], emailConfidences: readonly Confidence[], productCompany: boolean): ScoreResult {
   return scoreCompany({
+    productCompany,
     text: pages
       .filter((p) => SCORED_PAGES.includes(p.kind))
       .map((p) => p.text)
@@ -165,16 +166,16 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
   ];
   if (company.githubOrg) candidates.push(...(await githubMemberContacts(company.githubOrg)));
   let emails = await deliverableOnly(classifyAll(candidates, domain, company.name), company.name);
-  let result = scorePages(pages, confidences(emails));
+  let result = scorePages(pages, confidences(emails), company.productCompany);
 
   // Hunter's free tier is tiny: spend it only on companies still lacking a named contact that would
   // score HUNTER_MIN_SCORE+ with one (a named contact is itself worth points, so compare like that).
   const hasNamedContact = emails.some((e) => e.confidence === 'HIGH');
-  if (domain && !hasNamedContact && scorePages(pages, ['HIGH']).score >= HUNTER_MIN_SCORE) {
+  if (domain && !hasNamedContact && scorePages(pages, ['HIGH'], company.productCompany).score >= HUNTER_MIN_SCORE) {
     const hunter = await hunterContacts(domain);
     if (hunter.length > 0) {
       emails = await deliverableOnly(classifyAll([...candidates, ...hunter], domain, company.name), company.name);
-      result = scorePages(pages, confidences(emails));
+      result = scorePages(pages, confidences(emails), company.productCompany);
     }
   }
 
@@ -182,7 +183,7 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
   if (emails.length === 0 && domain && (await hasMailServer(domain))) {
     const guesses = GUESSED_MAILBOXES.map((box) => ({ email: `${box}@${domain}`, source: 'PATTERN_GUESS' as const }));
     emails = classifyAll(guesses, domain, company.name);
-    result = scorePages(pages, confidences(emails));
+    result = scorePages(pages, confidences(emails), company.productCompany);
   }
 
   const home = pages.find((p) => p.kind === 'home');
@@ -257,6 +258,8 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
       scoreBreakdown: breakdown as unknown as Prisma.InputJsonValue,
       ...(fitCheck ? { fitCheck: fitCheck as unknown as Prisma.InputJsonValue } : {}),
       linkedinUrl,
+      // Where to apply: a source's jobs page, else the careers page found on the site.
+      jobsUrl: company.jobsUrl ?? pages.find((p) => p.kind === 'careers')?.url ?? null,
       ...(linkedinPeople.length > 0 ? { linkedinPeople: linkedinPeople as unknown as Prisma.InputJsonValue } : {}),
       enrichError: error,
       enrichedAt: new Date(),

@@ -560,6 +560,8 @@ export const SCORE_POINTS = {
   // Light: at small companies info@ often lands with the founder, and LinkedIn is another way in.
   onlyGenericEmails: -1,
   trainingInstitute: -5,
+  // Startups building their own product (YC): their sites talk about the product, not the stack.
+  productCompany: 3,
   // The local model's read of the website (services/fitCheck.ts); only when Ollama is running.
   aiBuildsSoftware: 1,
   aiNotSoftwareCompany: -4,
@@ -577,6 +579,7 @@ export const SCORE_RULE_LABELS: Readonly<Record<ScoreRule, string>> = {
   marketingOnly: 'Marketing/SEO without development',
   onlyGenericEmails: 'Only generic or guessed emails',
   trainingInstitute: 'Training institute or course seller',
+  productCompany: 'Product company (YC startup)',
   aiBuildsSoftware: 'AI check: builds software',
   aiNotSoftwareCompany: 'AI check: not a software company',
 };

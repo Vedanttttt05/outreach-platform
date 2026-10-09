@@ -21,6 +21,7 @@ enum CompanySource {
   GITHUB
   CSV
   MANUAL
+  YC
 }
 
 enum EmailSource {
@@ -133,6 +134,12 @@ model Company {
   linkedinPeople      Json?
   /// When you marked the company as contacted on LinkedIn (from the UI).
   linkedinContactedAt DateTime?
+  /// Builds its own product (a YC startup, for example): worth points, and filterable in the UI.
+  productCompany      Boolean       @default(false)
+  /// Where to apply: the company's jobs or careers page.
+  jobsUrl             String?
+  /// Hiring right now, when a source says so (YC).
+  hiring              Boolean?
   /// Emails seen during discovery (OSM tags, GitHub org profile). Enrichment filters and ranks them.
   discoveredEmails    String[]      @default([])
   score               Int           @default(0)
@@ -156,6 +163,7 @@ model Company {
   @@index([enrichedAt])
   @@index([score])
   @@index([fitScore])
+  @@index([productCompany])
 }
 
 model Lead {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMergePatch, prepareCompany } from '../src/services/companies.js';
+import { buildMergePatch, planUpserts, prepareCompany, type PreparedCompany, type StoredCompany } from '../src/services/companies.js';
 
 describe('prepareCompany', () => {
   it('cleans names, websites, emails and phones', () => {
@@ -27,6 +27,9 @@ describe('prepareCompany', () => {
       discoveredEmails: ['info@acmeit.in', 'hr@acmeit.in'],
       lat: null,
       lng: null,
+      productCompany: false,
+      jobsUrl: null,
+      hiring: null,
     });
   });
 
@@ -64,6 +67,9 @@ describe('buildMergePatch', () => {
     cityId: 3,
     lat: null,
     lng: null,
+    productCompany: false,
+    jobsUrl: null,
+    hiring: null,
   };
   const incoming = prepareCompany({
     name: 'Acme Infotech',
@@ -96,8 +102,80 @@ describe('buildMergePatch', () => {
     expect(buildMergePatch({ ...existing, lat: 19.1, lng: 73 }, located, 3)).toEqual({});
   });
 
+  it('marks product companies and follows the latest hiring flag', () => {
+    const yc = prepareCompany({ name: 'Acme Infotech', source: 'YC', productCompany: true, hiring: true, jobsUrl: 'https://www.ycombinator.com/companies/acme/jobs' })!;
+    expect(buildMergePatch(existing, yc, 3)).toMatchObject({ productCompany: true, hiring: true, jobsUrl: 'https://www.ycombinator.com/companies/acme/jobs' });
+    expect(buildMergePatch({ ...existing, productCompany: true, hiring: true, jobsUrl: 'https://acme.in/careers' }, { ...yc, productCompany: false, hiring: null }, 3)).toEqual({});
+  });
+
   it('returns an empty patch when nothing is new', () => {
     const same = prepareCompany({ name: 'Acme', source: 'OVERPASS', website: 'https://acme.in' })!;
     expect(buildMergePatch(existing, same, 3)).toEqual({});
+  });
+});
+
+describe('planUpserts', () => {
+  const prepared = (name: string, website?: string, extra: Partial<PreparedCompany> = {}): PreparedCompany => ({
+    ...prepareCompany({ name, source: 'OVERTURE', website })!,
+    ...extra,
+  });
+  const stored = (id: number, normalizedName: string, extra: Partial<StoredCompany> = {}): StoredCompany => ({
+    id,
+    normalizedName,
+    website: null,
+    domain: null,
+    description: null,
+    address: null,
+    locality: null,
+    phone: null,
+    githubOrg: null,
+    techStack: [],
+    discoveredEmails: [],
+    cityId: 1,
+    lat: null,
+    lng: null,
+    productCompany: false,
+    jobsUrl: null,
+    hiring: null,
+    ...extra,
+  });
+
+  it('creates new companies, merging repeats within the batch into the first', () => {
+    const plan = planUpserts(
+      [prepared('Acme Infotech', 'acme.in'), prepared('ACME INFOTECH PVT LTD', undefined, { phone: '020 1234 5678' }), prepared('Zeta Labs')],
+      [],
+      new Set(),
+      1,
+    );
+    expect(plan.counts).toEqual({ created: 2, merged: 1, unchanged: 0, skipped: 0 });
+    expect(plan.creates.map((c) => [c.normalizedName, c.domain, c.phone, c.cityId])).toEqual([
+      ['acme infotech', 'acme.in', '020 1234 5678', 1],
+      ['zeta labs', null, null, 1],
+    ]);
+    expect(plan.updates).toEqual([]);
+  });
+
+  it('merges into a stored company by name in the city, else by domain anywhere', () => {
+    const rows = [stored(10, 'acme infotech'), stored(11, 'zeta technologies', { website: 'https://zeta.io', domain: 'zeta.io', cityId: 2 })];
+    const plan = planUpserts([prepared('Acme Infotech', 'acme.in'), prepared('Zeta Labs', 'https://zeta.io')], rows, new Set(), 1);
+    expect(plan.counts).toEqual({ created: 0, merged: 1, unchanged: 1, skipped: 0 });
+    expect(plan.updates).toEqual([{ id: 10, patch: { website: 'https://acme.in', domain: 'acme.in' } }]);
+  });
+
+  it("never takes another company's domain or its name slot in the city", () => {
+    const rows = [
+      stored(10, 'acme infotech', { website: 'https://sites.google.com/view/acme' }),
+      stored(11, 'acme global', { website: 'https://acme.in', domain: 'acme.in' }),
+      stored(12, 'beta soft', { website: 'https://beta.in', domain: 'beta.in', cityId: null }),
+    ];
+    const plan = planUpserts([prepared('Acme Infotech', 'acme.in'), prepared('Beta Systems', 'beta.in')], rows, new Set(['beta soft']), 1);
+    // Acme's domain belongs to row 11; Beta Soft's name is already used in city 1 by another row.
+    expect(plan.updates).toEqual([]);
+    expect(plan.counts.unchanged).toBe(2);
+  });
+
+  it('moves a company without a city into this one when its name is free there', () => {
+    const plan = planUpserts([prepared('Beta Systems', 'beta.in')], [stored(12, 'beta soft', { website: 'https://beta.in', domain: 'beta.in', cityId: null })], new Set(), 1);
+    expect(plan.updates).toEqual([{ id: 12, patch: { cityId: 1 } }]);
   });
 });

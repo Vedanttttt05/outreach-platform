@@ -1,7 +1,7 @@
 import { env } from '../config/env.js';
 import { prisma, type Prisma } from '../db/client.js';
 import { parseStoredVerdict, withFitVerdict } from './fitCheck.js';
-import { repriceBreakdown, scoreTotals, type ScoreItem, type ScoreTotals } from './scorer.js';
+import { repriceBreakdown, scoreTotals, withProductItem, type ScoreItem, type ScoreTotals } from './scorer.js';
 
 /** Leads nobody has acted on: their status follows the company's score. */
 export const untouchedLeads = (companyId: number): Prisma.LeadWhereInput => ({
@@ -71,7 +71,7 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
   for (let cursor = 0; ; ) {
     const batch = await prisma.company.findMany({
       where: { ...scope, id: { gt: cursor } },
-      select: { id: true, score: true, fitScore: true, scoreBreakdown: true, fitCheck: true },
+      select: { id: true, score: true, fitScore: true, scoreBreakdown: true, fitCheck: true, productCompany: true },
       orderBy: { id: 'asc' },
       take: BATCH,
     });
@@ -81,7 +81,9 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
       summary.checked++;
       const stored = parseBreakdown(company.scoreBreakdown);
       const verdict = parseStoredVerdict(company.fitCheck);
-      const breakdown = verdict ? withFitVerdict(repriceBreakdown(stored), verdict) : repriceBreakdown(stored);
+      const repriced = repriceBreakdown(stored);
+      // Product companies found by a later discovery (YC) get their points without a re-crawl.
+      const breakdown = withProductItem(verdict ? withFitVerdict(repriced, verdict) : repriced, company.productCompany);
       const totals = scoreTotals(breakdown);
       if (company.score >= env.MIN_SCORE) summary.qualifiedBefore++;
       if (totals.score >= env.MIN_SCORE) summary.qualifiedAfter++;

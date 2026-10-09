@@ -6,17 +6,19 @@ import { enrichCompany, type EnrichmentOutcome } from '../services/enrichment.js
 import { FitChecker } from '../services/fitCheck.js';
 import { ollamaStatus } from '../services/ollama.js';
 import { recalculateScores, type RecalculateSummary } from '../services/rescore.js';
+import { withDbRetry } from '../utils/dbRetry.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
 import { OfflineError } from '../utils/network.js';
 import { runPool } from '../utils/pool.js';
 import { renderTable } from '../utils/table.js';
+import { fitCheck } from './fitcheck.js';
 
 const log = createLogger('enrich');
 
-/** Sites are crawled in parallel; each site still gets at most one request every 2 s. */
-export const DEFAULT_CONCURRENCY = 16;
+/** Sites are crawled in parallel; each site still gets at most one request a second. */
+export const DEFAULT_CONCURRENCY = 32;
 
 export interface EnrichOptions {
   /** Only this city (default: all active cities, plus imported companies without a city). */
@@ -32,6 +34,11 @@ export interface EnrichOptions {
   /** Only re-score companies whose fit score is at least this (e.g. to collect LinkedIn links). */
   minFit?: number;
   concurrency?: number;
+  /**
+   * Ask the local model about each company as it's scored (one at a time on the GPU). Off by default:
+   * bulk runs leave it to the AI check afterwards (`npm run fitcheck`), so crawling never waits for it.
+   */
+  aiCheck?: boolean;
   signal?: AbortSignal;
   onProgress?: (event: EnrichProgress) => void;
 }
@@ -87,7 +94,8 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
   const companies = await companiesToEnrich(options);
   const total = companies.length;
   // The fit check only runs when the local model is there; scoring works the same without it.
-  const ollama = total > 0 ? await ollamaStatus() : null;
+  const ollama = options.aiCheck && total > 0 ? await ollamaStatus() : null;
+  // Without the model, a company keeps its earlier verdict while its site text is unchanged.
   const fitChecker = new FitChecker(ollama?.problem === null);
   options.onProgress?.({ type: 'start', total, fitCheck: fitChecker.active });
   log.info(`Enriching ${total} companies (${options.concurrency ?? DEFAULT_CONCURRENCY} in parallel)...`);
@@ -112,7 +120,8 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
     options.concurrency ?? DEFAULT_CONCURRENCY,
     async (company) => {
       try {
-        const outcome = await enrichCompany(company, { fitChecker, signal });
+        // A dropped database connection gets one more try (the crawl is repeated; nothing was saved).
+        const outcome = await withDbRetry(() => enrichCompany(company, { fitChecker, signal }));
         summary.processed++;
         if (outcome.qualified) summary.qualified++;
         else summary.belowMinScore++;
@@ -159,7 +168,8 @@ const USAGE = `Usage:
                                                collect LinkedIn links for companies scored before that existed
   npm run enrich -- --recalculate              apply changed SCORE_POINTS / MIN_SCORE to scored companies,
                                                without reading their sites again (takes seconds)
-  npm run enrich -- --concurrency 20           sites crawled in parallel (default ${DEFAULT_CONCURRENCY})`;
+  npm run enrich -- --concurrency 20           sites crawled in parallel (default ${DEFAULT_CONCURRENCY})
+  npm run enrich -- --no-ai                    skip the AI check that follows scoring when Ollama is up`;
 
 /** Runs `recalculateScores` for one city (by name) or all of them. */
 export async function recalculate(city?: string): Promise<RecalculateSummary> {
@@ -172,7 +182,7 @@ export async function recalculate(city?: string): Promise<RecalculateSummary> {
   return recalculateScores(cityId);
 }
 
-function parseCli(): (EnrichOptions & { recalculate?: boolean }) | null {
+function parseCli(): (EnrichOptions & { recalculate?: boolean; noAi?: boolean }) | null {
   let parsed;
   try {
     parsed = parseArgs({
@@ -184,6 +194,7 @@ function parseCli(): (EnrichOptions & { recalculate?: boolean }) | null {
         'min-fit': { type: 'string' },
         recalculate: { type: 'boolean' },
         concurrency: { type: 'string' },
+        'no-ai': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -213,6 +224,7 @@ function parseCli(): (EnrichOptions & { recalculate?: boolean }) | null {
     minScore: wholeNumber(minScoreRaw, '--min-score'),
     minFit: wholeNumber(parsed.values['min-fit'], '--min-fit'),
     concurrency: positiveInt(concurrency, '--concurrency'),
+    noAi: parsed.values['no-ai'],
   };
 }
 
@@ -250,5 +262,27 @@ if (isMainModule(import.meta.url)) {
       .map(([score, n]) => `${score}: ${n}`)
       .join('  ');
     log.info(`Score distribution: ${distribution || '-'} (MIN_SCORE=${env.MIN_SCORE})`);
+
+    // The AI check for what was just scored, now that crawling is done.
+    if (options.noAi || summary.processed === 0) return;
+    const ollama = await ollamaStatus();
+    if (ollama.problem) {
+      log.info(`Skipped the AI check: ${ollama.problem}. Run \`npm run fitcheck\` later.`);
+      return;
+    }
+    log.info('AI check of the companies near or above MIN_SCORE...');
+    const checked = await fitCheck({ city: options.city });
+    console.log(
+      `\n${renderTable([
+        {
+          aiChecked: checked.checked,
+          software: checked.software,
+          notSoftware: checked.notSoftware,
+          nowQualified: checked.nowQualified,
+          noLongerQualified: checked.noLongerQualified,
+          seconds: checked.durationSec,
+        },
+      ])}`,
+    );
   });
 }

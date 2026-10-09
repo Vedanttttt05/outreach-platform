@@ -12,6 +12,7 @@ import {
   normalizeWebsite,
   parseEmailList,
 } from '../utils/normalize.js';
+import { runPool } from '../utils/pool.js';
 
 /** A CompanyInput after cleaning, shaped like the Company columns it fills. */
 export interface PreparedCompany {
@@ -29,6 +30,9 @@ export interface PreparedCompany {
   discoveredEmails: string[];
   lat: number | null;
   lng: number | null;
+  productCompany: boolean;
+  jobsUrl: string | null;
+  hiring: boolean | null;
 }
 
 function uniqueCaseInsensitive(values: readonly string[]): string[] {
@@ -68,6 +72,9 @@ export function prepareCompany(input: CompanyInput): PreparedCompany | null {
     discoveredEmails: parseEmailList(...(input.emails ?? [])),
     lat: Number.isFinite(input.lat) ? input.lat! : null,
     lng: Number.isFinite(input.lng) ? input.lng! : null,
+    productCompany: input.productCompany ?? false,
+    jobsUrl: /^https?:\/\//i.test(input.jobsUrl ?? '') ? input.jobsUrl!.trim() : null,
+    hiring: input.hiring ?? null,
   };
 }
 
@@ -85,9 +92,12 @@ type MergeableFields = Pick<
   | 'cityId'
   | 'lat'
   | 'lng'
+  | 'productCompany'
+  | 'jobsUrl'
+  | 'hiring'
 >;
 
-const FILLABLE_FIELDS = ['website', 'domain', 'description', 'address', 'locality', 'phone', 'githubOrg'] as const;
+const FILLABLE_FIELDS = ['website', 'domain', 'description', 'address', 'locality', 'phone', 'githubOrg', 'jobsUrl'] as const;
 
 /**
  * Changes needed to merge `incoming` into `existing`: empty fields are filled, list fields are
@@ -112,6 +122,9 @@ export function buildMergePatch(
   if (techStack.length > existing.techStack.length) patch.techStack = techStack;
   const emails = [...new Set([...existing.discoveredEmails, ...incoming.discoveredEmails])];
   if (emails.length > existing.discoveredEmails.length) patch.discoveredEmails = emails;
+  // Once a source says it builds a product, it stays a product company; hiring follows the latest list.
+  if (incoming.productCompany && !existing.productCompany) patch.productCompany = true;
+  if (incoming.hiring !== null && incoming.hiring !== existing.hiring) patch.hiring = incoming.hiring;
   return patch;
 }
 
@@ -175,6 +188,172 @@ export async function reassignByLocality(): Promise<number> {
 
 const isUniqueViolation = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+
+// ─── Batches (discovery) ────────────────────────────────────────────────────
+
+export interface UpsertCounts {
+  created: number;
+  merged: number;
+  unchanged: number;
+  skipped: number;
+}
+
+/** A stored company as the batch planner needs it. */
+export type StoredCompany = MergeableFields & { id: number; normalizedName: string };
+
+interface Target {
+  /** Database id; undefined for a company first seen in this batch. */
+  id?: number;
+  normalizedName: string;
+  /** Current values: the stored row (or the new company) with this batch's merges applied. */
+  state: MergeableFields;
+  /** Stored rows: the fields to update. */
+  patch: Partial<MergeableFields>;
+  /** New companies: the row to insert (the same object as `state`). */
+  create?: PreparedCompany & { cityId: number | null };
+}
+
+export interface UpsertPlan {
+  creates: Array<PreparedCompany & { cityId: number | null }>;
+  updates: Array<{ id: number; patch: Partial<MergeableFields> }>;
+  counts: UpsertCounts;
+}
+
+/**
+ * What upsertCompany would do for each company in turn, worked out in memory: `stored` holds every
+ * row they could match (same name in `cityId`, or same domain anywhere), `takenNames` the names
+ * already used in `cityId` by other rows. Companies earlier in the batch are matched like stored ones.
+ */
+export function planUpserts(
+  companies: readonly PreparedCompany[],
+  stored: readonly StoredCompany[],
+  takenNames: ReadonlySet<string>,
+  cityId: number | null,
+): UpsertPlan {
+  const counts: UpsertCounts = { created: 0, merged: 0, unchanged: 0, skipped: 0 };
+  const byName = new Map<string, Target>();
+  const byDomain = new Map<string, Target>();
+  const targets: Target[] = [];
+  for (const row of stored) {
+    const target: Target = { id: row.id, normalizedName: row.normalizedName, state: { ...row }, patch: {} };
+    targets.push(target);
+    if (row.cityId === cityId && !byName.has(row.normalizedName)) byName.set(row.normalizedName, target);
+    if (row.domain && !byDomain.has(row.domain)) byDomain.set(row.domain, target);
+  }
+
+  for (const company of companies) {
+    const target = byName.get(company.normalizedName) ?? (company.domain ? byDomain.get(company.domain) : undefined);
+    if (!target) {
+      const create = { ...company, cityId };
+      const created: Target = { normalizedName: company.normalizedName, state: create, patch: {}, create };
+      targets.push(created);
+      byName.set(company.normalizedName, created);
+      if (company.domain) byDomain.set(company.domain, created);
+      counts.created++;
+      continue;
+    }
+
+    const patch = buildMergePatch(target.state, company, cityId);
+    // Respect unique constraints: never take another company's domain or (name, city) slot.
+    if (patch.domain) {
+      const owner = byDomain.get(patch.domain);
+      if (owner && owner !== target) delete patch.domain;
+    }
+    if (typeof patch.cityId === 'number') {
+      const holder = byName.get(target.normalizedName);
+      if ((holder && holder !== target) || (!holder && takenNames.has(target.normalizedName))) delete patch.cityId;
+    }
+    if (Object.keys(patch).length === 0) {
+      counts.unchanged++;
+      continue;
+    }
+    Object.assign(target.state, patch);
+    if (!target.create) Object.assign(target.patch, patch);
+    if (patch.domain) byDomain.set(patch.domain, target);
+    if (typeof patch.cityId === 'number') byName.set(target.normalizedName, target);
+    counts.merged++;
+  }
+
+  return {
+    creates: targets.flatMap((target) => (target.create ? [target.create] : [])),
+    updates: targets.flatMap((target) => (target.id !== undefined && Object.keys(target.patch).length > 0 ? [{ id: target.id, patch: target.patch }] : [])),
+    counts,
+  };
+}
+
+const CHUNK = 1_000;
+const chunked = <T>(items: readonly T[]): T[][] =>
+  Array.from({ length: Math.ceil(items.length / CHUNK) }, (_, i) => items.slice(i * CHUNK, (i + 1) * CHUNK));
+
+const STORED_SELECT = {
+  id: true,
+  normalizedName: true,
+  website: true,
+  domain: true,
+  description: true,
+  address: true,
+  locality: true,
+  phone: true,
+  githubOrg: true,
+  techStack: true,
+  discoveredEmails: true,
+  cityId: true,
+  lat: true,
+  lng: true,
+  productCompany: true,
+  jobsUrl: true,
+  hiring: true,
+} satisfies Prisma.CompanySelect;
+
+/**
+ * Inserts or merges many discovered companies with a handful of queries instead of several per
+ * company (the database is a network hop away): the same rules as upsertCompany, applied in order.
+ */
+export async function upsertCompanies(inputs: readonly CompanyInput[], cityId: number | null): Promise<UpsertCounts> {
+  const prepared = inputs.map(prepareCompany);
+  const companies = prepared.filter((company): company is PreparedCompany => company !== null);
+  const skipped = prepared.length - companies.length;
+  if (companies.length === 0) return { created: 0, merged: 0, unchanged: 0, skipped };
+
+  const names = [...new Set(companies.map((c) => c.normalizedName))];
+  const domains = [...new Set(companies.flatMap((c) => (c.domain ? [c.domain] : [])))];
+  const rows = new Map<number, StoredCompany>();
+  for (const part of chunked(names)) {
+    for (const row of await prisma.company.findMany({ where: { cityId, normalizedName: { in: part } }, select: STORED_SELECT })) rows.set(row.id, row);
+  }
+  for (const part of chunked(domains)) {
+    for (const row of await prisma.company.findMany({ where: { domain: { in: part } }, select: STORED_SELECT })) rows.set(row.id, row);
+  }
+  // Rows matched by domain that have no city yet would move into this one: is their name free there?
+  const homeless = [...new Set([...rows.values()].filter((row) => row.cityId === null).map((row) => row.normalizedName))];
+  const takenNames = new Set<string>();
+  if (cityId !== null) {
+    for (const part of chunked(homeless)) {
+      const taken = await prisma.company.findMany({ where: { cityId, normalizedName: { in: part } }, select: { normalizedName: true } });
+      for (const row of taken) takenNames.add(row.normalizedName);
+    }
+  }
+
+  const plan = planUpserts(companies, [...rows.values()], takenNames, cityId);
+  const counts = { ...plan.counts, skipped: plan.counts.skipped + skipped };
+  for (const part of chunked(plan.creates)) {
+    const { count } = await prisma.company.createMany({ data: part, skipDuplicates: true });
+    // Rows another writer inserted meanwhile were skipped: they exist, so they count as unchanged.
+    counts.created -= part.length - count;
+    counts.unchanged += part.length - count;
+  }
+  await runPool(plan.updates, 8, async ({ id, patch }) => {
+    try {
+      await prisma.company.update({ where: { id }, data: patch });
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      // Another writer took this domain or name slot meanwhile: keep the rest of the merge.
+      const { domain: _domain, cityId: _cityId, ...rest } = patch;
+      if (Object.keys(rest).length > 0) await prisma.company.update({ where: { id }, data: rest });
+    }
+  });
+  return counts;
+}
 
 /** Inserts a discovered company, or merges it into the matching existing one. */
 export async function upsertCompany(input: CompanyInput, cityId: number | null): Promise<UpsertOutcome> {

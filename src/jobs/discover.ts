@@ -4,8 +4,9 @@ import { parseArgs } from 'node:util';
 import { prisma, type City } from '../db/client.js';
 import { backfillCityBoundary, findCityByName, getActiveCities, getAllCities } from '../services/cities.js';
 import { createMembershipCheck } from '../services/cityMembership.js';
-import { reassignByLocality, upsertCompany } from '../services/companies.js';
+import { reassignByLocality, upsertCompanies } from '../services/companies.js';
 import { createSources, isSourceName, SOURCE_NAMES, type Source, type SourceName } from '../sources/index.js';
+import { withDbRetry } from '../utils/dbRetry.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
@@ -26,6 +27,7 @@ export interface DiscoverOptions {
 }
 
 export type DiscoverProgress =
+  | { type: 'fetching'; city: string; sources: string[]; steps: number }
   | { type: 'source-start'; city: string; source: string; step: number; steps: number }
   | { type: 'source-done'; result: DiscoverResult; step: number; steps: number };
 
@@ -99,8 +101,14 @@ export async function discover(options: DiscoverOptions = {}): Promise<DiscoverR
     const city = await withBoundary(savedCity);
     // All saved cities (active or not): a place inside another city's limits belongs there.
     const belongsToCity = createMembershipCheck(city, await getAllCities());
+    // The sources are separate services, so they're searched at the same time; saving stays one
+    // source at a time, in order, so duplicates across sources merge the same way every run.
+    if (signal.aborted) return results;
+    options.onProgress?.({ type: 'fetching', city: city.name, sources: sources.map((s) => s.name), steps });
+    log.info(`${city.name}: searching ${sources.map((s) => s.name).join(', ')}...`);
+    const fetched = await Promise.allSettled(sources.map((source) => source.discover(city)));
     let succeeded = 0;
-    for (const source of sources) {
+    for (const [index, source] of sources.entries()) {
       if (signal.aborted) return results;
       options.onProgress?.({ type: 'source-start', city: city.name, source: source.name, step: results.length + 1, steps });
       const result: DiscoverResult = {
@@ -115,16 +123,14 @@ export async function discover(options: DiscoverOptions = {}): Promise<DiscoverR
         status: 'ok',
       };
       try {
-        log.info(`${city.name}: running ${source.name}...`);
-        const companies = await source.discover(city);
+        const outcome = fetched[index]!;
+        if (outcome.status === 'rejected') throw outcome.reason;
+        const companies = outcome.value;
         result.found = companies.length;
-        for (const company of companies) {
-          if (!belongsToCity(company).keep) {
-            result.outside++;
-            continue;
-          }
-          result[await upsertCompany(company, city.id)]++;
-        }
+        const inCity = companies.filter((company) => belongsToCity(company).keep);
+        result.outside = companies.length - inCity.length;
+        // A dropped connection retries the batch: rows already written are merged, not duplicated.
+        Object.assign(result, await withDbRetry(() => upsertCompanies(inCity, city.id)));
         succeeded++;
       } catch (error) {
         if (error instanceof UserError) throw error; // bad input (e.g. MCA file) affects every city

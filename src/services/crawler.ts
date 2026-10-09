@@ -15,8 +15,8 @@ interface Robots {
 // robots-parser is CommonJS (`module.exports = fn`); its typings declare a default export instead.
 const robotsParser = robotsParserModule as unknown as (url: string, robotsTxt: string) => Robots;
 
-/** Politeness: at most one request every 2 seconds to any one site. */
-const hostLimiter = new RateLimiter(2_000);
+/** Politeness: at most one request a second to any one site (a site is read in under 10 s). */
+const hostLimiter = new RateLimiter(1_000);
 const PAGE_TIMEOUT_MS = 10_000;
 /** Pages larger than this are cut off; contact details are near the top or in the footer anyway. */
 const MAX_HTML_BYTES = 1_500_000;

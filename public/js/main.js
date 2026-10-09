@@ -37,44 +37,58 @@ async function renderRoute() {
 // ─── Background job tracking ─────────────────────────────────────────────────
 
 const widget = document.getElementById('job-widget');
-let runningJobId = null;
+/** Jobs running or queued at the last poll, to notice when one finishes. */
+let activeIds = new Set();
 let pollTimer = null;
 
-function renderWidget(job) {
-  if (!job) {
+function renderWidget(running, queued) {
+  if (running.length === 0 && queued.length === 0) {
     widget.innerHTML = html`<div class="muted small">No job running</div>`.toString();
     return;
   }
-  const { done, total } = job.progress;
   widget.innerHTML = html`
-    <a href="#/jobs" style="color:inherit">
-      <div><strong>${job.label}</strong></div>
-      ${progressBar(done, total)}
-      <div>${total ? `${fmt.number(done)} / ${fmt.number(total)}` : 'Starting…'} · ${fmt.duration(job.startedAt)}</div>
+    <a href="#/jobs" class="job-widget-link">
+      ${running.slice(0, 3).map((job) => {
+        const { done, total } = job.progress;
+        return html`<div class="job-widget-item">
+          <div class="job-widget-label">${job.label}</div>
+          ${progressBar(done, total)}
+          <div>${total ? `${fmt.number(done)} / ${fmt.number(total)}` : 'Starting…'} · ${fmt.duration(job.startedAt)}</div>
+        </div>`;
+      })}
+      ${running.length > 3 ? html`<div>+${running.length - 3} more running</div>` : ''}
+      ${queued.length ? html`<div class="job-widget-queue">${queued.length} queued · next: ${queued[0].label}</div>` : ''}
     </a>`.toString();
 }
 
+/** Re-rendering the page would throw away what the user is typing. */
+const isEditing = () => {
+  const element = document.activeElement;
+  return Boolean(element && root.contains(element) && /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName));
+};
+
 async function poll() {
   try {
-    const { current, history } = await api.jobs();
-    renderWidget(current);
-    if (current) {
-      runningJobId = current.id;
-      if (currentView === jobs) jobs.update(root, current);
-    } else if (runningJobId) {
-      const finished = history.find((job) => job.id === runningJobId);
-      runningJobId = null;
-      if (finished) {
-        const ok = finished.status === 'done';
-        toast(`${finished.label}: ${finished.status}${finished.error ? ` (${finished.error})` : ''}`, ok ? 'success' : 'error');
-      }
-      renderRoute(); // show the new data
+    const { running, queued, history } = await api.jobs();
+    renderWidget(running, queued);
+    const nowActive = new Set([...running, ...queued].map((job) => job.id));
+    let finishedAny = false;
+    for (const id of activeIds) {
+      if (nowActive.has(id)) continue;
+      const finished = history.find((job) => job.id === id);
+      if (!finished) continue;
+      finishedAny = true;
+      const ok = finished.status === 'done';
+      toast(`${finished.label}: ${finished.status}${finished.error ? ` (${finished.error})` : ''}`, ok ? 'success' : 'error');
     }
+    activeIds = nowActive;
+    if (currentView === jobs) jobs.update(root, { running, queued });
+    else if (finishedAny && !isEditing()) renderRoute(); // show the new data
   } catch {
     widget.innerHTML = html`<div class="small" style="color:#fca5a5">Server not reachable</div>`.toString();
   }
   clearTimeout(pollTimer);
-  pollTimer = setTimeout(poll, runningJobId ? 1500 : 6000);
+  pollTimer = setTimeout(poll, activeIds.size ? 1500 : 6000);
 }
 
 window.addEventListener('job:started', () => poll());

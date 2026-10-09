@@ -22,6 +22,8 @@ export interface ScoreInput {
   careersText: string;
   /** Confidence of every usable email found for the company. */
   emailConfidences: readonly Confidence[];
+  /** A source lists it as a product company (Company.productCompany). */
+  productCompany?: boolean;
 }
 
 export interface ScoreItem {
@@ -80,12 +82,19 @@ export function repriceBreakdown(breakdown: readonly ScoreItem[]): ScoreItem[] {
   });
 }
 
+/** The breakdown with the product-company item matching the flag (a source can set it after scoring). */
+export function withProductItem(breakdown: readonly ScoreItem[], productCompany: boolean): ScoreItem[] {
+  const rest = breakdown.filter((item) => ruleOf(item) !== 'productCompany');
+  return productCompany ? [scoreItem('productCompany'), ...rest] : rest;
+}
+
 /**
  * Scores how good a fit a company is for a backend internship (default points, see SCORE_POINTS):
  *   +3 backend tech or role mentioned     +1 app/product development
  *   +2 careers page mentions interns       +2 a named/leader email (HIGH confidence)
  *   -3 only CMS/site-builder tech          -2 marketing/SEO shop without development services
  *   -1 only generic/guessed emails (LOW)   -5 training institute / course seller
+ *   +3 a product company (a YC startup)
  * The local model's verdict (services/fitCheck.ts) is added separately when Ollama is running.
  */
 export function scoreCompany(input: ScoreInput): ScoreResult {
@@ -100,6 +109,7 @@ export function scoreCompany(input: ScoreInput): ScoreResult {
   const breakdown: ScoreItem[] = [];
   const add = (key: ScoreRule, detail?: string) => breakdown.push(scoreItem(key, detail));
 
+  if (input.productCompany) add('productCompany');
   if (backend.length > 0) add('backendTech', backend.join(', '));
   if (app.length > 0) add('appDevelopment', app.join(', '));
   if (internshipMatch) add('internshipsMentioned', internshipMatch[0]);
