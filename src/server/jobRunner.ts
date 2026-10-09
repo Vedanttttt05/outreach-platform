@@ -7,7 +7,7 @@ const log = createLogger('jobs');
 const MAX_EVENTS = 400;
 const MAX_HISTORY = 25;
 
-export type JobType = 'discover' | 'enrich' | 'personalize';
+export type JobType = 'discover' | 'enrich' | 'recalculate' | 'fitcheck' | 'personalize';
 export type JobStatus = 'running' | 'done' | 'failed' | 'cancelled';
 
 export interface JobEvent {

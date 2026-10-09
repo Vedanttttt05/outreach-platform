@@ -1,20 +1,26 @@
 import { env } from '../config/env.js';
 import { HUNTER_MIN_SCORE } from '../config/keywords.js';
 import { prisma, type Company, type Confidence, type Prisma } from '../db/client.js';
-import { hasMailServer } from '../utils/dns.js';
+import { hasMailServer, mailDeliverability } from '../utils/dns.js';
+import { createLogger } from '../utils/logger.js';
 import { cleanPhones, normalizeWebsite } from '../utils/normalize.js';
 import { githubLanguages, githubMemberContacts, hunterContacts } from './contactSources.js';
 import { CrawlError, crawlSite, type CrawledPage } from './crawler.js';
 import {
   classifyEmail,
   filterEmailCandidates,
+  isFreeEmail,
   rankEmails,
   type ClassifiedEmail,
   type EmailCandidate,
   type PageKind,
 } from './emailExtractor.js';
-import { scoreCompany, type ScoreResult } from './scorer.js';
+import { withFitVerdict, type FitChecker, type FitVerdict } from './fitCheck.js';
+import { untouchedLeads } from './rescore.js';
+import { scoreCompany, scoreTotals, type ScoreResult } from './scorer.js';
 import { resolveWebsite } from './websiteResolver.js';
+
+const log = createLogger('enrich');
 
 export const MAX_LEADS_PER_COMPANY = 2;
 const HOMEPAGE_TEXT_LIMIT = 2_000;
@@ -31,11 +37,44 @@ export interface EnrichmentOutcome {
   website: string | null;
   pagesCrawled: number;
   leadsCreated: Array<{ email: string; confidence: Confidence }>;
+  /** The local model's verdict, when it was asked (or a stored one still applies). */
+  fitCheck: FitVerdict | null;
   error: string | null;
+}
+
+export interface EnrichCompanyOptions {
+  /** Asks the local model what the company does (services/fitCheck.ts); inactive when Ollama isn't running. */
+  fitChecker?: FitChecker;
 }
 
 function classifyAll(candidates: readonly EmailCandidate[], domain: string | null, companyName: string): ClassifiedEmail[] {
   return filterEmailCandidates(candidates, domain).map((c) => classifyEmail(c, companyName));
+}
+
+/** Lookups made during this run: sites often list several addresses on one domain. */
+const deliverability = new Map<string, Promise<'yes' | 'no' | 'unknown'>>();
+
+function domainDeliverability(domain: string) {
+  let result = deliverability.get(domain);
+  if (!result) {
+    result = mailDeliverability(domain);
+    deliverability.set(domain, result);
+  }
+  return result;
+}
+
+/**
+ * Drops addresses on domains that can't receive mail at all (expired, or no mail or address records).
+ * They would only bounce, and bounces hurt the sending account. Unanswered lookups keep the address.
+ */
+async function deliverableOnly(emails: readonly ClassifiedEmail[], companyName: string): Promise<ClassifiedEmail[]> {
+  const kept: ClassifiedEmail[] = [];
+  for (const email of emails) {
+    const domain = email.email.slice(email.email.indexOf('@') + 1);
+    if (isFreeEmail(email.email) || (await domainDeliverability(domain)) !== 'no') kept.push(email);
+    else log.debug({ company: companyName, email: email.email }, 'Dropped: its domain cannot receive mail');
+  }
+  return kept;
 }
 
 function scorePages(pages: readonly CrawledPage[], emailConfidences: readonly Confidence[]): ScoreResult {
@@ -65,7 +104,7 @@ async function freeDomain(domain: string | null, companyId: number): Promise<str
  * Enriches one company: website (resolved if missing) -> crawl -> contacts -> score -> leads.
  * Never throws for site problems; those are recorded in `enrichError` and the company is still scored.
  */
-export async function enrichCompany(company: Company): Promise<EnrichmentOutcome> {
+export async function enrichCompany(company: Company, options: EnrichCompanyOptions = {}): Promise<EnrichmentOutcome> {
   let website = company.website;
   if (!website) website = await resolveWebsite(company.normalizedName);
 
@@ -90,7 +129,7 @@ export async function enrichCompany(company: Company): Promise<EnrichmentOutcome
     ...company.discoveredEmails.map((email) => ({ email, source: 'LISTING' as const })),
   ];
   if (company.githubOrg) candidates.push(...(await githubMemberContacts(company.githubOrg)));
-  let emails = classifyAll(candidates, domain, company.name);
+  let emails = await deliverableOnly(classifyAll(candidates, domain, company.name), company.name);
   let result = scorePages(pages, confidences(emails));
 
   // Hunter's free tier is tiny: spend it only on companies still lacking a named contact that would
@@ -99,7 +138,7 @@ export async function enrichCompany(company: Company): Promise<EnrichmentOutcome
   if (domain && !hasNamedContact && scorePages(pages, ['HIGH']).score >= HUNTER_MIN_SCORE) {
     const hunter = await hunterContacts(domain);
     if (hunter.length > 0) {
-      emails = classifyAll([...candidates, ...hunter], domain, company.name);
+      emails = await deliverableOnly(classifyAll([...candidates, ...hunter], domain, company.name), company.name);
       result = scorePages(pages, confidences(emails));
     }
   }
@@ -111,9 +150,23 @@ export async function enrichCompany(company: Company): Promise<EnrichmentOutcome
     result = scorePages(pages, confidences(emails));
   }
 
-  const qualified = result.score >= env.MIN_SCORE;
-  const languages = company.githubOrg ? await githubLanguages(company.githubOrg) : [];
   const home = pages.find((p) => p.kind === 'home');
+  const homepageText = home ? home.text.slice(0, HOMEPAGE_TEXT_LIMIT) : company.homepageText;
+  const description = company.description ?? home?.description ?? null;
+
+  // The local model's read of the site, for companies near or above the bar.
+  const fitCheck = options.fitChecker
+    ? await options.fitChecker.verdictFor(
+        { name: company.name, domain, description, homepageText, matchedKeywords: result.matchedKeywords },
+        company.fitCheck,
+        result.score,
+      )
+    : null;
+  const breakdown = withFitVerdict(result.breakdown, fitCheck);
+  const { score, fitScore } = scoreTotals(breakdown);
+
+  const qualified = score >= env.MIN_SCORE;
+  const languages = company.githubOrg ? await githubLanguages(company.githubOrg) : [];
 
   const leadsCreated = await prisma.$transaction(async (tx) => {
     // Re-enrichment rebuilds leads nobody has acted on yet (better extraction may find better ones).
@@ -147,23 +200,22 @@ export async function enrichCompany(company: Company): Promise<EnrichmentOutcome
       skipDuplicates: true,
     });
     // Re-scoring can move untouched leads between NEW and REJECTED; reviewed, approved or contacted ones stay as they are.
-    await tx.lead.updateMany({
-      where: { companyId: company.id, status: { in: ['NEW', 'REJECTED'] }, reviewedAt: null },
-      data: { status: qualified ? 'NEW' : 'REJECTED' },
-    });
+    await tx.lead.updateMany({ where: untouchedLeads(company.id), data: { status: qualified ? 'NEW' : 'REJECTED' } });
 
     const data: Prisma.CompanyUpdateInput = {
       website: company.website ?? website,
       domain: company.domain ?? (await freeDomain(domain, company.id)),
-      homepageText: home ? home.text.slice(0, HOMEPAGE_TEXT_LIMIT) : company.homepageText,
-      description: company.description ?? home?.description ?? null,
+      homepageText,
+      description,
       phone: cleanPhones(company.phone, ...pages.flatMap((p) => p.phones)),
       hasCareersPage: pages.some((p) => p.kind === 'careers'),
       mentionsInternship: result.mentionsInternship,
       techStack: [...new Set([...company.techStack, ...languages, ...result.techStack])],
       matchedKeywords: result.matchedKeywords,
-      score: result.score,
-      scoreBreakdown: result.breakdown as unknown as Prisma.InputJsonValue,
+      score,
+      fitScore,
+      scoreBreakdown: breakdown as unknown as Prisma.InputJsonValue,
+      ...(fitCheck ? { fitCheck: fitCheck as unknown as Prisma.InputJsonValue } : {}),
       enrichError: error,
       enrichedAt: new Date(),
     };
@@ -174,11 +226,12 @@ export async function enrichCompany(company: Company): Promise<EnrichmentOutcome
   return {
     companyId: company.id,
     name: company.name,
-    score: result.score,
+    score,
     qualified,
     website,
     pagesCrawled: pages.length,
     leadsCreated,
+    fitCheck,
     error,
   };
 }

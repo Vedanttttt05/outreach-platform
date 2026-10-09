@@ -3,6 +3,9 @@ import { env } from '../config/env.js';
 import { prisma, type Prisma } from '../db/client.js';
 import { findCityByName } from '../services/cities.js';
 import { enrichCompany, type EnrichmentOutcome } from '../services/enrichment.js';
+import { FitChecker } from '../services/fitCheck.js';
+import { ollamaStatus } from '../services/ollama.js';
+import { recalculateScores, type RecalculateSummary } from '../services/rescore.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
@@ -31,7 +34,7 @@ export interface EnrichOptions {
 }
 
 export type EnrichProgress =
-  | { type: 'start'; total: number }
+  | { type: 'start'; total: number; fitCheck: boolean }
   | { type: 'company'; done: number; total: number; outcome: EnrichmentOutcome }
   | { type: 'failed'; done: number; total: number; company: string; reason: string };
 
@@ -76,8 +79,12 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
   const started = Date.now();
   const companies = await companiesToEnrich(options);
   const total = companies.length;
-  options.onProgress?.({ type: 'start', total });
+  // The fit check only runs when the local model is there; scoring works the same without it.
+  const ollama = total > 0 ? await ollamaStatus() : null;
+  const fitChecker = new FitChecker(ollama?.problem === null);
+  options.onProgress?.({ type: 'start', total, fitCheck: fitChecker.active });
   log.info(`Enriching ${total} companies (${options.concurrency ?? DEFAULT_CONCURRENCY} in parallel)...`);
+  if (ollama?.problem === null) log.info(`Companies near or above MIN_SCORE also get a fit check by ${ollama.model}`);
 
   const summary: EnrichSummary = {
     processed: 0,
@@ -96,7 +103,7 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
     options.concurrency ?? DEFAULT_CONCURRENCY,
     async (company) => {
       try {
-        const outcome = await enrichCompany(company);
+        const outcome = await enrichCompany(company, { fitChecker });
         summary.processed++;
         if (outcome.qualified) summary.qualified++;
         else summary.belowMinScore++;
@@ -129,9 +136,22 @@ const USAGE = `Usage:
   npm run enrich -- --limit 50                 at most 50 companies (best for a first look)
   npm run enrich -- --force                    re-enrich companies that were already done
   npm run enrich -- --min-score 5              re-score only companies that scored 5+ (after rule changes)
+  npm run enrich -- --recalculate              apply changed SCORE_POINTS / MIN_SCORE to scored companies,
+                                               without reading their sites again (takes seconds)
   npm run enrich -- --concurrency 20           sites crawled in parallel (default ${DEFAULT_CONCURRENCY})`;
 
-function parseCli(): EnrichOptions | null {
+/** Runs `recalculateScores` for one city (by name) or all of them. */
+export async function recalculate(city?: string): Promise<RecalculateSummary> {
+  let cityId: number | undefined;
+  if (city) {
+    const found = await findCityByName(city);
+    if (!found) throw new UserError(`"${city}" isn't a saved city. Run \`npm run city:list\`.`);
+    cityId = found.id;
+  }
+  return recalculateScores(cityId);
+}
+
+function parseCli(): (EnrichOptions & { recalculate?: boolean }) | null {
   let parsed;
   try {
     parsed = parseArgs({
@@ -140,6 +160,7 @@ function parseCli(): EnrichOptions | null {
         limit: { type: 'string' },
         force: { type: 'boolean' },
         'min-score': { type: 'string' },
+        recalculate: { type: 'boolean' },
         concurrency: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -147,9 +168,10 @@ function parseCli(): EnrichOptions | null {
   } catch (error) {
     throw new UserError(`${errorMessage(error)}\n\n${USAGE}`);
   }
-  const { city, limit, force, concurrency, help } = parsed.values;
+  const { city, limit, force, concurrency, help, recalculate } = parsed.values;
   const minScoreRaw = parsed.values['min-score'];
   if (help) return null;
+  if (recalculate) return { city, recalculate };
   const positiveInt = (raw: string | undefined, flag: string) => {
     if (raw === undefined) return undefined;
     const n = Number(raw);
@@ -166,6 +188,12 @@ if (isMainModule(import.meta.url)) {
     const options = parseCli();
     if (!options) {
       console.log(USAGE);
+      return;
+    }
+    if (options.recalculate) {
+      const result = await recalculate(options.city);
+      console.log(`\n${renderTable([{ ...result }])}`);
+      log.info(`Qualified (score >= ${env.MIN_SCORE}): ${result.qualifiedBefore} before, ${result.qualifiedAfter} now`);
       return;
     }
     const summary = await enrich(options);

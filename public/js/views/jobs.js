@@ -12,6 +12,13 @@ function summary(job) {
     return `${fmt.number(r.companies)} companies: ${fmt.number(r.byOllama)} by Ollama, ${fmt.number(r.byFallback)} rule-based` +
       (r.autoApproved ? `, ${fmt.number(r.autoApproved)} auto-approved` : '');
   }
+  if (typeof r.qualifiedAfter === 'number') {
+    return `${fmt.number(r.changed)} of ${fmt.number(r.checked)} changed; ${fmt.number(r.qualifiedAfter)} qualify (was ${fmt.number(r.qualifiedBefore)})`;
+  }
+  if (typeof r.notSoftware === 'number') {
+    return `${fmt.number(r.checked)} checked: ${fmt.number(r.software)} software, ${fmt.number(r.notSoftware)} not, ${fmt.number(r.unclear)} unclear` +
+      (r.failed ? `, ${fmt.number(r.failed)} failed` : '');
+  }
   if (typeof r.processed === 'number') {
     return `${fmt.number(r.processed)} scored, ${fmt.number(r.qualified)} qualified, ${fmt.number(r.leadsCreated)} contacts`;
   }

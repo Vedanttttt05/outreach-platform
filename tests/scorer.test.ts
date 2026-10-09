@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scoreCompany } from '../src/services/scorer.js';
+import { repriceBreakdown, scoreCompany, scoreTotals, type ScoreItem } from '../src/services/scorer.js';
 
 const score = (text: string, careersText = '', emailConfidences: Array<'HIGH' | 'MEDIUM' | 'LOW'> = ['MEDIUM']) =>
   scoreCompany({ text, careersText, emailConfidences });
@@ -32,9 +32,17 @@ describe('scoreCompany', () => {
     expect(score('Digital marketing, SEO and website development.').score).toBe(0);
   });
 
-  it('penalises having only generic or guessed emails', () => {
-    expect(score('Java and Spring Boot microservices.', '', ['LOW', 'LOW']).score).toBe(3 - 3);
+  it('penalises having only generic or guessed emails, lightly', () => {
+    expect(score('Java and Spring Boot microservices.', '', ['LOW', 'LOW']).score).toBe(3 - 1);
     expect(score('Java and Spring Boot microservices.', '', []).score).toBe(3);
+  });
+
+  it('keeps contact rules out of the fit score', () => {
+    const named = score('Node.js APIs and mobile apps.', '', ['HIGH']);
+    expect(named).toMatchObject({ score: 3 + 1 + 2, fitScore: 3 + 1 });
+    const generic = score('Node.js APIs and mobile apps.', '', ['LOW']);
+    expect(generic).toMatchObject({ score: 3 + 1 - 1, fitScore: 3 + 1 });
+    expect(named.breakdown.every((item) => item.key !== undefined)).toBe(true);
   });
 
   it('penalises training institutes that list every stack they teach', () => {
@@ -71,5 +79,27 @@ describe('scoreCompany', () => {
   ])('reads ambiguous tech words carefully: %s', (text, expected) => {
     const backend = score(text).breakdown.find((b) => b.rule === 'Backend tech')?.detail?.split(', ') ?? [];
     expect(backend.sort()).toEqual([...expected].sort());
+  });
+});
+
+describe('repriceBreakdown', () => {
+  it('applies the current points to breakdowns stored before rules had keys', () => {
+    const stored: ScoreItem[] = [
+      { rule: 'Backend tech', points: 3, detail: 'Node.js' },
+      { rule: 'Only generic or guessed emails', points: -3 },
+      { rule: 'Some retired rule', points: 7 },
+    ];
+    const repriced = repriceBreakdown(stored);
+    expect(repriced).toEqual([
+      { key: 'backendTech', rule: 'Backend tech', points: 3, detail: 'Node.js' },
+      { key: 'onlyGenericEmails', rule: 'Only generic or guessed emails', points: -1 },
+      { rule: 'Some retired rule', points: 7 },
+    ]);
+    expect(scoreTotals(repriced)).toEqual({ score: 3 - 1 + 7, fitScore: 3 + 7 });
+  });
+
+  it('changes nothing when the points are the same', () => {
+    const { breakdown } = score('Django and REST APIs', 'We hire freshers', ['HIGH']);
+    expect(repriceBreakdown(breakdown)).toEqual(breakdown);
   });
 });

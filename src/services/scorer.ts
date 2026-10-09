@@ -2,12 +2,15 @@ import {
   APP_TERMS,
   BACKEND_TERMS,
   CMS_TERMS,
+  CONTACT_RULES,
   DEV_SERVICE_TERMS,
   INTERNSHIP_REGEX,
   MARKETING_TERMS,
   SCORE_POINTS,
+  SCORE_RULE_LABELS,
   TRAINING_MIN_SIGNALS,
   TRAINING_TERMS,
+  type ScoreRule,
   type Term,
 } from '../config/keywords.js';
 import type { Confidence } from '../generated/prisma/enums.js';
@@ -22,13 +25,21 @@ export interface ScoreInput {
 }
 
 export interface ScoreItem {
+  /** Which rule (missing on items stored before rules had keys; those are matched by `rule`). */
+  key?: ScoreRule;
   rule: string;
   points: number;
   detail?: string;
 }
 
-export interface ScoreResult {
+export interface ScoreTotals {
+  /** Every rule: what qualifies a company (MIN_SCORE). */
   score: number;
+  /** Without the contact rules: how well the company itself fits, whatever emails were found. */
+  fitScore: number;
+}
+
+export interface ScoreResult extends ScoreTotals {
   breakdown: ScoreItem[];
   /** Every keyword that influenced the score (stored as Company.matchedKeywords). */
   matchedKeywords: string[];
@@ -39,12 +50,43 @@ export interface ScoreResult {
 
 const matchTerms = (terms: readonly Term[], text: string) => terms.filter((t) => t.pattern.test(text)).map((t) => t.label);
 
+export const scoreItem = (key: ScoreRule, detail?: string): ScoreItem => ({
+  key,
+  rule: SCORE_RULE_LABELS[key],
+  points: SCORE_POINTS[key],
+  ...(detail ? { detail } : {}),
+});
+
+const RULE_BY_LABEL = new Map(Object.entries(SCORE_RULE_LABELS).map(([key, label]) => [label, key as ScoreRule]));
+const ruleOf = (item: ScoreItem): ScoreRule | undefined => item.key ?? RULE_BY_LABEL.get(item.rule);
+
+export function scoreTotals(breakdown: readonly ScoreItem[]): ScoreTotals {
+  const sum = (items: readonly ScoreItem[]) => items.reduce((total, item) => total + item.points, 0);
+  const contact = breakdown.filter((item) => {
+    const rule = ruleOf(item);
+    return rule !== undefined && CONTACT_RULES.includes(rule);
+  });
+  return { score: sum(breakdown), fitScore: sum(breakdown) - sum(contact) };
+}
+
+/**
+ * The same breakdown with today's SCORE_POINTS, so a change of points applies to companies scored
+ * earlier without reading their sites again. Items of unknown rules keep their points.
+ */
+export function repriceBreakdown(breakdown: readonly ScoreItem[]): ScoreItem[] {
+  return breakdown.map((item) => {
+    const rule = ruleOf(item);
+    return rule ? { ...item, key: rule, rule: SCORE_RULE_LABELS[rule], points: SCORE_POINTS[rule] } : item;
+  });
+}
+
 /**
  * Scores how good a fit a company is for a backend internship (default points, see SCORE_POINTS):
  *   +3 backend tech or role mentioned     +1 app/product development
  *   +2 careers page mentions interns       +2 a named/leader email (HIGH confidence)
  *   -3 only CMS/site-builder tech          -2 marketing/SEO shop without development services
- *   -3 only generic/guessed emails (LOW)   -5 training institute / course seller
+ *   -1 only generic/guessed emails (LOW)   -5 training institute / course seller
+ * The local model's verdict (services/fitCheck.ts) is added separately when Ollama is running.
  */
 export function scoreCompany(input: ScoreInput): ScoreResult {
   const backend = matchTerms(BACKEND_TERMS, input.text);
@@ -56,23 +98,19 @@ export function scoreCompany(input: ScoreInput): ScoreResult {
   const internshipMatch = input.careersText.match(INTERNSHIP_REGEX);
 
   const breakdown: ScoreItem[] = [];
-  const add = (rule: string, points: number, detail?: string) => breakdown.push({ rule, points, ...(detail ? { detail } : {}) });
+  const add = (key: ScoreRule, detail?: string) => breakdown.push(scoreItem(key, detail));
 
-  if (backend.length > 0) add('Backend tech', SCORE_POINTS.backendTech, backend.join(', '));
-  if (app.length > 0) add('App/product development', SCORE_POINTS.appDevelopment, app.join(', '));
-  if (internshipMatch) add('Careers page mentions interns/freshers', SCORE_POINTS.internshipsMentioned, internshipMatch[0]);
-  if (input.emailConfidences.includes('HIGH')) add('Named or leader email', SCORE_POINTS.namedEmail);
-  if (cms.length > 0 && backend.length === 0) add('Only CMS/site builders', SCORE_POINTS.cmsOnly, cms.join(', '));
-  if (marketing.length > 0 && devServices.length === 0 && backend.length === 0) {
-    add('Marketing/SEO without development', SCORE_POINTS.marketingOnly, marketing.join(', '));
-  }
-  if (input.emailConfidences.length > 0 && input.emailConfidences.every((c) => c === 'LOW')) {
-    add('Only generic or guessed emails', SCORE_POINTS.onlyGenericEmails);
-  }
-  if (training.length >= TRAINING_MIN_SIGNALS) add('Training institute or course seller', SCORE_POINTS.trainingInstitute, training.join(', '));
+  if (backend.length > 0) add('backendTech', backend.join(', '));
+  if (app.length > 0) add('appDevelopment', app.join(', '));
+  if (internshipMatch) add('internshipsMentioned', internshipMatch[0]);
+  if (input.emailConfidences.includes('HIGH')) add('namedEmail');
+  if (cms.length > 0 && backend.length === 0) add('cmsOnly', cms.join(', '));
+  if (marketing.length > 0 && devServices.length === 0 && backend.length === 0) add('marketingOnly', marketing.join(', '));
+  if (input.emailConfidences.length > 0 && input.emailConfidences.every((c) => c === 'LOW')) add('onlyGenericEmails');
+  if (training.length >= TRAINING_MIN_SIGNALS) add('trainingInstitute', training.join(', '));
 
   return {
-    score: breakdown.reduce((sum, item) => sum + item.points, 0),
+    ...scoreTotals(breakdown),
     breakdown,
     matchedKeywords: [...new Set([...backend, ...app, ...cms, ...marketing, ...(internshipMatch ? ['Internships'] : [])])],
     techStack: [...new Set([...backend, ...app, ...cms])],

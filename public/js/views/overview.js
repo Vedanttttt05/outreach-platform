@@ -84,6 +84,12 @@ export async function render(root) {
       <div class="card">
         <h2>Score distribution</h2>
         ${histogram(data.scoreDistribution, config.minScore)}
+        <div class="actions" style="margin-top:12px">
+          <button class="btn btn-sm" data-action="recalculate" title="After editing SCORE_POINTS or MIN_SCORE: applies them to every scored company in seconds, without reading sites again">Recalculate scores</button>
+          <button class="btn btn-sm" data-action="fitcheck" ${config.ollama.problem ? 'disabled' : ''}
+            title="${config.ollama.problem ?? `${config.ollama.model} reads each company near or above MIN_SCORE: training institutes, hardware shops and agencies lose 4 points, real software companies gain 1`}">AI check</button>
+        </div>
+        ${config.ollama.problem ? html`<p class="muted small">AI check needs Ollama. ${config.ollama.problem}.</p>` : ''}
       </div>
     </div>
 
@@ -138,6 +144,8 @@ export async function render(root) {
       if (action === 'score-sample') await startJob({ type: 'enrich', limit: 100 });
       if (action === 'discover') await discoverCity(city);
       if (action === 'score') await scoreCity(city);
+      if (action === 'recalculate') await startJob({ type: 'recalculate' });
+      if (action === 'fitcheck') await startJob({ type: 'fitcheck' });
     });
   };
 }

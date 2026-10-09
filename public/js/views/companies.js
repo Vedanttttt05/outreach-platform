@@ -55,6 +55,27 @@ function pager(data) {
     </div>`;
 }
 
+const COMPANY_KINDS = {
+  software_products: 'builds its own software products',
+  software_services: 'builds software for clients',
+  it_hardware_networking: 'IT hardware, networking or maintenance',
+  training_institute: 'training institute or course seller',
+  staffing_recruitment: 'staffing or recruitment agency',
+  marketing_agency: 'marketing agency',
+  other: 'not a software business',
+  unclear: 'unclear from the website',
+};
+
+function fitNote(c) {
+  if (!c.enrichedAt) return '';
+  const verdict = c.fitCheck;
+  return html`
+    <p class="small muted">Fit score, ignoring which contacts were found: <strong>${c.fitScore}</strong>.</p>
+    ${verdict
+      ? html`<p class="small muted">AI check by ${verdict.model} (${fmt.ago(verdict.checkedAt)}): ${COMPANY_KINDS[verdict.kind] ?? verdict.kind}${verdict.backendWork ? ', with backend work' : ''}. ${verdict.reason}</p>`
+      : ''}`;
+}
+
 function breakdownList(company) {
   const items = Array.isArray(company.scoreBreakdown) ? company.scoreBreakdown : [];
   if (!company.enrichedAt) return html`<p class="muted">Not scored yet.</p>`;
@@ -81,6 +102,7 @@ function detail(c) {
 
     <h3>Why this score</h3>
     ${breakdownList(c)}
+    ${fitNote(c)}
 
     <h3>Contacts</h3>
     ${c.leads.length === 0

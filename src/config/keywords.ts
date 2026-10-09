@@ -537,7 +537,10 @@ export const GENERIC_MAILBOXES: readonly string[] = [
 export const BUSINESS_WORDS_REGEX =
   /solution|tech|info|digital|web|soft|system|service|india|global|group|studio|media|consult|enterprise|agency|creative|design|develop|corp|pvt|ltd|llp|company|official|works|world/i;
 
-/** Points per scoring rule (see services/scorer.ts). Tune these, and MIN_SCORE in .env, to taste. */
+/**
+ * Points per scoring rule (see services/scorer.ts). Tune these, and MIN_SCORE in .env, to taste, then
+ * apply them to companies already scored with `npm run enrich -- --recalculate` (no sites are re-read).
+ */
 export const SCORE_POINTS = {
   backendTech: 3,
   appDevelopment: 1,
@@ -545,9 +548,32 @@ export const SCORE_POINTS = {
   namedEmail: 2,
   cmsOnly: -3,
   marketingOnly: -2,
-  onlyGenericEmails: -3,
+  // Light: at small companies info@ often lands with the founder, and LinkedIn is another way in.
+  onlyGenericEmails: -1,
   trainingInstitute: -5,
+  // The local model's read of the website (services/fitCheck.ts); only when Ollama is running.
+  aiBuildsSoftware: 1,
+  aiNotSoftwareCompany: -4,
 } as const;
+
+export type ScoreRule = keyof typeof SCORE_POINTS;
+
+/** How each rule reads in "Why this score". Stored with each breakdown item, so keep existing wording. */
+export const SCORE_RULE_LABELS: Readonly<Record<ScoreRule, string>> = {
+  backendTech: 'Backend tech',
+  appDevelopment: 'App/product development',
+  internshipsMentioned: 'Careers page mentions interns/freshers',
+  namedEmail: 'Named or leader email',
+  cmsOnly: 'Only CMS/site builders',
+  marketingOnly: 'Marketing/SEO without development',
+  onlyGenericEmails: 'Only generic or guessed emails',
+  trainingInstitute: 'Training institute or course seller',
+  aiBuildsSoftware: 'AI check: builds software',
+  aiNotSoftwareCompany: 'AI check: not a software company',
+};
+
+/** Rules about the contacts found, not the company. The fit score (Company.fitScore) leaves them out. */
+export const CONTACT_RULES: readonly ScoreRule[] = ['namedEmail', 'onlyGenericEmails'];
 
 /**
  * Hunter is only queried for companies that lack a named contact and would score at least this with one

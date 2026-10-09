@@ -119,8 +119,13 @@ model Company {
   /// Emails seen during discovery (OSM tags, GitHub org profile). Enrichment filters and ranks them.
   discoveredEmails   String[]      @default([])
   score              Int           @default(0)
-  /// How the score was reached: [{ rule, points, detail }], shown in the UI.
+  /// The score without the contact rules (named email / only generic emails): how well the company
+  /// itself fits, whatever contacts were found. Used to pick companies to reach on LinkedIn.
+  fitScore           Int           @default(0)
+  /// How the score was reached: [{ key, rule, points, detail }], shown in the UI.
   scoreBreakdown     Json?
+  /// The local model's verdict on what the company does: { kind, backendWork, reason, model, textHash, checkedAt }.
+  fitCheck           Json?
   /// Why enrichment couldn't use the website (unreachable, blocked by robots.txt...).
   enrichError        String?
   enrichedAt         DateTime?
@@ -133,6 +138,7 @@ model Company {
   @@index([cityId])
   @@index([enrichedAt])
   @@index([score])
+  @@index([fitScore])
 }
 
 model Lead {

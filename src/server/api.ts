@@ -2,8 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { prisma, type Prisma } from '../db/client.js';
+import { SOFTWARE_KINDS } from '../config/fitCheck.js';
 import { discover, type DiscoverResult } from '../jobs/discover.js';
-import { enrich, type EnrichSummary } from '../jobs/enrich.js';
+import { enrich, recalculate, type EnrichSummary } from '../jobs/enrich.js';
+import { fitCheck, kindLabel, type FitCheckSummary } from '../jobs/fitcheck.js';
 import { personalize, type PersonalizeSummary } from '../jobs/personalize.js';
 import {
   assertCityRemovable,
@@ -18,6 +20,7 @@ import { firstNameFor, GREETING_FALLBACK, sendingSetupIssues } from '../services
 import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
 import { ollamaStatus } from '../services/ollama.js';
 import { quotaUsed } from '../services/quota.js';
+import type { RecalculateSummary } from '../services/rescore.js';
 import {
   approveAll,
   editLead,
@@ -73,6 +76,13 @@ const jobBody = z.discriminatedUnion('type', [
     city: z.string().trim().min(1).optional(),
     limit: z.number().int().positive().optional(),
     redoFallback: z.boolean().optional(),
+  }),
+  z.object({ type: z.literal('recalculate'), city: z.string().trim().min(1).optional() }),
+  z.object({
+    type: z.literal('fitcheck'),
+    city: z.string().trim().min(1).optional(),
+    limit: z.number().int().positive().optional(),
+    force: z.boolean().optional(),
   }),
 ]);
 
@@ -166,13 +176,14 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
   });
 
   app.get('/api/overview', async () => {
-    const [cities, leadsByStatus, scores, hunterUsed, review] = await Promise.all([
+    const [cities, leadsByStatus, scores, hunterUsed, review, ollama] = await Promise.all([
       cityStats(),
       prisma.lead.groupBy({ by: ['status'], _count: true }),
       prisma.$queryRaw<Array<{ score: number; count: number }>>`
         SELECT score, count(*)::int AS count FROM "Company" WHERE "enrichedAt" IS NOT NULL GROUP BY score ORDER BY score`,
       quotaUsed('hunter'),
       reviewCounts(),
+      ollamaStatus(),
     ]);
     const sum = (key: 'companies' | 'enriched' | 'qualified' | 'leads') => cities.reduce((s, c) => s + c[key], 0);
     return {
@@ -189,6 +200,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
           mca: 'needs a CSV file (CLI only)',
         },
         hunter: { enabled: Boolean(env.HUNTER_API_KEY), used: hunterUsed, limit: env.HUNTER_MONTHLY_LIMIT },
+        ollama: { model: ollama.model, problem: ollama.problem },
       },
       totals: {
         cities: cities.length,
@@ -427,6 +439,48 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
       return reply.status(202).send(job);
     }
 
+    if (body.type === 'recalculate') {
+      const job = jobs.start('recalculate', `Recalculate scores · ${body.city ?? 'all cities'}`, async (ctx) => {
+        ctx.log('Applying the current SCORE_POINTS and MIN_SCORE to stored breakdowns (no sites are read)...');
+        const summary: RecalculateSummary = await recalculate(body.city);
+        ctx.progress(summary.checked, summary.checked);
+        ctx.log(
+          `${summary.checked} companies, ${summary.changed} changed. Qualified: ${summary.qualifiedBefore} before, ${summary.qualifiedAfter} now. ` +
+            `${summary.leadsQueued} contacts moved into review, ${summary.leadsRejected} out of it.`,
+        );
+        return summary;
+      });
+      return reply.status(202).send(job);
+    }
+
+    if (body.type === 'fitcheck') {
+      const label = `AI check · ${body.city ?? 'all active cities'}${body.force ? ' · again' : ''}`;
+      const job = jobs.start('fitcheck', label, async (ctx) => {
+        const summary: FitCheckSummary = await fitCheck({
+          city: body.city,
+          limit: body.limit,
+          force: body.force,
+          signal: ctx.signal,
+          onProgress: (event) => {
+            if (event.type === 'start') {
+              ctx.progress(0, event.total);
+              ctx.log(event.total === 0 ? 'Every company near or above MIN_SCORE is already checked.' : `Checking ${event.total} companies with ${event.model}...`);
+            } else if (event.type === 'company') {
+              ctx.progress(event.done, event.total);
+              const change = event.before === event.after ? `${event.after}` : `${event.before} → ${event.after}`;
+              const good = SOFTWARE_KINDS.includes(event.verdict.kind);
+              ctx.log(`[${change}] ${event.company}: ${kindLabel(event.verdict)}. ${event.verdict.reason}`, good ? 'info' : 'warn');
+            } else {
+              ctx.progress(event.done, event.total);
+              ctx.log(`${event.company}: ${event.reason}`, 'error');
+            }
+          },
+        });
+        return summary;
+      });
+      return reply.status(202).send(job);
+    }
+
     if (body.type === 'personalize') {
       const label = `Opening lines · ${body.city ?? 'all active cities'}${body.redoFallback ? ' · redo rule-based' : ''}`;
       const job = jobs.start('personalize', label, async (ctx) => {
@@ -468,6 +522,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
           if (event.type === 'start') {
             ctx.progress(0, event.total);
             ctx.log(event.total === 0 ? 'Nothing to score: every company is already scored.' : `Scoring ${event.total} companies...`);
+            if (event.total > 0 && event.fitCheck) ctx.log('Ollama is running: companies near or above MIN_SCORE also get an AI check.');
           } else if (event.type === 'company') {
             ctx.progress(event.done, event.total);
             const o = event.outcome;

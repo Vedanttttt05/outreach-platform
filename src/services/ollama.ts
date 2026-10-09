@@ -58,10 +58,12 @@ export interface GenerateRequest {
   temperature?: number;
   /** Upper bound on generated tokens; a 25-word line needs about 40. */
   maxTokens?: number;
+  /** "json", or a JSON schema the answer must follow (Ollama structured outputs). */
+  format?: 'json' | Record<string, unknown>;
 }
 
 /** One non-streaming completion from the configured local model. */
-export async function generate({ system, prompt, temperature = 0.4, maxTokens = 120 }: GenerateRequest): Promise<string> {
+export async function generate({ system, prompt, temperature = 0.4, maxTokens = 120, format }: GenerateRequest): Promise<string> {
   const data = await fetchJson<{ response?: string }>(
     endpoint('/api/generate'),
     {
@@ -74,6 +76,7 @@ export async function generate({ system, prompt, temperature = 0.4, maxTokens = 
         stream: false,
         // Keep the model loaded between companies instead of reloading it each time.
         keep_alive: '15m',
+        ...(format ? { format } : {}),
         options: { temperature, num_predict: maxTokens },
       }),
       timeoutMs: GENERATE_TIMEOUT_MS,

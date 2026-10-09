@@ -1,0 +1,132 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildFitPrompt,
+  FitChecker,
+  fitScoreItem,
+  fitTextHash,
+  parseFitAnswer,
+  withFitVerdict,
+  type FitFacts,
+  type FitVerdict,
+} from '../src/services/fitCheck.js';
+import { scoreItem, scoreTotals } from '../src/services/scorer.js';
+
+// Qualified "companies" from a real run: a CCTV/AMC shop and a product company.
+const fencer: FitFacts = {
+  name: 'Fencer Services Private Limited',
+  domain: 'fencerservices.in',
+  description: 'Get professional services in Pune for IT infrastructure AMC, enterprise IT, CCTV installation and networking.',
+  homepageText: 'IT Infrastructure AMC Enterprise IT CCTV Installation Networking Solutions Server Maintenance Backend support',
+  matchedKeywords: ['Backend', 'Mobile apps', 'Internships'],
+};
+const raja: FitFacts = {
+  name: 'Raja Software Labs',
+  domain: 'rajasoftwarelabs.com',
+  description: 'Raja Software Labs is a product engineering company helping clients ship products used by millions.',
+  homepageText: 'We build web and mobile products: Node.js and Python backends, REST APIs, React apps.',
+  matchedKeywords: ['Node.js', 'Python', 'REST API'],
+};
+
+const verdict = (kind: FitVerdict['kind'], backendWork: boolean, reason = 'From the text.', facts = raja): FitVerdict => ({
+  kind,
+  backendWork,
+  reason,
+  model: 'test',
+  textHash: fitTextHash(facts),
+  checkedAt: '2026-10-09T00:00:00.000Z',
+});
+
+describe('buildFitPrompt', () => {
+  it('gives the model the facts without the internship keyword', () => {
+    const prompt = buildFitPrompt(fencer);
+    expect(prompt).toContain('Company: Fencer Services');
+    expect(prompt).toContain('CCTV installation');
+    expect(prompt).toContain('Keywords found on the site: Backend, Mobile apps');
+    expect(prompt).not.toContain('Internships');
+  });
+});
+
+describe('parseFitAnswer', () => {
+  it('reads a JSON answer, even wrapped in text', () => {
+    expect(parseFitAnswer('{"kind":"it_hardware_networking","backendWork":false,"reason":"Sells  CCTV and AMC."}')).toEqual({
+      kind: 'it_hardware_networking',
+      backendWork: false,
+      reason: 'Sells CCTV and AMC.',
+    });
+    expect(parseFitAnswer('Sure: {"kind":"software_products","backendWork":true,"reason":"SaaS"} done').kind).toBe('software_products');
+  });
+
+  it.each(['not json at all', '{"kind":"bakery","backendWork":false,"reason":"x"}', '{"kind":"other"}', '{oops}'])(
+    'rejects %s',
+    (raw) => {
+      expect(() => parseFitAnswer(raw)).toThrow();
+    },
+  );
+});
+
+describe('fitScoreItem / withFitVerdict', () => {
+  it('rewards software companies with backend work and penalises everything else', () => {
+    expect(fitScoreItem(verdict('software_services', true))).toMatchObject({ key: 'aiBuildsSoftware', points: 1 });
+    expect(fitScoreItem(verdict('software_services', false))).toBeNull();
+    expect(fitScoreItem(verdict('unclear', false))).toBeNull();
+    expect(fitScoreItem(verdict('training_institute', false, 'Sells Java courses.'))).toMatchObject({
+      key: 'aiNotSoftwareCompany',
+      points: -4,
+      detail: 'training institute or course seller: Sells Java courses.',
+    });
+  });
+
+  it('replaces an earlier verdict instead of adding a second one', () => {
+    const base = [scoreItem('backendTech', 'Backend'), scoreItem('namedEmail')];
+    const first = withFitVerdict(base, verdict('software_services', true));
+    expect(scoreTotals(first).score).toBe(3 + 2 + 1);
+    const second = withFitVerdict(first, verdict('it_hardware_networking', false, 'CCTV.', fencer));
+    expect(second.filter((i) => i.rule.startsWith('AI check'))).toHaveLength(1);
+    expect(scoreTotals(second)).toEqual({ score: 3 + 2 - 4, fitScore: 3 - 4 });
+    // Items stored before rules had keys are recognised by their wording.
+    expect(withFitVerdict([{ rule: 'AI check: builds software', points: 1 }], null)).toEqual([]);
+  });
+});
+
+describe('FitChecker', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const ollamaReplies = (...replies: Array<string | Error>) => {
+    const fetchMock = vi.fn(async () => {
+      const next = replies.shift();
+      if (next instanceof Error) throw next;
+      return new Response(JSON.stringify({ response: next }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+
+  it('asks the model with a JSON schema and reuses a verdict while the text is unchanged', async () => {
+    const fetchMock = ollamaReplies('{"kind":"software_products","backendWork":true,"reason":"Builds products."}');
+    const checker = new FitChecker(true);
+    const fresh = await checker.verdictFor(raja, null, 6);
+    expect(fresh).toMatchObject({ kind: 'software_products', backendWork: true });
+    const body = JSON.parse(((fetchMock.mock.calls[0] as unknown[])[1] as RequestInit).body as string);
+    expect(body.format.properties.kind.enum).toContain('training_institute');
+
+    expect(await checker.verdictFor(raja, fresh, 6)).toEqual(fresh);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips companies far below MIN_SCORE and pages without text', async () => {
+    const fetchMock = ollamaReplies();
+    const checker = new FitChecker(true);
+    expect(await checker.verdictFor(raja, null, 0)).toBeNull();
+    expect(await checker.verdictFor({ ...raja, homepageText: null, description: null }, null, 8)).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('stops asking after three failures in a row', async () => {
+    const down = () => Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+    const fetchMock = ollamaReplies(down(), down(), down());
+    const checker = new FitChecker(true);
+    for (let i = 0; i < 4; i++) expect(await checker.verdictFor(raja, null, 6)).toBeNull();
+    expect(checker.active).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
