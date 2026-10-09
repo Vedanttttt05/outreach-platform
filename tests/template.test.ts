@@ -74,6 +74,7 @@ describe('greeting', () => {
     ['Sales Kr', null],
     ['Salesva', null], // "salesva@": a mailbox word with a code stuck on
     ['Hiren Shah', 'Hiren'],
+    ['Pmo', null], // stored for pmo@ by older versions
     ['Tech Team', null],
     [null, null],
   ])('%s -> %s', (name, expected) => {
