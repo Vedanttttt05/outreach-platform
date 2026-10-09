@@ -3,24 +3,27 @@
 A self-hosted cold-email pipeline for backend internship outreach:
 
 ```
-discover companies → enrich (website, emails, tech stack) → score → personalize
+discover companies → enrich (website, emails, LinkedIn, tech stack) → score → personalize
   → review/approve → send → check replies → follow up → stats
+                   ↘ LinkedIn: company pages, people, HR/founder searches, connection notes
 ```
 
 Built with Node.js, TypeScript, PostgreSQL and Prisma, with a local web UI. It deliberately avoids
 Google APIs, Google Maps scraping, LinkedIn scraping and cloud LLMs. Discovery uses OpenStreetMap and
-Overture Maps open data (plus optional free-tier APIs), and personalization runs on a local
+Overture Maps open data (plus optional free-tier APIs), and the AI parts run on a local
 [Ollama](https://ollama.com) model.
 
-> **Status:** under active development. Done so far: cities, company discovery, enrichment & scoring,
-> opening lines (personalization), review, and the web UI. Sending, follow-ups and stats are next.
+> **Status:** under active development. Done so far: cities, company discovery, enrichment & scoring
+> (with an optional AI check), opening lines, project matching, review, sending with follow-ups and
+> reply/bounce tracking, LinkedIn outreach, and the web UI. A scheduler, stats and export are next.
 
 ## Requirements
 
 - Node.js ≥ 22.12
 - PostgreSQL 14+ (local install or Docker)
-- Optional: [Ollama](https://ollama.com) for AI-written opening lines (see [Installing Ollama](#installing-ollama));
-  without it, a rule-based line is used
+- Optional: [Ollama](https://ollama.com) for AI-written opening lines and the AI fit check (see
+  [Installing Ollama](#installing-ollama)); without it, a rule-based line is used and the check is skipped
+- To send: a Gmail account with 2-Step Verification and an [App Password](#sending)
 
 ## Setup
 
@@ -54,16 +57,23 @@ npm run ui        # then open http://localhost:3000
 Everything below can be done from the UI:
 
 - **Overview:** totals, the pipeline with one-click Discover and Score buttons, score distribution
-  and which sources are enabled.
+  (with Recalculate scores and AI check) and which sources are enabled.
 - **Cities:** look up and add cities (shows whether OSM has official limits), enable or disable
   them, and discover or score a city.
 - **Companies:** ranked by score, with filters (city, status, source, minimum score, has email) and
   full-text search over name, domain, locality and tech. Click a company to see why it scored what
-  it did, its contacts, phone, address and homepage excerpt, or to re-score it.
-- **Review:** write opening lines (Ollama or rule-based), edit them and the greeting, preview the full
-  email, and approve or reject each lead. Approved and rejected leads have their own tabs.
-- **Jobs:** discovery, scoring and opening lines run in the background with a live progress bar and activity log.
-  You can cancel a job, and see recent results.
+  it did, the AI check's verdict, its contacts and LinkedIn links, phone, address and homepage excerpt,
+  or to re-score it.
+- **Review:** write opening lines (Ollama or rule-based), edit them and the greeting, see which of your
+  projects each email mentions, preview the full email (or send it to yourself as a test), and approve
+  or reject each lead. Approved and rejected leads have their own tabs.
+- **LinkedIn:** companies that fit, with their LinkedIn page, people linked from their website, searches
+  for HR and founders at the company, a ready connection note, and a "contacted" mark.
+- **Outreach:** send approved emails and due follow-ups, check the inbox, and see who is waiting,
+  who replied and what bounced.
+- **Jobs:** discovery, scoring, AI checks, opening lines, sending and inbox checks run in the background
+  with a live progress bar and activity log. You can cancel a job, and see recent results. One job runs
+  at a time, so a long sending run (emails are minutes apart) holds the slot until it finishes or you cancel it.
 
 The server only listens on `127.0.0.1`, so it isn't reachable from other machines. Use `UI_PORT` in
 `.env` to change the port. The CLI commands below do the same things and are handy for scripting.
@@ -199,6 +209,8 @@ npm run enrich                          # every company not scored yet, in activ
 npm run enrich -- --city "Pune" --limit 100
 npm run enrich -- --force               # re-score everything (e.g. after editing keywords)
 npm run enrich -- --min-score 5         # re-score only companies that scored 5+ (quick after a rule change)
+npm run enrich -- --recalculate         # apply changed SCORE_POINTS / MIN_SCORE in seconds, no sites re-read
+npm run fitcheck                        # AI check of companies scored before Ollama was running
 ```
 
 For each company, enrichment:
@@ -215,8 +227,11 @@ For each company, enrichment:
    and Hunter (with `HUNTER_API_KEY`, only for companies without a named contact that would score 7+ with one,
    within `HUNTER_MONTHLY_LIMIT`). No-reply, placeholder and other organisations' addresses are dropped.
    Gmail-style addresses are kept only when the company itself published them (contact page or listing).
+   Addresses on domains that can't receive mail at all (the domain doesn't exist, or has neither mail nor
+   address records) are dropped: they could only bounce.
    If nothing is found, `hr@`, `careers@` and `info@` are guessed, but only when the domain has a mail server.
-4. **Scores the company** (below) and keeps its best **2 contacts** as leads:
+4. **Collects LinkedIn links** from the same pages (see [LinkedIn](#linkedin)).
+5. **Scores the company** (below) and keeps its best **2 contacts** as leads:
 
    | Contact | Confidence | Examples |
    |---|---|---|
@@ -238,16 +253,48 @@ Keywords are matched on the homepage, services/technology, about and careers pag
 | A HIGH-confidence contact was found | +2 |
 | The only tech mentioned is a CMS/site builder (WordPress, Shopify, Wix, Webflow...) | −3 |
 | Marketing/SEO/social media agency with no development services | −2 |
-| Only generic or guessed emails | −3 |
+| Only generic or guessed emails | −1 |
 | Training institute or course seller: two or more of "job-oriented courses", "100% placement", "next batch", "our trainers", "diploma in"... | −5 |
+| AI check (only when Ollama runs): builds software with backend work | +1 |
+| AI check: training institute, staffing agency, IT hardware/CCTV/AMC shop, marketing agency or other non-software business | −4 |
 
 The training penalty exists because course sellers list every stack they teach plus "internship programmes",
-so they'd otherwise look like perfect fits. So the best possible score is 8. A company with backend work and a named contact scores 5 and
-qualifies with the default `MIN_SCORE=5`. One whose only email is `info@` scores 0–1, even if it's a
-real software company: with only a generic inbox, the email is unlikely to reach a decision maker. Tune the
+so they'd otherwise look like perfect fits. A company with backend work and a named contact scores 5 and
+qualifies with the default `MIN_SCORE=5`. One whose only email is `info@` loses a point: at small companies
+`info@` often reaches the founder, and LinkedIn is another way in, so it isn't penalised harder. Tune the
 points in `SCORE_POINTS` and the keyword lists in [`src/config/keywords.ts`](src/config/keywords.ts),
-and `MIN_SCORE` in `.env`. The UI's score distribution helps pick a threshold. Every company's
-breakdown ("+3 Backend tech: Node.js, PostgreSQL...") is stored and shown in the UI.
+and `MIN_SCORE` in `.env`, then run `npm run enrich -- --recalculate` (or **Recalculate scores** on the
+Overview page): every stored breakdown is re-priced in seconds, no site is read again, and contacts nobody
+reviewed move in or out of the review queue. The UI's score distribution helps pick a threshold. Every
+company's breakdown ("+3 Backend tech: Node.js, PostgreSQL...") is stored and shown in the UI.
+
+Each company also gets a **fit score**: the score without the two contact rules, so how well the company
+itself fits whatever emails were found. The LinkedIn page uses it, since a company without a good email
+can still be a great target there.
+
+### AI fit check
+
+Keywords can't tell a software company from an IT-hardware shop that mentions "backend support", or a
+course seller with an unusual website. When Ollama is running, scoring also asks the local model to read
+the description and homepage of every company near or above `MIN_SCORE` and answer, as JSON, what kind of
+business it is and whether it writes server-side code. Software companies with backend work gain 1
+point; training institutes, staffing agencies, hardware/networking/CCTV shops, marketing agencies and
+other businesses lose 4. The verdict and its one-line reason show in the company's details; it's stored
+with a hash of the site text, so re-scoring an unchanged site doesn't ask again. Companies scored before
+Ollama was running are caught up with `npm run fitcheck` (or **AI check** on the Overview page). The
+prompt and kinds are in [`src/config/fitCheck.ts`](src/config/fitCheck.ts).
+
+### How you know the data is right
+
+- **Companies** come from map and business listings, and are only scored on what their own website says.
+  A site that can't be read is recorded (`enrichError`) and scores nothing for its content.
+- **Emails** must be on the company's own domain (or published by the company itself), can't be no-reply
+  or placeholder addresses, and their domain must be able to receive mail. Each has a confidence and
+  "found via" (their website, a listing, GitHub, Hunter, a guess), shown on every review card.
+- **Before each send** the domain is checked again, and nothing goes out without your approval.
+- **After sending**, bounces come back to your inbox; the inbox check marks those leads `BOUNCED`, and
+  sending pauses by itself if more than 8% of recent first emails bounce. Bounces are the real test of an
+  address; there's no reliable way to verify a mailbox without sending to it.
 
 Words that are also plain English only count in unambiguous forms: "Node.js" not "node", "Express.js"
 not "express", "Spring Boot" not "spring", "MEAN stack" not "mean", and "Go" only inside a list such as
@@ -282,14 +329,17 @@ limits, banned phrases and fallback wording are in [`src/config/personalization.
 
 ### Installing Ollama
 
-1. Install it from [ollama.com](https://ollama.com) (Windows, macOS, Linux). It runs in the background
-   on `http://localhost:11434` (`OLLAMA_URL`).
+1. Install it from [ollama.com](https://ollama.com) (Windows, macOS, Linux; on Windows also
+   `winget install Ollama.Ollama`). It runs in the background on `http://localhost:11434` (`OLLAMA_URL`).
 2. `ollama pull llama3.1:8b` (about 4.9 GB, needs ~8 GB of RAM). On a low-RAM machine use
    `ollama pull qwen2.5:3b` and set `OLLAMA_MODEL=qwen2.5:3b`.
 3. The Review page shows whether Ollama is reachable. Run "Rewrite rule-based lines" (or
-   `npm run personalize -- --redo-fallback`) to upgrade lines written before it was installed.
+   `npm run personalize -- --redo-fallback`) to upgrade lines written before it was installed, and
+   **AI check** on the Overview page (or `npm run fitcheck`) for companies scored before it.
 
-Companies are processed one at a time; on a laptop CPU expect 20–60 s each.
+Companies are processed one at a time. With a recent NVIDIA GPU (6 GB is enough for the 8B model) expect
+1–3 s each; on a laptop CPU, 20–60 s. Only the opening line and the fit check use the model: the rest of
+the email is your template, which keeps every email factual.
 
 ## Reviewing leads
 
@@ -297,11 +347,13 @@ Nothing is sent without your approval. Use the **Review** page of the UI, or `np
 terminal (`--city`, `--min-score`):
 
 - Leads are listed best company first, with the company, city, website, score, keywords found, the
-  contact (email, name, where it was found, confidence) and the opening line.
+  contact (email, name, where it was found, confidence), the opening line and which of your projects
+  the email mentions (and why).
 - Edit the opening line, or the name used in "Hi <name>," (empty means "Hi there,"). Edits save when
   you leave the field.
 - **Preview** shows the full email exactly as it would be sent, plus anything in `.env` still to
-  fix: sender name, GitHub URL, resume file, Gmail app password.
+  fix: sender name, GitHub URL, resume file, Gmail app password. **Send me a test** mails that exact
+  email, with the resume, to your own address.
 - **Approve** (needs an opening line), **reject**, or approve every lead whose company scores at least N.
 
 Your decisions stick: re-scoring a company never changes a lead you approved, rejected or edited.
@@ -312,13 +364,15 @@ that are approved automatically once their opening line is written.
 
 `templates/initial.md`, `followup1.md` and `followup2.md` are yours to edit. The first line of
 `initial.md` is the subject (`Subject: ...`). Follow-ups reply in the same thread as
-"Re: &lt;subject&gt;", so they have no subject line.
+"Re: &lt;subject&gt;", so they have no subject line. `linkedin.md` is the LinkedIn connection note.
 
 | Placeholder | Value |
 |---|---|
 | `{{firstName}}` | the contact's first name, or "there" when it isn't known |
 | `{{company}}` | the company's short name ("Grras Solutions", not "Grras Solutions Pvt. Ltd.") |
 | `{{personalizedLine}}` | the reviewed opening line |
+| `{{projectLine}}` | the one of your projects that fits this company best (below) |
+| `{{topic}}` | `linkedin.md` only: the most specific tech or service on their site ("Django and Node.js") |
 | `{{senderName}}` | `SENDER_NAME` |
 | `{{githubUrl}}` | `GITHUB_PROFILE_URL` |
 
@@ -327,11 +381,121 @@ fix, instead of sending a broken email. The first email ends with a one-line opt
 good time, just reply and I won't follow up."). It's polite and keeps spam complaints down; delete it
 if you prefer.
 
+### Your projects (`{{projectLine}}`)
+
+Describe what you've built in [`templates/projects.json`](templates/projects.json):
+
+```json
+{
+  "projects": [
+    {
+      "name": "Backtesting platform and trading engine",
+      "pitch": "During an internship I built a backtesting platform that processes 2.2M+ market data records",
+      "tech": ["Node.js", "TypeScript", "PostgreSQL"],
+      "topics": ["fintech", "trading", "stock market"],
+      "url": "https://github.com/you/backtester"
+    }
+  ]
+}
+```
+
+For each email the project sharing the most specific tech with the company wins (Node.js, Django,
+Spring Boot... count more than "REST API"; MERN and MEAN count as their parts), then one whose
+`topics` appear on the company's site, then the first one listed. The sentence says why:
+
+- Shared tech: "Like your team, I work with Node.js and PostgreSQL: during an internship I built …"
+- A topic: "Relevant to your fintech work: during an internship I built …"
+- Nothing in common: "I work with Node.js, TypeScript and PostgreSQL: during an internship I built …"
+
+`url` is optional; when set it follows the pitch in brackets. The wording is in `PROJECT_LINE` in
+[`src/config/personalization.ts`](src/config/personalization.ts). Two or three projects in different
+stacks (say a Node.js API and a Django one) make this work much better than one.
+
+## LinkedIn
+
+LinkedIn is never fetched or scraped (that breaks its terms and gets accounts restricted). Instead:
+
+- **Links from the company's own site.** While scoring, the crawler keeps the LinkedIn links on the pages
+  it reads: the company page (also from the site's JSON-LD `sameAs`), and people's profiles with the
+  name and role printed next to them on team and about pages ("Rahul Sharma · Co-founder, CTO").
+  Share buttons and the web agency's own page are ignored. Small firms often have a "personal" profile
+  named after the company (`linkedin.com/in/acmeinfotech`); that's used as the company page. Companies
+  scored before this existed get links on their next re-score.
+- **Searches you open yourself.** For every company: people search for HR, recruiters and talent
+  acquisition at that company, and for founders, CEO/CTO and engineering managers
+  (`"Acme Infotech" AND (founder OR CTO OR ...)`), plus a company-page search when the site doesn't
+  link one. They open in your own logged-in browser.
+- **A connection note** from [`templates/linkedin.md`](templates/linkedin.md), greeting the person found
+  on the site when there is one, with a counter for LinkedIn's 300-character limit and a Copy button.
+  Free accounts get a limited number of notes a month; otherwise connect without one and send it as a
+  message once they accept.
+- **Mark as contacted** to keep track; the LinkedIn page hides contacted companies by default.
+
+The **LinkedIn** page lists companies by fit score (default: at least 3, i.e. backend work found), and
+filters companies without any email ("No email found"), which is where LinkedIn helps most.
+
+## Sending
+
+### Setup
+
+1. Turn on 2-Step Verification for the Google account, then create an App Password
+   (Google Account → Security → 2-Step Verification → App passwords).
+2. In `.env`: `GMAIL_USER` (your address), `GMAIL_APP_PASSWORD` (the 16 characters; spaces are
+   ignored), `SENDER_NAME`, `GITHUB_PROFILE_URL`, and your resume at `RESUME_PATH` (default `./resume.pdf`,
+   git-ignored). The Review and Outreach pages list whatever is still missing.
+3. Keep `DRY_RUN=true` for a first run: every email is written to `logs/dry-run.log` and nothing is sent
+   or changed. Read them, use **Send me a test** on a preview, then set `DRY_RUN=false` and restart the UI.
+
+Gmail's SMTP and IMAP are used directly (`smtp.gmail.com`, `imap.gmail.com`), not a Google API.
+
+### Running it
+
+```bash
+npm run send                 # inbox check, due follow-ups, then first emails to approved leads
+npm run send -- --limit 5    # at most 5 emails this run
+npm run send -- --dry-run    # write them to logs/dry-run.log instead, whatever DRY_RUN says
+npm run followup             # inbox check and due follow-ups only
+npm run inbox                # record replies and bounces now
+```
+
+Or the **Outreach** page. One run, once a day (weekday mornings work best), does everything:
+
+1. **Checks the inbox** over IMAP (Gmail's All Mail, so archived replies count too) for messages about
+   the emails sent: matched by thread headers, the contact's address, or another address at the same
+   company domain. Replies mark the lead `REPLIED`, "remove me"/"unsubscribe" replies `UNSUBSCRIBED`,
+   delivery failures `BOUNCED` (delays are ignored); out-of-office answers are recorded but the sequence
+   goes on. Each message is stored once as an `InboxEvent`, with a snippet shown on the Outreach page.
+   If the inbox can't be read, the run sends no follow-ups.
+2. **Sends due follow-ups** (`followup1.md` after `FOLLOWUP_1_DAYS`, `followup2.md` `FOLLOWUP_2_DAYS`
+   after that), as replies in the same thread.
+3. **Sends first emails** to approved leads, best company first, with the resume attached. Only one
+   contact per company is emailed; the company's other approved contact waits, and is only used if the
+   first one bounces.
+
+Rules that always apply:
+
+- At most `DAILY_LIMIT` emails a day (first emails and follow-ups together, counted in `TIMEZONE`), with a
+  random `MIN_DELAY_SEC`–`MAX_DELAY_SEC` pause between them. Gmail allows far more; staying low keeps the
+  account healthy and gives you time to answer replies.
+- Nobody gets the same email twice: each send is recorded before it goes out, and a lead's first email
+  and each follow-up can only be logged once.
+- An address whose domain can't receive mail is marked bounced without sending; one the server refuses
+  is marked bounced at once.
+- If more than 8% of the last 14 days' first emails bounced (at least 3), sending pauses until you clean
+  up the leads (`--ignore-bounce-rate` overrides it). Tune `BOUNCE_GUARD` in
+  [`src/config/sending.ts`](src/config/sending.ts), which also holds the reply, opt-out and bounce patterns.
+- A wrong App Password or Gmail's daily quota stops the run with a message; network hiccups are retried
+  on the next run (three failures in a row stop the run).
+
 ## Configuration
 
 All configuration comes from `.env` and is validated on startup with zod. Invalid values stop the command
 with a list of what is wrong. See [`.env.example`](.env.example) for every option. Optional API keys can
 stay empty; those sources are skipped and logged.
+
+Sending: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `SENDER_NAME`, `RESUME_PATH`, `GITHUB_PROFILE_URL`,
+`DAILY_LIMIT` (25), `MIN_DELAY_SEC`/`MAX_DELAY_SEC` (120/300), `FOLLOWUP_1_DAYS`/`FOLLOWUP_2_DAYS` (4/7),
+`DRY_RUN` (true) and `TIMEZONE` (Asia/Kolkata).
 
 Targeting rules live in [`src/config/keywords.ts`](src/config/keywords.ts): the company-name
 keywords, OSM tags, API categories and queries, exclusion lists and city aliases. Website host rules
@@ -356,21 +520,24 @@ npm run db:studio                           # browse data
 
 ```
 prisma/
-  schema.prisma          data model (City, Company, Lead, EmailLog, ApiUsage)
+  schema.prisma          data model (City, Company, Lead, EmailLog, InboxEvent, ApiUsage)
   migrations/
 src/
-  config/                env validation, targeting keywords, website host rules, opening-line rules
+  config/                env validation, targeting keywords, website host rules, opening-line and
+                         project-line rules, AI fit check prompt, sending/inbox rules
   db/                    Prisma client (driver adapter: pg)
   sources/               discovery sources: overpass, overture, geoapify, foursquare, mca, github
   services/              geocoder, cities, city membership, companies (dedupe/merge), crawler,
-                         email extraction & classification, scorer, website resolver, enrichment,
-                         Hunter/GitHub contacts, quota, Ollama client, personalizer, templates,
-                         email composer, review
-  jobs/                  discover, enrich, personalize
+                         email extraction & classification, LinkedIn links, scorer, AI fit check,
+                         rescoring, website resolver, enrichment, Hunter/GitHub contacts, quota,
+                         Ollama client, personalizer, projects, templates, email composer, review,
+                         mailer (Gmail SMTP / dry run), inbox (IMAP), outreach (sending runs)
+  jobs/                  discover, enrich, fitcheck, personalize, send, inbox
   server/                web UI API (Fastify) and background job runner
   cli/                   interactive commands (city.ts, review.ts)
-  utils/                 logger, HTTP, retry/backoff, rate limiter, normalization, city matching, lifecycle
-templates/               email templates (initial, followup1, followup2)
+  utils/                 logger, HTTP, retry/backoff, rate limiter, normalization, city matching,
+                         DNS checks, time zones, lifecycle
+templates/               email templates (initial, followup1, followup2), LinkedIn note, projects.json
 public/                  web UI (plain HTML/CSS/JS modules, no build step)
 tests/                   vitest unit tests
 ```
