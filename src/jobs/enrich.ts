@@ -28,6 +28,8 @@ export interface EnrichOptions {
   force?: boolean;
   /** Only re-score companies that already scored at least this (e.g. after changing scoring rules). */
   minScore?: number;
+  /** Only re-score companies whose fit score is at least this (e.g. to collect LinkedIn links). */
+  minFit?: number;
   concurrency?: number;
   signal?: AbortSignal;
   onProgress?: (event: EnrichProgress) => void;
@@ -54,8 +56,12 @@ const scoreBucket = (score: number) => (score <= 0 ? '≤0' : score >= 7 ? '7+' 
 async function companiesToEnrich(options: EnrichOptions) {
   if (options.companyIds) return prisma.company.findMany({ where: { id: { in: options.companyIds } } });
   const where: Prisma.CompanyWhereInput =
-    options.minScore !== undefined
-      ? { enrichedAt: { not: null }, score: { gte: options.minScore } }
+    options.minScore !== undefined || options.minFit !== undefined
+      ? {
+          enrichedAt: { not: null },
+          ...(options.minScore !== undefined ? { score: { gte: options.minScore } } : {}),
+          ...(options.minFit !== undefined ? { fitScore: { gte: options.minFit } } : {}),
+        }
       : options.force
         ? {}
         : { enrichedAt: null };
@@ -136,6 +142,8 @@ const USAGE = `Usage:
   npm run enrich -- --limit 50                 at most 50 companies (best for a first look)
   npm run enrich -- --force                    re-enrich companies that were already done
   npm run enrich -- --min-score 5              re-score only companies that scored 5+ (after rule changes)
+  npm run enrich -- --min-fit 3                re-score companies that fit (backend work found), e.g. to
+                                               collect LinkedIn links for companies scored before that existed
   npm run enrich -- --recalculate              apply changed SCORE_POINTS / MIN_SCORE to scored companies,
                                                without reading their sites again (takes seconds)
   npm run enrich -- --concurrency 20           sites crawled in parallel (default ${DEFAULT_CONCURRENCY})`;
@@ -160,6 +168,7 @@ function parseCli(): (EnrichOptions & { recalculate?: boolean }) | null {
         limit: { type: 'string' },
         force: { type: 'boolean' },
         'min-score': { type: 'string' },
+        'min-fit': { type: 'string' },
         recalculate: { type: 'boolean' },
         concurrency: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
@@ -178,9 +187,20 @@ function parseCli(): (EnrichOptions & { recalculate?: boolean }) | null {
     if (!Number.isInteger(n) || n < 1) throw new UserError(`${flag} must be a positive whole number (got "${raw}").`);
     return n;
   };
-  const minScore = minScoreRaw === undefined ? undefined : Number(minScoreRaw);
-  if (minScore !== undefined && !Number.isInteger(minScore)) throw new UserError(`--min-score must be a whole number (got "${minScoreRaw}").`);
-  return { city, limit: positiveInt(limit, '--limit'), force, minScore, concurrency: positiveInt(concurrency, '--concurrency') };
+  const wholeNumber = (raw: string | undefined, flag: string) => {
+    if (raw === undefined) return undefined;
+    const n = Number(raw);
+    if (!Number.isInteger(n)) throw new UserError(`${flag} must be a whole number (got "${raw}").`);
+    return n;
+  };
+  return {
+    city,
+    limit: positiveInt(limit, '--limit'),
+    force,
+    minScore: wholeNumber(minScoreRaw, '--min-score'),
+    minFit: wholeNumber(parsed.values['min-fit'], '--min-fit'),
+    concurrency: positiveInt(concurrency, '--concurrency'),
+  };
 }
 
 if (isMainModule(import.meta.url)) {

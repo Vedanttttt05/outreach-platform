@@ -1,3 +1,4 @@
+import { startJob } from '../actions.js';
 import { api } from '../api.js';
 import { fmt, html, scoreBadge, toast, withBusy } from '../ui.js';
 import { showCompany } from './companies.js';
@@ -133,6 +134,9 @@ export async function render(root, params) {
           <p class="muted">Companies that fit, best first, with their LinkedIn page, people linked from their website, and searches for
             HR and founders at that company. Open them in your browser, connect, and paste the note. Nothing on LinkedIn is automated.</p>
         </div>
+        <div class="actions">
+          <button class="btn" data-action="collect" title="Reads the websites of the companies matching the city and fit filters again, to pick up their LinkedIn page and people (companies scored before this existed have none yet). Runs in the background, about a second per company.">Find LinkedIn links</button>
+        </div>
       </div>
       <div class="filters">
         <input type="search" name="q" placeholder="Search company or domain" value="${filters.q}">
@@ -204,6 +208,12 @@ export async function render(root, params) {
     if (companyLink) {
       event.preventDefault();
       withBusy(null, () => showCompany(companyLink.dataset.company));
+      return;
+    }
+    const collect = event.target.closest('[data-action="collect"]');
+    if (collect) {
+      const city = cities.find((c) => String(c.id) === filters.city)?.name;
+      withBusy(collect, () => startJob({ type: 'enrich', minFit: Number(filters.minFit) || 0, city }));
     }
   });
 

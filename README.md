@@ -210,6 +210,7 @@ npm run enrich -- --city "Pune" --limit 100
 npm run enrich -- --force               # re-score everything (e.g. after editing keywords)
 npm run enrich -- --min-score 5         # re-score only companies that scored 5+ (quick after a rule change)
 npm run enrich -- --recalculate         # apply changed SCORE_POINTS / MIN_SCORE in seconds, no sites re-read
+npm run enrich -- --min-fit 3           # re-read companies that fit (e.g. to collect their LinkedIn links)
 npm run fitcheck                        # AI check of companies scored before Ollama was running
 ```
 
@@ -420,7 +421,8 @@ LinkedIn is never fetched or scraped (that breaks its terms and gets accounts re
   name and role printed next to them on team and about pages ("Rahul Sharma · Co-founder, CTO").
   Share buttons and the web agency's own page are ignored. Small firms often have a "personal" profile
   named after the company (`linkedin.com/in/acmeinfotech`); that's used as the company page. Companies
-  scored before this existed get links on their next re-score.
+  scored before this existed get links when re-read: **Find LinkedIn links** on the LinkedIn page (for
+  the city and fit filters shown) or `npm run enrich -- --min-fit 3`.
 - **Searches you open yourself.** For every company: people search for HR, recruiters and talent
   acquisition at that company, and for founders, CEO/CTO and engineering managers
   (`"Acme Infotech" AND (founder OR CTO OR ...)`), plus a company-page search when the site doesn't

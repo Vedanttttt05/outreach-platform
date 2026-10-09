@@ -83,6 +83,8 @@ const jobBody = z.discriminatedUnion('type', [
     limit: z.number().int().positive().optional(),
     force: z.boolean().optional(),
     companyId: z.number().int().positive().optional(),
+    /** Re-score scored companies with at least this fit score (LinkedIn page: collect links). */
+    minFit: z.number().int().optional(),
   }),
   z.object({
     type: z.literal('personalize'),
@@ -762,12 +764,13 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     }
 
     const target = body.companyId ? `company #${body.companyId}` : (body.city ?? 'all active cities');
-    const label = `Score · ${target}${body.limit ? ` (up to ${body.limit})` : ''}${body.force ? ' · re-score' : ''}`;
+    const label = `Score · ${target}${body.limit ? ` (up to ${body.limit})` : ''}${body.force ? ' · re-score' : ''}${body.minFit !== undefined ? ` · fit ${body.minFit}+ again` : ''}`;
     const job = jobs.start('enrich', label, async (ctx) => {
       const summary: EnrichSummary = await enrich({
         city: body.city,
         limit: body.limit,
         force: body.force,
+        minFit: body.minFit,
         companyIds: body.companyId ? [body.companyId] : undefined,
         signal: ctx.signal,
         onProgress: (event) => {
