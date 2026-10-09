@@ -133,7 +133,7 @@ already known. Re-running discovery is safe: existing companies only get their e
 | `foursquare` | `FOURSQUARE_API_KEY` | Foursquare Places in the Software Company, IT Service, Technology Business, Tech Startup and Website Designer categories, plus searches for "software company", "web development", "IT services" and "app development". Chains are excluded, as are repair shops and retail. About 10 API calls per city. Uses the 2025+ API, so the key must be a **service key**. |
 | `mca` | `--file` | A "Company Master Data" CSV you download from [data.gov.in](https://data.gov.in). Keeps active companies with keyword names, registered in the last 8 years, whose registered address mentions a saved city. Old city names such as Bangalore and Bombay are understood. Both known header styles are supported. |
 | `github` | `GITHUB_TOKEN` | GitHub organizations whose profile location is the city. Requires a website, skips student clubs, colleges and communities, and stores the org's top repo languages and public email. |
-| `yc` | nothing | Product startups: active Y Combinator companies based in the city, from the open [yc-oss](https://github.com/yc-oss/api) copy of YC's public directory (one ~10 MB download, seconds). They're marked as product companies (+3 points, since startup sites rarely name their stack), with their YC jobs page as the Apply link when they're hiring. A startup the map sources already found gets these details merged in. |
+| `yc` | nothing | Product startups: active Y Combinator companies based in the city, from the open [yc-oss](https://github.com/yc-oss/api) copy of YC's public directory (one ~10 MB download, seconds). They're marked as product companies (+6 points, enough to qualify on their own: startup sites rarely name their stack), with their YC jobs page as the Apply link when they're hiring. A startup the map sources already found gets these details merged in. |
 
 Sources without their key are skipped with a log line. A failing source doesn't stop the others. All
 sources are searched at the same time, then saved one after another with a few batched queries each (the
@@ -272,7 +272,7 @@ Keywords are matched on the homepage, services/technology, about and careers pag
 | Marketing/SEO/social media agency with no development services | −2 |
 | Only generic or guessed emails | −1 |
 | Training institute or course seller: two or more of "job-oriented courses", "100% placement", "next batch", "our trainers", "diploma in"... | −5 |
-| Product company (a YC startup) | +3 |
+| Product company (a YC startup): qualifies on its own, and the site-builder and marketing penalties don't apply, since a startup's marketing site says nothing about how its product is built | +6 |
 | AI check (only when Ollama runs): builds software with backend work | +1 |
 | AI check: training institute, staffing agency, IT hardware/CCTV/AMC shop, marketing agency or other non-software business | −4 |
 

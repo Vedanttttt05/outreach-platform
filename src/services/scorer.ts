@@ -82,10 +82,20 @@ export function repriceBreakdown(breakdown: readonly ScoreItem[]): ScoreItem[] {
   });
 }
 
-/** The breakdown with the product-company item matching the flag (a source can set it after scoring). */
+/** Rules that don't apply to product companies: their marketing site isn't their product. */
+const NOT_FOR_PRODUCTS: readonly ScoreRule[] = ['cmsOnly', 'marketingOnly'];
+
+/**
+ * The breakdown with the product-company item matching the flag (a source can set it after scoring),
+ * and without the rules that don't apply to product companies.
+ */
 export function withProductItem(breakdown: readonly ScoreItem[], productCompany: boolean): ScoreItem[] {
-  const rest = breakdown.filter((item) => ruleOf(item) !== 'productCompany');
-  return productCompany ? [scoreItem('productCompany'), ...rest] : rest;
+  if (!productCompany) return breakdown.filter((item) => ruleOf(item) !== 'productCompany');
+  const rest = breakdown.filter((item) => {
+    const rule = ruleOf(item);
+    return rule !== 'productCompany' && !(rule && NOT_FOR_PRODUCTS.includes(rule));
+  });
+  return [scoreItem('productCompany'), ...rest];
 }
 
 /**
@@ -94,7 +104,7 @@ export function withProductItem(breakdown: readonly ScoreItem[], productCompany:
  *   +2 careers page mentions interns       +2 a named/leader email (HIGH confidence)
  *   -3 only CMS/site-builder tech          -2 marketing/SEO shop without development services
  *   -1 only generic/guessed emails (LOW)   -5 training institute / course seller
- *   +3 a product company (a YC startup)
+ *   +6 a product company (a YC startup), which also skips the two site-builder/marketing penalties
  * The local model's verdict (services/fitCheck.ts) is added separately when Ollama is running.
  */
 export function scoreCompany(input: ScoreInput): ScoreResult {
@@ -114,8 +124,10 @@ export function scoreCompany(input: ScoreInput): ScoreResult {
   if (app.length > 0) add('appDevelopment', app.join(', '));
   if (internshipMatch) add('internshipsMentioned', internshipMatch[0]);
   if (input.emailConfidences.includes('HIGH')) add('namedEmail');
-  if (cms.length > 0 && backend.length === 0) add('cmsOnly', cms.join(', '));
-  if (marketing.length > 0 && devServices.length === 0 && backend.length === 0) add('marketingOnly', marketing.join(', '));
+  // A product company's marketing site says nothing about how its product is built.
+  const ownProduct = input.productCompany === true;
+  if (cms.length > 0 && backend.length === 0 && !ownProduct) add('cmsOnly', cms.join(', '));
+  if (marketing.length > 0 && devServices.length === 0 && backend.length === 0 && !ownProduct) add('marketingOnly', marketing.join(', '));
   if (input.emailConfidences.length > 0 && input.emailConfidences.every((c) => c === 'LOW')) add('onlyGenericEmails');
   if (training.length >= TRAINING_MIN_SIGNALS) add('trainingInstitute', training.join(', '));
 

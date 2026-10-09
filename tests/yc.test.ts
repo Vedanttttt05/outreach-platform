@@ -48,8 +48,16 @@ describe('product points', () => {
   it('scores a product company even when its site names no tech', () => {
     const plain = scoreCompany({ text: 'We help small businesses run payroll.', careersText: '', emailConfidences: ['HIGH'] });
     const product = scoreCompany({ text: 'We help small businesses run payroll.', careersText: '', emailConfidences: ['HIGH'], productCompany: true });
-    expect(product.score - plain.score).toBe(3);
-    expect(product.breakdown[0]).toMatchObject({ key: 'productCompany', points: 3 });
+    expect(product.score - plain.score).toBe(6);
+    expect(product.breakdown[0]).toMatchObject({ key: 'productCompany', points: 6 });
+  });
+
+  it("doesn't hold a product company's marketing site against it", () => {
+    const site = { text: 'Built with WordPress. SEO and social media marketing for our brand.', careersText: '', emailConfidences: [] as const };
+    expect(scoreCompany({ ...site }).breakdown.map((item) => item.key)).toEqual(expect.arrayContaining(['cmsOnly']));
+    expect(scoreCompany({ ...site, productCompany: true }).breakdown.map((item) => item.key)).not.toContain('cmsOnly');
+    const stored = scoreCompany({ ...site }).breakdown;
+    expect(withProductItem(stored, true).map((item) => item.key)).not.toContain('cmsOnly');
   });
 
   it('adds or removes the item to match the flag, once', () => {
