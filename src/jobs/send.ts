@@ -59,6 +59,7 @@ const USAGE = `Usage:
   npm run send -- --dry-run            write the emails to logs/dry-run.log instead (also when DRY_RUN=true)
   npm run followup                     only the inbox check and due follow-ups
   npm run send -- --ignore-bounce-rate send even though many recent emails bounced
+  npm run send -- --ignore-send-window send outside SEND_HOURS or on a weekend
 
 DRY_RUN is ${env.DRY_RUN ? 'on: nothing is sent until you set DRY_RUN=false in .env' : 'off: emails really go out'}.`;
 
@@ -71,6 +72,7 @@ function parseCli(): OutreachOptions | null {
         'dry-run': { type: 'boolean' },
         'followups-only': { type: 'boolean' },
         'ignore-bounce-rate': { type: 'boolean' },
+        'ignore-send-window': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -86,6 +88,7 @@ function parseCli(): OutreachOptions | null {
     dryRun: values['dry-run'] ? true : undefined,
     initial: !values['followups-only'],
     ignoreBounceRate: values['ignore-bounce-rate'],
+    ignoreSendWindow: values['ignore-send-window'],
   };
 }
 

@@ -5,7 +5,7 @@ import { randomDelayMs, sleep } from '../utils/delay.js';
 import { mailDeliverability } from '../utils/dns.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
-import { addDays, startOfDay } from '../utils/time.js';
+import { addDays, describeSendWindow, formatLocal, inSendWindow, nextSendWindow, startOfDay, type SendWindow } from '../utils/time.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, resumeAttachment, sendingSetupIssues } from './composer.js';
 import { isFreeEmail } from './emailExtractor.js';
 import { AWAITING_REPLY, checkInbox, type InboxSummary } from './inbox.js';
@@ -237,8 +237,19 @@ export interface OutreachOptions {
   dryRun?: boolean;
   /** Send even though many recent emails bounced. */
   ignoreBounceRate?: boolean;
+  /** Send outside SEND_HOURS / on a weekend. */
+  ignoreSendWindow?: boolean;
   signal?: AbortSignal;
   onProgress?: (event: OutreachEvent) => void;
+}
+
+/** SEND_HOURS and SEND_WEEKENDS from .env, in TIMEZONE. */
+export const sendWindow = (): SendWindow => ({ ...env.SEND_HOURS, weekends: env.SEND_WEEKENDS, timeZone: env.TIMEZONE });
+
+/** Why real emails can't go out right now, or null inside the window. */
+export function outsideSendWindow(now = new Date(), window = sendWindow()): string | null {
+  if (inSendWindow(now, window)) return null;
+  return `Real emails go out ${describeSendWindow(window)} (SEND_HOURS, SEND_WEEKENDS); the next window opens ${formatLocal(nextSendWindow(now, window), window.timeZone)}.`;
 }
 
 export type OutreachEvent =
@@ -322,6 +333,14 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
     return finish();
   }
 
+  // Emails that land at 3 a.m. or on a Sunday sit under the next morning's mail. Dry runs send nothing.
+  const checkWindow = !dryRun && !options.ignoreSendWindow;
+  const closed = checkWindow ? outsideSendWindow() : null;
+  if (closed) {
+    stop(`Nothing sent: ${closed}`);
+    return finish();
+  }
+
   const leftToday = Math.max(0, env.DAILY_LIMIT - (await sentToday()));
   const budget = Math.min(leftToday, options.limit ?? Number.POSITIVE_INFINITY);
   const followups = options.followups !== false && (inboxChecked || dryRun) ? await dueFollowups() : [];
@@ -347,6 +366,11 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
       if (options.signal?.aborted) break;
       if (!dryRun && (await sentToday()) >= env.DAILY_LIMIT) {
         stop(`The daily limit is reached (DAILY_LIMIT=${env.DAILY_LIMIT}).`);
+        break;
+      }
+      const closedNow = checkWindow ? outsideSendWindow() : null;
+      if (closedNow) {
+        stop(`Sending hours are over; the rest goes out next time. ${closedNow}`);
         break;
       }
       let outcome: SendOutcome;
@@ -410,6 +434,7 @@ export async function outreachStatus() {
     dailyLimit: env.DAILY_LIMIT,
     sentToday: today,
     delaySec: [env.MIN_DELAY_SEC, env.MAX_DELAY_SEC],
+    sendWindow: { label: describeSendWindow(sendWindow()), closed: outsideSendWindow() },
     followupDays: [env.FOLLOWUP_1_DAYS, env.FOLLOWUP_2_DAYS],
     readyToSend: queue.queue.length,
     waiting: queue.waiting,

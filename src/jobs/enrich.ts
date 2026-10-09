@@ -9,6 +9,7 @@ import { recalculateScores, type RecalculateSummary } from '../services/rescore.
 import { errorMessage, UserError } from '../utils/errors.js';
 import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
+import { OfflineError } from '../utils/network.js';
 import { runPool } from '../utils/pool.js';
 import { renderTable } from '../utils/table.js';
 
@@ -102,14 +103,16 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
     scoreDistribution: {},
     durationSec: 0,
   };
-  const signal = options.signal ?? shutdownSignal;
+  // A connection that stays down stops the whole run; the companies left are picked up next time.
+  const offline = new AbortController();
+  const signal = AbortSignal.any([options.signal ?? shutdownSignal, offline.signal]);
 
   await runPool(
     companies,
     options.concurrency ?? DEFAULT_CONCURRENCY,
     async (company) => {
       try {
-        const outcome = await enrichCompany(company, { fitChecker });
+        const outcome = await enrichCompany(company, { fitChecker, signal });
         summary.processed++;
         if (outcome.qualified) summary.qualified++;
         else summary.belowMinScore++;
@@ -120,6 +123,12 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
         options.onProgress?.({ type: 'company', done: summary.processed + summary.failed, total, outcome });
         log.debug({ company: outcome.name, score: outcome.score, leads: outcome.leadsCreated.length }, 'Enriched');
       } catch (error) {
+        if (error instanceof OfflineError) {
+          if (!offline.signal.aborted) offline.abort(error);
+          return;
+        }
+        // Cancelled while waiting for the connection: not this company's failure.
+        if (signal.aborted) return;
         summary.failed++;
         options.onProgress?.({ type: 'failed', done: summary.processed + summary.failed, total, company: company.name, reason: errorMessage(error) });
         log.warn({ company: company.name, reason: errorMessage(error) }, 'Enrichment failed');
@@ -131,6 +140,10 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
   );
 
   summary.durationSec = Math.round((Date.now() - started) / 1000);
+  if (offline.signal.aborted) {
+    log.info(`Before the connection dropped: ${summary.processed} companies scored, ${summary.qualified} qualify`);
+    throw offline.signal.reason as OfflineError;
+  }
   return summary;
 }
 

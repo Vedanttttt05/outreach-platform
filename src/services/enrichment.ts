@@ -3,6 +3,7 @@ import { HUNTER_MIN_SCORE } from '../config/keywords.js';
 import { prisma, type Company, type Confidence, type Prisma } from '../db/client.js';
 import { hasMailServer, mailDeliverability } from '../utils/dns.js';
 import { createLogger } from '../utils/logger.js';
+import { isOnline, waitForConnection } from '../utils/network.js';
 import { cleanPhones, normalizeWebsite } from '../utils/normalize.js';
 import { githubLanguages, githubMemberContacts, hunterContacts } from './contactSources.js';
 import { CrawlError, crawlSite, type CrawledPage } from './crawler.js';
@@ -46,6 +47,8 @@ export interface EnrichmentOutcome {
 export interface EnrichCompanyOptions {
   /** Asks the local model what the company does (services/fitCheck.ts); inactive when Ollama isn't running. */
   fitChecker?: FitChecker;
+  /** Stops waiting for a lost internet connection (run cancelled). */
+  signal?: AbortSignal;
 }
 
 function classifyAll(candidates: readonly EmailCandidate[], domain: string | null, companyName: string): ClassifiedEmail[] {
@@ -101,26 +104,39 @@ async function freeDomain(domain: string | null, companyId: number): Promise<str
   return owner && owner.id !== companyId ? null : domain;
 }
 
+interface SiteRead {
+  website: string | null;
+  pages: CrawledPage[];
+  crawledHost: string | null;
+  error: string | null;
+}
+
+/** The company's website (resolved if missing) and the pages read from it. */
+async function readSite(company: Company): Promise<SiteRead> {
+  const website = company.website ?? (await resolveWebsite(company.normalizedName));
+  if (!website) return { website, pages: [], crawledHost: null, error: 'No website found' };
+  try {
+    const crawl = await crawlSite(website, company.name);
+    return { website, pages: crawl.pages, crawledHost: crawl.host, error: null };
+  } catch (e) {
+    return { website, pages: [], crawledHost: null, error: e instanceof CrawlError ? e.message : `Crawl failed: ${(e as Error).message}` };
+  }
+}
+
 /**
  * Enriches one company: website (resolved if missing) -> crawl -> contacts -> score -> leads.
  * Never throws for site problems; those are recorded in `enrichError` and the company is still scored.
+ * Throws OfflineError when this machine's connection stays down (nothing is saved then).
  */
 export async function enrichCompany(company: Company, options: EnrichCompanyOptions = {}): Promise<EnrichmentOutcome> {
-  let website = company.website;
-  if (!website) website = await resolveWebsite(company.normalizedName);
-
-  let pages: CrawledPage[] = [];
-  let crawledHost: string | null = null;
-  let error: string | null = website ? null : 'No website found';
-  if (website) {
-    try {
-      const crawl = await crawlSite(website, company.name);
-      pages = crawl.pages;
-      crawledHost = crawl.host;
-    } catch (e) {
-      error = e instanceof CrawlError ? e.message : `Crawl failed: ${(e as Error).message}`;
-    }
+  let read = await readSite(company);
+  // Offline (Wi-Fi dropped, laptop asleep) isn't the site's fault: wait for the connection and read it
+  // again, rather than saving an empty read that later runs would never retry.
+  if (read.pages.length === 0 && !(await isOnline())) {
+    await waitForConnection(options.signal);
+    read = await readSite(company);
   }
+  const { website, pages, crawledHost, error } = read;
 
   // A site that is down today mustn't wipe what an earlier read of it found (score, contacts, links).
   if (pages.length === 0 && company.enrichedAt && company.homepageText) {

@@ -46,6 +46,20 @@ const envSchema = z
     MIN_DELAY_SEC: intWithDefault(120).pipe(z.number().min(0)),
     MAX_DELAY_SEC: intWithDefault(300).pipe(z.number().min(0)),
     DRY_RUN: boolWithDefault(true),
+    /** Real emails only go out between these hours ("10-17": 10:00 to 17:00) in TIMEZONE. */
+    SEND_HOURS: z
+      .preprocess(blankToUndefined, z.string().trim().default('10-17'))
+      .transform((value, ctx) => {
+        const match = value.match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
+        const [start, end] = match ? [Number(match[1]), Number(match[2])] : [NaN, NaN];
+        if (!(start >= 0 && end <= 24 && start < end)) {
+          ctx.addIssue({ code: 'custom', message: 'must be two hours like "10-17" (0-24, start before end)' });
+          return z.NEVER;
+        }
+        return { start, end };
+      }),
+    /** Send on Saturdays and Sundays too. */
+    SEND_WEEKENDS: boolWithDefault(false),
     TIMEZONE: z
       .preprocess(blankToUndefined, z.string().default('Asia/Kolkata'))
       .refine(isValidTimeZone, 'must be a valid IANA time zone, e.g. Asia/Kolkata'),

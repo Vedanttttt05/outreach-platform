@@ -290,7 +290,10 @@ prompt and kinds are in [`src/config/fitCheck.ts`](src/config/fitCheck.ts).
 ### How you know the data is right
 
 - **Companies** come from map and business listings, and are only scored on what their own website says.
-  A site that can't be read is recorded (`enrichError`) and scores nothing for its content.
+  A site that can't be read is recorded (`enrichError`) and scores nothing for its content. When your
+  own connection drops (Wi-Fi, a laptop going to sleep), scoring waits for it instead of recording every
+  site as unreadable, and stops after 15 minutes offline; companies not scored yet are picked up by the
+  next run.
 - **Emails** must be on the company's own domain (or published by the company itself), can't be no-reply
   or placeholder addresses, and their domain must be able to receive mail. Each has a confidence and
   "found via" (their website, a listing, GitHub, Hunter, a guess), shown on every review card.
@@ -497,6 +500,11 @@ Rules that always apply:
 - At most `DAILY_LIMIT` emails a day (first emails and follow-ups together, counted in `TIMEZONE`), with a
   random `MIN_DELAY_SEC`–`MAX_DELAY_SEC` pause between them. Gmail allows far more; staying low keeps the
   account healthy and gives you time to answer replies.
+- Real emails only go out in working hours: `SEND_HOURS` (default `10-17`) in `TIMEZONE`, Monday to
+  Friday unless `SEND_WEEKENDS=true`. An email that lands at 3 a.m. or on a Sunday sits under the next
+  morning's mail. Outside the window a run only checks the inbox and says when the window opens; a run
+  that reaches the end of the window stops there. `--ignore-send-window` overrides it; dry runs and
+  "Send me a test" ignore it.
 - Nobody gets the same email twice: each send is recorded before it goes out, and a lead's first email
   and each follow-up can only be logged once.
 - An address whose domain can't receive mail is marked bounced without sending; one the server refuses

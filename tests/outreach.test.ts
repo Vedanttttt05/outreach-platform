@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { classifySmtpError, describeEmail, MailAccountError, RecipientRejectedError } from '../src/services/mailer.js';
-import { buildEmail, followupDue, nextFollowupAt, type OutreachLead } from '../src/services/outreach.js';
-import { startOfDay } from '../src/utils/time.js';
+import { buildEmail, followupDue, nextFollowupAt, outsideSendWindow, type OutreachLead } from '../src/services/outreach.js';
+import { describeSendWindow, formatLocal, inSendWindow, nextSendWindow, startOfDay, type SendWindow } from '../src/utils/time.js';
 
 const day = (iso: string) => new Date(iso);
 
@@ -81,5 +81,39 @@ describe('describeEmail', () => {
     expect(text).toContain('To: hr@acme.in');
     expect(text).toContain('Attachment: Vedant_Patil_Resume.pdf');
     expect(text).toContain('\nBody\n');
+  });
+});
+
+describe('send window', () => {
+  const ist: SendWindow = { start: 10, end: 17, weekends: false, timeZone: 'Asia/Kolkata' };
+  // Times in UTC; India is UTC+5:30.
+  const fridayMorning = new Date('2026-10-09T06:00:00Z'); // Fri 11:30
+  const fridayClose = new Date('2026-10-09T11:30:00Z'); // Fri 17:00
+  const saturdayNight = new Date('2026-10-09T21:18:00Z'); // Sat 02:48
+  const saturdayMorning = new Date('2026-10-10T05:30:00Z'); // Sat 11:00
+
+  it('is open on weekday working hours only, unless weekends are allowed', () => {
+    expect(inSendWindow(fridayMorning, ist)).toBe(true);
+    expect(inSendWindow(fridayClose, ist)).toBe(false);
+    expect(inSendWindow(saturdayNight, ist)).toBe(false);
+    expect(inSendWindow(saturdayMorning, ist)).toBe(false);
+    expect(inSendWindow(saturdayMorning, { ...ist, weekends: true })).toBe(true);
+  });
+
+  it('knows when it opens next', () => {
+    const mondayOpen = '2026-10-12T04:30:00.000Z'; // Mon 10:00
+    expect(nextSendWindow(saturdayNight, ist).toISOString()).toBe(mondayOpen);
+    expect(nextSendWindow(fridayClose, ist).toISOString()).toBe(mondayOpen);
+    expect(nextSendWindow(new Date('2026-10-09T02:30:00Z'), ist).toISOString()).toBe('2026-10-09T04:30:00.000Z'); // Fri 08:00 -> 10:00
+    expect(nextSendWindow(saturdayNight, { ...ist, weekends: true }).toISOString()).toBe('2026-10-10T04:30:00.000Z');
+  });
+
+  it('explains itself', () => {
+    expect(describeSendWindow(ist)).toBe('Mon–Fri 10:00–17:00');
+    expect(formatLocal(new Date('2026-10-12T04:30:00Z'), 'Asia/Kolkata')).toBe('Mon 12 Oct, 10:00');
+    expect(outsideSendWindow(fridayMorning, ist)).toBeNull();
+    expect(outsideSendWindow(saturdayNight, ist)).toBe(
+      'Real emails go out Mon–Fri 10:00–17:00 (SEND_HOURS, SEND_WEEKENDS); the next window opens Mon 12 Oct, 10:00.',
+    );
   });
 });
