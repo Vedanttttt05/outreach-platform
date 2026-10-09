@@ -58,7 +58,7 @@ function actions(status) {
       <p class="muted small">
         Each run checks the inbox first (anyone who replied or bounced gets no follow-up), sends due follow-ups, then first emails to approved leads:
         best companies first, one contact per company, ${minDelay}–${maxDelay} minutes apart, at most ${status.dailyLimit} a day,
-        only ${status.sendWindow.label} (dry runs any time).
+        only ${status.sendWindow?.label ?? "in sending hours"} (dry runs any time).
         Follow-ups go ${status.followupDays[0]} days after the first email and ${status.followupDays[1]} days after that, in the same thread.
       </p>
       <div class="actions">
@@ -68,7 +68,7 @@ function actions(status) {
         <button class="btn" data-action="inbox" ${status.mailConfigured ? '' : 'disabled'} title="${status.mailConfigured ? 'Record replies and bounces now' : 'Needs GMAIL_USER and GMAIL_APP_PASSWORD in .env'}">Check inbox</button>
       </div>
       ${left === 0 ? html`<p class="small muted">Today's limit is used up; the rest goes out tomorrow.</p>` : ''}
-      ${!status.dryRun && status.sendWindow.closed ? html`<p class="small muted">Outside sending hours: a run now only checks the inbox. ${status.sendWindow.closed}</p>` : ''}
+      ${!status.dryRun && status.sendWindow?.closed ? html`<p class="small muted">Outside sending hours: a run now only checks the inbox. ${status.sendWindow.closed}</p>` : ''}
     </div>`;
 }
 

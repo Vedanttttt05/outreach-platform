@@ -41,7 +41,27 @@ const widget = document.getElementById('job-widget');
 let activeIds = new Set();
 let pollTimer = null;
 
+/** A number on a nav item (hidden at zero). */
+function setCount(name, value) {
+  const badge = document.querySelector(`[data-count="${name}"]`);
+  if (!badge) return;
+  badge.hidden = !value;
+  badge.textContent = value > 999 ? `${Math.floor(value / 1000)}k` : String(value ?? '');
+}
+
+/** Contacts waiting for review and replies, for the nav (a few cheap counts). */
+async function refreshNavCounts() {
+  try {
+    const counts = await api.navCounts();
+    setCount('review', counts.review);
+    setCount('replied', counts.replied);
+  } catch {
+    // The poll below reports an unreachable server.
+  }
+}
+
 function renderWidget(running, queued) {
+  setCount('jobs', running.length + queued.length);
   if (running.length === 0 && queued.length === 0) {
     widget.innerHTML = html`<div class="muted small">No job running</div>`.toString();
     return;
@@ -82,6 +102,7 @@ async function poll() {
       toast(`${finished.label}: ${finished.status}${finished.error ? ` (${finished.error})` : ''}`, ok ? 'success' : 'error');
     }
     activeIds = nowActive;
+    if (finishedAny) refreshNavCounts();
     if (currentView === jobs) jobs.update(root, { running, queued });
     else if (finishedAny && !isEditing()) renderRoute(); // show the new data
   } catch {
@@ -98,5 +119,31 @@ document.addEventListener('keydown', (event) => {
 });
 document.getElementById('drawer-backdrop').addEventListener('click', closeDrawer);
 
+// ─── Theme ───────────────────────────────────────────────────────────────────
+
+const themeToggle = document.getElementById('theme-toggle');
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => (document.documentElement.dataset.theme ?? (systemDark.matches ? 'dark' : 'light')) === 'dark';
+
+function showTheme() {
+  themeToggle.querySelector('span').textContent = isDark() ? 'Light theme' : 'Dark theme';
+}
+
+themeToggle.addEventListener('click', () => {
+  const next = isDark() ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try {
+    localStorage.setItem('theme', next);
+  } catch {
+    // Private window: the choice lasts until the page closes.
+  }
+  showTheme();
+});
+systemDark.addEventListener('change', showTheme);
+showTheme();
+
 renderRoute();
 poll();
+refreshNavCounts();
+setInterval(refreshNavCounts, 30_000);
+window.addEventListener('leads:changed', refreshNavCounts);

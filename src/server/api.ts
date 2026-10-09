@@ -27,6 +27,7 @@ import {
   sendingSetupIssues,
   type LinkedinNoteCompany,
 } from '../services/composer.js';
+import { isProductCompany, PRODUCT_COMPANY_WHERE } from '../services/fitCheck.js';
 import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
 import { checkInbox, type InboxSummary } from '../services/inbox.js';
 import { linkedinSearchLinks, parseStoredPeople } from '../services/linkedin.js';
@@ -67,6 +68,7 @@ const companyQuery = z.object({
   status: z.enum(['all', 'pending', 'scored', 'qualified', 'below']).default('all'),
   minScore: z.coerce.number().int().optional(),
   hasEmail: z.stringbool().optional(),
+  kind: z.enum(['all', 'product', 'hiring']).default('all'),
   sort: z.enum(['score', 'name', 'newest']).default('score'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
@@ -114,6 +116,7 @@ const leadQuery = z.object({
   minScore: z.coerce.number().int().optional(),
   q: z.string().trim().optional(),
   lineSource: z.enum(['OLLAMA', 'FALLBACK', 'MANUAL', 'NONE']).optional(),
+  kind: z.enum(['all', 'product', 'hiring']).default('all'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -245,6 +248,8 @@ function companyWhere(q: z.infer<typeof companyQuery>): Prisma.CompanyWhereInput
   if (q.status === 'below') and.push({ enrichedAt: { not: null }, score: { lt: env.MIN_SCORE } });
   if (q.minScore !== undefined) and.push({ enrichedAt: { not: null }, score: { gte: q.minScore } });
   if (q.hasEmail) and.push({ OR: [{ discoveredEmails: { isEmpty: false } }, { leads: { some: {} } }] });
+  if (q.kind === 'product') and.push(PRODUCT_COMPANY_WHERE);
+  if (q.kind === 'hiring') and.push({ hiring: true });
   return { AND: and };
 }
 
@@ -264,6 +269,15 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     if (error instanceof NotFoundError) return reply.status(404).send({ error: error.message });
     log.error({ err: error }, 'API request failed');
     return reply.status(500).send({ error: error.message || 'Something went wrong' });
+  });
+
+  // The numbers on the sidebar: contacts waiting for review, and replies.
+  app.get('/api/nav', async () => {
+    const [review, replied] = await Promise.all([
+      prisma.lead.count({ where: leadWhere({ view: 'review' }) }),
+      prisma.lead.count({ where: { status: 'REPLIED' } }),
+    ]);
+    return { review, replied };
   });
 
   app.get('/api/overview', async () => {
@@ -400,6 +414,9 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         leads: c.leads,
         listingEmails: c.discoveredEmails,
         hasLinkedin: c.linkedinUrl !== null || c.linkedinPeople !== null,
+        product: isProductCompany(c),
+        hiring: c.hiring,
+        jobsUrl: c.jobsUrl,
       })),
     };
   });
@@ -412,7 +429,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     });
     if (!company) throw new NotFoundError('Company not found');
     const note = await linkedinNoteMaker();
-    return { ...company, city: company.city?.name ?? null, minScore: env.MIN_SCORE, linkedin: linkedinView(company, note) };
+    return { ...company, city: company.city?.name ?? null, minScore: env.MIN_SCORE, linkedin: linkedinView(company, note), product: isProductCompany(company) };
   });
 
   app.patch('/api/companies/:id/linkedin', async (request) => {
@@ -522,11 +539,11 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
       minScore: env.MIN_SCORE,
       items: rows.map(({ company, ...lead }) => {
         const match = projects ? projectFor(company, projects) : null;
-        const { homepageText: _text, ...companyFields } = company ?? { homepageText: null };
+        const { homepageText: _text, fitCheck: _verdict, ...companyFields } = company ?? { homepageText: null, fitCheck: null };
         return {
           ...lead,
           greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK,
-          company: company && { ...companyFields, city: company.city?.name ?? null },
+          company: company && { ...companyFields, city: company.city?.name ?? null, product: isProductCompany(company) },
           project: match && { name: match.project.name, because: match.sharedTech.length ? match.sharedTech : match.topics },
           // The email around the opening line, so the card reads like the email it edits.
           context: template ? lineContext(template, { lead, company }, projects) : null,

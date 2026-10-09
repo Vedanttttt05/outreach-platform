@@ -2,6 +2,7 @@ import { env } from '../config/env.js';
 import { prisma, type LeadStatus, type Prisma } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, resumeFile, resumeName, sendingSetupIssues } from './composer.js';
+import { PRODUCT_COMPANY_WHERE } from './fitCheck.js';
 
 /** Statuses a person can move a lead between before it's contacted. */
 const REVIEWABLE: readonly LeadStatus[] = ['NEW', 'READY', 'REJECTED'];
@@ -17,6 +18,8 @@ export interface LeadFilters {
   q?: string;
   /** Only leads whose opening line was written this way. */
   lineSource?: 'OLLAMA' | 'FALLBACK' | 'MANUAL' | 'NONE';
+  /** Only product companies, or companies hiring now. */
+  kind?: 'all' | 'product' | 'hiring';
 }
 
 /**
@@ -31,6 +34,8 @@ export function leadWhere(filters: LeadFilters): Prisma.LeadWhereInput {
   if (filters.view === 'rejected') and.push({ status: 'REJECTED', reviewedAt: { not: null } });
   if (filters.city) and.push({ company: { cityId: filters.city } });
   if (filters.minScore !== undefined) and.push({ company: { score: { gte: filters.minScore } } });
+  if (filters.kind === 'product') and.push({ company: PRODUCT_COMPANY_WHERE });
+  if (filters.kind === 'hiring') and.push({ company: { hiring: true } });
   if (filters.lineSource === 'NONE') and.push({ personalizedLine: null });
   else if (filters.lineSource) and.push({ lineSource: filters.lineSource });
   if (filters.q) {
@@ -65,6 +70,10 @@ export const LEAD_COMPANY_SELECT = {
   matchedKeywords: true,
   techStack: true,
   description: true,
+  productCompany: true,
+  fitCheck: true,
+  jobsUrl: true,
+  hiring: true,
   city: { select: { name: true } },
 } satisfies Prisma.CompanySelect;
 

@@ -3,8 +3,8 @@ import { api } from '../api.js';
 import { closeDrawer, confidencePill, fmt, html, openDrawer, scoreBadge, statusPill, withBusy } from '../ui.js';
 import { bindLinkedinBlocks, linkedinBlock } from './linkedin.js';
 
-const DEFAULTS = { q: '', city: '', source: '', status: 'all', minScore: '', hasEmail: '', sort: 'score', page: '1' };
-const SOURCES = ['OVERTURE', 'OVERPASS', 'FOURSQUARE', 'GEOAPIFY', 'GITHUB', 'MCA', 'CSV'];
+const DEFAULTS = { q: '', city: '', source: '', status: 'all', kind: 'all', minScore: '', hasEmail: '', sort: 'score', page: '1' };
+const SOURCES = ['OVERTURE', 'OVERPASS', 'YC', 'FOURSQUARE', 'GEOAPIFY', 'GITHUB', 'MCA', 'CSV'];
 
 function readFilters(params) {
   return Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, params.get(key) ?? value]));
@@ -27,13 +27,18 @@ function contactsCell(c) {
   return html`<span class="muted small">—</span>`;
 }
 
+/** Product company, hiring now, LinkedIn found: small badges after the name. */
+export function companyBadges(c) {
+  return html`${c.product ? html` <span class="badge badge-product" title="Builds its own product (YC, or the AI check says so)">Product</span>` : ''}${c.hiring ? html` <span class="badge badge-hiring" title="Hiring now">Hiring</span>` : ''}${c.hasLinkedin ? html` <span class="chip li-chip" title="Its website links its LinkedIn page or people">in</span>` : ''}`;
+}
+
 function rows(data) {
   if (data.items.length === 0) return html`<tr><td colspan="7" class="empty">No companies match these filters.</td></tr>`;
   return data.items.map(
     (c) => html`<tr class="clickable" data-id="${c.id}">
       <td>${scoreBadge(c.score, data.minScore)}</td>
       <td>
-        <div class="company-name">${c.name}${c.hasLinkedin ? html` <span class="chip li-chip" title="Its website links its LinkedIn page or people">in</span>` : ''}</div>
+        <div class="company-name">${c.name}${companyBadges(c)}</div>
         <div class="muted small">${[c.locality, c.domain].filter(Boolean).join(' · ') || '—'}</div>
         ${c.enrichError ? html`<div class="small" style="color:var(--mid)">${c.enrichError}</div>` : ''}
       </td>
@@ -91,11 +96,12 @@ function detail(c) {
   const mapLink = c.lat && c.lng ? `https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lng}#map=17/${c.lat}/${c.lng}` : null;
   return html`
     <button class="btn btn-sm close" data-action="close">Close ✕</button>
-    <h1>${c.name}</h1>
+    <h1>${c.name}${companyBadges({ ...c, hasLinkedin: false })}</h1>
     <p class="muted">${[c.locality, c.city].filter(Boolean).join(' · ')}</p>
     <div class="actions" style="margin:12px 0">
       ${scoreBadge(c.enrichedAt ? c.score : null, c.minScore)}
       ${c.website ? html`<a class="btn btn-sm" href="${c.website}" target="_blank" rel="noopener">Website ↗</a>` : ''}
+      ${c.jobsUrl ? html`<a class="btn btn-sm" href="${c.jobsUrl}" target="_blank" rel="noopener" title="Their jobs or careers page">Apply ↗</a>` : ''}
       ${mapLink ? html`<a class="btn btn-sm" href="${mapLink}" target="_blank" rel="noopener">Map ↗</a>` : ''}
       <button class="btn btn-sm btn-primary" data-action="rescore" data-id="${c.id}">${c.enrichedAt ? 'Re-score' : 'Score now'}</button>
     </div>
@@ -120,7 +126,7 @@ function detail(c) {
       <dt>Website</dt><dd>${c.website ?? '—'}</dd>
       <dt>Phone</dt><dd>${c.phone ?? '—'}</dd>
       <dt>Address</dt><dd>${c.address ?? '—'}</dd>
-      <dt>Careers page</dt><dd>${c.hasCareersPage ? (c.mentionsInternship ? 'Yes, mentions interns/freshers' : 'Yes') : 'Not found'}</dd>
+      <dt>Careers page</dt><dd>${c.jobsUrl ? html`<a href="${c.jobsUrl}" target="_blank" rel="noopener">${c.jobsUrl}</a>` : c.hasCareersPage ? 'Yes' : 'Not found'}${c.mentionsInternship ? ' · mentions interns/freshers' : ''}</dd>
       <dt>Tech</dt><dd><div class="chips">${c.techStack.length ? c.techStack.map((t) => html`<span class="chip">${t}</span>`) : '—'}</div></dd>
       <dt>Listing emails</dt><dd>${c.discoveredEmails.length ? c.discoveredEmails.join(', ') : '—'}</dd>
       <dt>Found via</dt><dd>${c.source.toLowerCase()}</dd>
@@ -163,6 +169,7 @@ export async function render(root, params) {
         ${option('all', 'All', filters.status)}${option('qualified', 'Qualified', filters.status)}${option('scored', 'Scored', filters.status)}
         ${option('below', 'Below min score', filters.status)}${option('pending', 'Not scored yet', filters.status)}
       </select>
+      <select name="kind">${option('all', 'All kinds', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}</select>
       <select name="source">${option('', 'All sources', filters.source)}${SOURCES.map((s) => option(s, s.toLowerCase(), filters.source))}</select>
       <input type="number" name="minScore" placeholder="Min score" value="${filters.minScore}" style="width:110px">
       <label><input type="checkbox" name="hasEmail" ${filters.hasEmail === 'true' ? 'checked' : ''}> Has email</label>

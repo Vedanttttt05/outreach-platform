@@ -1,9 +1,9 @@
 import { writeLines } from '../actions.js';
 import { api } from '../api.js';
 import { closeDrawer, confidencePill, fmt, html, openDrawer, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
-import { showCompany } from './companies.js';
+import { companyBadges, showCompany } from './companies.js';
 
-const DEFAULTS = { view: 'review', city: '', minScore: '', q: '', lineSource: '', page: '1' };
+const DEFAULTS = { view: 'review', city: '', minScore: '', q: '', lineSource: '', kind: 'all', page: '1' };
 const TABS = [
   { id: 'review', label: 'To review', count: 'toReview' },
   { id: 'ready', label: 'Approved', count: 'ready' },
@@ -84,6 +84,9 @@ function filterBar(cities, filters, minScore) {
       <input type="search" name="q" placeholder="Search company, domain or email" value="${filters.q}">
       <select name="city">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
       <input type="number" name="minScore" placeholder="Min score (${minScore})" value="${filters.minScore}" style="width:150px">
+      <select name="kind">
+        ${option('all', 'All companies', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}
+      </select>
       <select name="lineSource">
         ${option('', 'Any opening line', filters.lineSource)}${option('OLLAMA', 'Written by Ollama', filters.lineSource)}
         ${option('FALLBACK', 'Rule-based', filters.lineSource)}${option('MANUAL', 'Edited by you', filters.lineSource)}
@@ -109,7 +112,7 @@ function leadCard(lead, view, minScore) {
       <header>
         ${scoreBadge(c.score ?? null, minScore)}
         <div class="grow">
-          <a href="#" class="company-name" data-action="company" data-company="${c.id}">${c.name ?? '(no company)'}</a>
+          <a href="#" class="company-name" data-action="company" data-company="${c.id}">${c.name ?? '(no company)'}</a>${companyBadges({ ...c, hasLinkedin: false })}
           <div class="muted small">${place || '—'}${c.website ? html` · <a href="${c.website}" target="_blank" rel="noopener">${c.domain ?? 'website'} ↗</a>` : ''}</div>
         </div>
         ${view !== 'review' ? statusPill(lead.status) : ''}
@@ -135,6 +138,7 @@ function leadCard(lead, view, minScore) {
           ${view === 'ready' ? html`<button class="btn btn-sm" data-action="unapprove">Back to review</button>` : ''}
           ${view === 'rejected' ? html`<button class="btn btn-sm" data-action="restore">Restore</button>` : ''}
           <button class="btn btn-sm" data-action="preview">Preview email</button>
+          ${c.jobsUrl ? html`<a class="btn btn-sm" href="${c.jobsUrl}" target="_blank" rel="noopener" title="Apply on their jobs or careers page too">Apply ↗</a>` : ''}
           ${view !== 'rejected' ? html`<button class="btn btn-sm btn-danger" data-action="reject">Reject</button>` : ''}
         </div>
         <div class="line-meta">

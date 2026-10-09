@@ -212,7 +212,7 @@ export interface FetchedPage {
  * GETs an HTML page if robots.txt allows it, waiting for the site's rate-limit slot.
  * Returns null for non-HTML, non-2xx or disallowed pages; throws on network failures.
  */
-export async function fetchHtml(pageUrl: string): Promise<FetchedPage | null> {
+export async function fetchHtml(pageUrl: string, timeoutMs = PAGE_TIMEOUT_MS): Promise<FetchedPage | null> {
   const { origin, host } = new URL(pageUrl);
   const robots = await loadRobots(origin);
   if (robots && robots.isAllowed(pageUrl, USER_AGENT) === false) {
@@ -221,7 +221,7 @@ export async function fetchHtml(pageUrl: string): Promise<FetchedPage | null> {
   }
   await hostLimiter.acquire(host);
   const res = await fetchWithTimeout(pageUrl, {
-    timeoutMs: PAGE_TIMEOUT_MS,
+    timeoutMs,
     redirect: 'follow',
     headers: { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5', 'Accept-Language': 'en' },
   });

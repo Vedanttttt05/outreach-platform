@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { COMPANY_KINDS, FIT_CHECK_SYSTEM_PROMPT, FIT_CHECK_TEXT_CHARS, SOFTWARE_KINDS, type CompanyKind } from '../config/fitCheck.js';
 import { SCORE_POINTS } from '../config/keywords.js';
-import type { Company } from '../db/client.js';
+import type { Company, Prisma } from '../db/client.js';
 import { errorMessage } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
 import { shortCompanyName } from '../utils/normalize.js';
@@ -113,6 +113,15 @@ export function fitScoreItem(verdict: Pick<FitVerdict, 'kind' | 'backendWork' | 
   if (verdict.kind === 'unclear' || verdict.backendWork) return null;
   return scoreItem('aiNotSoftwareCompany', `${COMPANY_KINDS[verdict.kind]}: ${verdict.reason}`);
 }
+
+/** Builds its own product: listed as one (YC), or the AI check says so. */
+export const isProductCompany = (company: { productCompany: boolean; fitCheck: unknown }): boolean =>
+  company.productCompany || parseStoredVerdict(company.fitCheck)?.kind === 'software_products';
+
+/** Prisma filter for isProductCompany. */
+export const PRODUCT_COMPANY_WHERE = {
+  OR: [{ productCompany: true }, { fitCheck: { path: ['kind'], equals: 'software_products' } }],
+} satisfies Prisma.CompanyWhereInput;
 
 export const withoutFitItems = (breakdown: readonly ScoreItem[]): ScoreItem[] => breakdown.filter((item) => !isFitItem(item));
 

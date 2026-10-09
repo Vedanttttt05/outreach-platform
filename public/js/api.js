@@ -16,6 +16,7 @@ const query = (params) => {
 
 export const api = {
   overview: () => request('GET', '/api/overview'),
+  navCounts: () => request('GET', '/api/nav'),
   cities: () => request('GET', '/api/cities'),
   lookupCity: (q) => request('POST', '/api/cities/lookup', { query: q }),
   addCity: (q) => request('POST', '/api/cities', { query: q }),
@@ -34,7 +35,11 @@ export const api = {
   outreachStatus: () => request('GET', '/api/outreach/status'),
   outreachLeads: (params) => request('GET', `/api/outreach/leads${query(params)}`),
   outreachEvents: () => request('GET', '/api/outreach/events'),
-  jobs: () => request('GET', '/api/jobs'),
+  // { running, queued, history }; a server started before the job queue sent { current, history }.
+  jobs: async () => {
+    const data = await request('GET', '/api/jobs');
+    return { running: data.running ?? (data.current ? [data.current] : []), queued: data.queued ?? [], history: data.history ?? [] };
+  },
   job: (id) => request('GET', `/api/jobs/${id}`),
   startJob: (body) => request('POST', '/api/jobs', body),
   cancelJob: (id) => request('POST', `/api/jobs/${id}/cancel`),

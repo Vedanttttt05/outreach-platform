@@ -1,3 +1,4 @@
+import { Resolver } from 'node:dns/promises';
 import { createLogger } from '../utils/logger.js';
 import { fetchHtml, parsePage } from './crawler.js';
 
@@ -43,18 +44,39 @@ export function pageMentionsCompany(pageText: string, normalizedName: string): b
   return significant.every((w) => text.includes(` ${w} `) || text.startsWith(`${w} `) || squashed.includes(w));
 }
 
-/** Finds a company's website by trying likely domains. Only HTTP 200 pages that name the company count. */
-export async function resolveWebsite(normalizedName: string): Promise<string | null> {
-  for (const domain of candidateDomains(normalizedName)) {
-    try {
-      const page = await fetchHtml(`https://${domain}`);
-      if (page && pageMentionsCompany(parsePage(page.html, page.url).text, normalizedName)) {
-        log.debug({ domain, name: normalizedName }, 'Resolved website');
-        return new URL(page.url).origin;
-      }
-    } catch {
-      // Unregistered domain, no server, TLS failure: try the next candidate.
-    }
+const GUESS_TIMEOUT_MS = 6_000;
+const resolver = new Resolver({ timeout: 2_000, tries: 1 });
+
+/** Whether a guessed domain exists at all (most aren't registered): a quick DNS lookup. */
+async function exists(domain: string): Promise<boolean> {
+  try {
+    return (await resolver.resolve4(domain)).length > 0;
+  } catch {
+    return false;
   }
-  return null;
+}
+
+/**
+ * Finds a company's website by trying likely domains. Only HTTP 200 pages that name the company count.
+ * The guesses are looked up and read at the same time (one by one took up to 100 s a company); the
+ * first in candidate order that names the company wins.
+ */
+export async function resolveWebsite(normalizedName: string): Promise<string | null> {
+  const candidates = candidateDomains(normalizedName);
+  const registered = await Promise.all(candidates.map(exists));
+  const found = await Promise.all(
+    candidates
+      .filter((_, index) => registered[index])
+      .map(async (domain) => {
+        try {
+          const page = await fetchHtml(`https://${domain}`, GUESS_TIMEOUT_MS);
+          return page && pageMentionsCompany(parsePage(page.html, page.url).text, normalizedName) ? new URL(page.url).origin : null;
+        } catch {
+          return null; // no server, TLS failure, timeout
+        }
+      }),
+  );
+  const website = found.find((origin) => origin !== null) ?? null;
+  if (website) log.debug({ website, name: normalizedName }, 'Resolved website');
+  return website;
 }
