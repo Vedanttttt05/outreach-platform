@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildPrompt,
+  checkNotCopied,
   cleanLine,
   cleanWork,
   fallbackLine,
@@ -109,6 +110,17 @@ describe('validateWork', () => {
   });
 });
 
+describe('checkNotCopied', () => {
+  it("rejects the prompt's example words when the company's site doesn't use them", () => {
+    expect(checkNotCopied('makes billing software for clinics', bharat)).toEqual({
+      ok: false,
+      reason: "mentions billing, clinics, which isn't in what we know about them",
+    });
+    // "management" is in an example, but Bharat's site uses it too.
+    expect(checkNotCopied('builds fleet management software for transporters', bharat)).toEqual({ ok: true });
+  });
+});
+
 describe('fallback line', () => {
   it('names the most specific technologies first', () => {
     expect(fallbackLine(bharat)).toBe('I saw that Bharat-Software works on Laravel and MySQL projects.');
@@ -160,9 +172,9 @@ describe('writeOpeningLine', () => {
   });
 
   it('checks the whole line for made-up facts', async () => {
-    ollamaReplies('builds fleet dashboards with React and AWS', 'builds fleet software with Fastag and Vahan API integrations');
+    ollamaReplies('builds fleet dashboards with Angular and AWS', 'builds fleet software with Fastag and Vahan API integrations');
     const result = await writeOpeningLine(bharat, true);
-    expect(result.rejected[0]).toMatch(/^mentions React, AWS/);
+    expect(result.rejected[0]).toMatch(/^mentions Angular, AWS/);
     expect(result.line).toBe('I saw that Bharat-Software builds fleet software with Fastag and Vahan API integrations.');
   });
 

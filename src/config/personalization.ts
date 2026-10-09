@@ -20,15 +20,23 @@ export const WORK_VERBS: readonly string[] = ['builds', 'makes', 'develops', 'cr
 /** Homepage text sent to the model (the spec's 2000-character budget). */
 export const PROMPT_HOMEPAGE_CHARS = 2_000;
 
+/**
+ * Example answers in the prompt. Small models copy them, so their words ("clinics", "manufacturers")
+ * are only accepted when the company's own site uses them too.
+ */
+export const WORK_EXAMPLES: readonly string[] = [
+  'builds project portfolio management software for PMOs',
+  'makes billing software for clinics',
+  'builds React Native apps with Node.js backends',
+  'develops ERP software for manufacturers',
+  'helps clinics manage appointments and billing',
+];
+
 export const SYSTEM_PROMPT = `You help a computer engineering student write a short, plain email to a software company.
 From the facts given, say what the company builds, as the end of the sentence "I saw that <company> ...".
 Reply with that phrase only: start with the verb, and don't repeat "I saw that" or the company name.
 Good answers for other companies (never copy them):
-builds project portfolio management software for PMOs
-makes billing software for clinics
-builds React Native apps with Node.js backends
-develops ERP software for manufacturers
-helps clinics manage appointments and billing
+${WORK_EXAMPLES.join('\n')}
 Rules:
 - Start with builds, makes, develops or runs. Use helps only as "helps <customers> <do something>", never "helps build".
 - 4 to ${MAX_WORK_WORDS} words about one thing: the main product, or the kind of software and who it is for.

@@ -1,5 +1,6 @@
 import { env } from '../config/env.js';
 import { prisma, type Prisma } from '../db/client.js';
+import { parseStoredVerdict, withFitVerdict } from './fitCheck.js';
 import { repriceBreakdown, scoreTotals, type ScoreItem, type ScoreTotals } from './scorer.js';
 
 /** Leads nobody has acted on: their status follows the company's score. */
@@ -51,7 +52,8 @@ const UPDATE_CHUNK = 500;
 
 /**
  * Applies the current SCORE_POINTS and MIN_SCORE to every scored company from its stored breakdown,
- * without reading any site again: seconds instead of hours after a change of points.
+ * and the current fit-check rules to its stored AI verdict, without reading any site or asking the
+ * model again: seconds instead of hours after a change of points.
  */
 export async function recalculateScores(cityId?: number): Promise<RecalculateSummary> {
   const scope: Prisma.CompanyWhereInput = { enrichedAt: { not: null }, ...(cityId ? { cityId } : {}) };
@@ -61,7 +63,7 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
   for (let cursor = 0; ; ) {
     const batch = await prisma.company.findMany({
       where: { ...scope, id: { gt: cursor } },
-      select: { id: true, score: true, fitScore: true, scoreBreakdown: true },
+      select: { id: true, score: true, fitScore: true, scoreBreakdown: true, fitCheck: true },
       orderBy: { id: 'asc' },
       take: BATCH,
     });
@@ -70,7 +72,8 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
     for (const company of batch) {
       summary.checked++;
       const stored = parseBreakdown(company.scoreBreakdown);
-      const breakdown = repriceBreakdown(stored);
+      const verdict = parseStoredVerdict(company.fitCheck);
+      const breakdown = verdict ? withFitVerdict(repriceBreakdown(stored), verdict) : repriceBreakdown(stored);
       const totals = scoreTotals(breakdown);
       if (company.score >= env.MIN_SCORE) summary.qualifiedBefore++;
       if (totals.score >= env.MIN_SCORE) summary.qualifiedAfter++;

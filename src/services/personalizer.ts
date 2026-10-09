@@ -13,6 +13,7 @@ import {
   PROMPT_HOMEPAGE_CHARS,
   SYSTEM_PROMPT,
   WORK_BANNED_PATTERNS,
+  WORK_EXAMPLES,
   WORK_VERBS,
 } from '../config/personalization.js';
 import type { Company } from '../db/client.js';
@@ -200,6 +201,22 @@ export function validateWork(work: string): Validation {
   return { ok: true };
 }
 
+/** Distinctive words of the prompt's examples ("clinics", "portfolio"), lowercased. */
+const EXAMPLE_WORDS = new Set(
+  WORK_EXAMPLES.flatMap(lineWords)
+    .map((word) => word.toLowerCase())
+    .filter((word) => word.length >= 4 && !GENERIC_WORDS.has(word) && !WORK_VERBS.includes(word)),
+);
+
+/** Rejects a phrase that borrows an example's words the company's site never uses (a copied example). */
+export function checkNotCopied(work: string, facts: CompanyFacts): Validation {
+  const haystack = factsHaystack(facts);
+  const compactHaystack = haystack.replace(/[^a-z0-9]/g, '');
+  const copied = lineWords(work).filter((word) => EXAMPLE_WORDS.has(word.toLowerCase()) && !appearsIn(haystack, compactHaystack, word));
+  if (copied.length > 0) return { ok: false, reason: `mentions ${copied.join(', ')}, which isn't in what we know about them` };
+  return { ok: true };
+}
+
 /**
  * Writes the opening line for one company: asks the local model what the company builds, checks the
  * phrase and the whole line, retries once with the reason it was rejected, then falls back to the
@@ -218,8 +235,9 @@ export async function writeOpeningLine(facts: CompanyFacts, useOllama: boolean):
         return { line: fallbackLine(facts), source: 'FALLBACK', rejected, error: errorMessage(error) };
       }
       const line = openingLine(facts, work);
-      const workCheck = validateWork(work);
-      const check = workCheck.ok ? validateLine(line, facts) : workCheck;
+      let check = validateWork(work);
+      if (check.ok) check = checkNotCopied(work, facts);
+      if (check.ok) check = validateLine(line, facts);
       if (check.ok) return { line, source: 'OLLAMA', rejected };
       rejected.push(`${check.reason}: ${work}`);
       prompt = `${basePrompt}\n\nYour previous answer was rejected (${check.reason}):\n${work}\nWrite a different phrase that follows every rule.`;

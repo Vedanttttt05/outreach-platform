@@ -109,7 +109,8 @@ const isFitItem = (item: ScoreItem) => (item.key ? AI_RULES.has(item.key) : item
 /** The breakdown item a verdict adds, or null when it changes nothing (unclear, or no backend work seen). */
 export function fitScoreItem(verdict: Pick<FitVerdict, 'kind' | 'backendWork' | 'reason'>): ScoreItem | null {
   if (SOFTWARE_KINDS.includes(verdict.kind)) return verdict.backendWork ? scoreItem('aiBuildsSoftware', verdict.reason) : null;
-  if (verdict.kind === 'unclear') return null;
+  // "A marketing agency" that also "writes server-side code" contradicts itself: treat it as unclear.
+  if (verdict.kind === 'unclear' || verdict.backendWork) return null;
   return scoreItem('aiNotSoftwareCompany', `${COMPANY_KINDS[verdict.kind]}: ${verdict.reason}`);
 }
 

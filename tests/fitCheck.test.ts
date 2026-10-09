@@ -69,6 +69,8 @@ describe('fitScoreItem / withFitVerdict', () => {
     expect(fitScoreItem(verdict('software_services', true))).toMatchObject({ key: 'aiBuildsSoftware', points: 1 });
     expect(fitScoreItem(verdict('software_services', false))).toBeNull();
     expect(fitScoreItem(verdict('unclear', false))).toBeNull();
+    // "Marketing agency" plus "writes server-side code" contradicts itself: no penalty.
+    expect(fitScoreItem(verdict('marketing_agency', true))).toBeNull();
     expect(fitScoreItem(verdict('training_institute', false, 'Sells Java courses.'))).toMatchObject({
       key: 'aiNotSoftwareCompany',
       points: -4,
