@@ -530,6 +530,13 @@ export const GENERIC_MAILBOXES: readonly string[] = [
 ];
 
 /**
+ * Mailbox words with up to three letters stuck on ("salesva", "infoin", "careersx"), read as a person's
+ * name otherwise. Only words no common first name starts with (so not "hire": Hiren).
+ */
+export const MAILBOX_PREFIX_REGEX =
+  /^(?:sales|info|support|admin|contact|hello|enquiry|enquiries|inquiry|office|careers?|jobs|hiring|marketing|accounts|billing|service|recruit(?:ment)?)[a-z]{1,3}$/;
+
+/**
  * Words that mark an email local part as a business name rather than a person ("acme.infotech@gmail.com").
  * Matched anywhere in the local part, so nothing here may occur inside common first names: "it" (Amit,
  * Rohit), "hub" (Shubham), "net" (Janet) and "lab" (Gulab) are only caught as whole words, via the mailbox lists.

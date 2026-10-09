@@ -1,5 +1,5 @@
 import { FREE_EMAIL_DOMAINS, hostMatches, MULTI_PART_TLDS } from '../config/domains.js';
-import { BUSINESS_WORDS_REGEX, GENERIC_MAILBOXES, HIRING_MAILBOXES, LEADER_MAILBOXES } from '../config/keywords.js';
+import { BUSINESS_WORDS_REGEX, GENERIC_MAILBOXES, HIRING_MAILBOXES, LEADER_MAILBOXES, MAILBOX_PREFIX_REGEX } from '../config/keywords.js';
 import type { Confidence, EmailSource } from '../generated/prisma/enums.js';
 import { normalizeEmail } from '../utils/normalize.js';
 
@@ -140,8 +140,11 @@ function isRoleCompound(token: string): boolean {
 }
 
 /** "acme.infotech", "itsupport", "basudebit": a business or department rather than a person. */
+/** "salesva", "infoin", "careersx": a mailbox word with a few letters stuck on (a branch or person code). */
+export const isMailboxWithSuffix = (token: string): boolean => MAILBOX_PREFIX_REGEX.test(token);
+
 function looksLikeBusiness(local: string, tokens: readonly string[]): boolean {
-  if (BUSINESS_WORDS_REGEX.test(local) || tokens.some((t) => isRoleWord(t) || isRoleCompound(t))) return true;
+  if (BUSINESS_WORDS_REGEX.test(local) || tokens.some((t) => isRoleWord(t) || isRoleCompound(t) || isMailboxWithSuffix(t))) return true;
   // Plenty of names end in "it" (Amit, Abhijit, Harshit) but they're short; "basudebit" is "<name> IT".
   return tokens.some((t) => t.length >= 9 && t.endsWith('it'));
 }

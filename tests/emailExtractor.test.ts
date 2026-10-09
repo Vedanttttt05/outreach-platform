@@ -108,6 +108,9 @@ describe('classifyEmail', () => {
     ['trainings@acme.in', 'LOW', 'generic', null],
     ['sales.kr@acme.in', 'LOW', 'generic', null],
     ['support.india@acme.in', 'LOW', 'generic', null],
+    ['salesva@acme.in', 'LOW', 'generic', null],
+    ['infoin@acme.in', 'LOW', 'generic', null],
+    ['hiren@acme.in', 'HIGH', 'person', 'Hiren'],
   ])('%s -> %s (%s)', (email, confidence, kind, name) => {
     const result = classify(email);
     expect([result.confidence, result.kind, result.name]).toEqual([confidence, kind, name]);
