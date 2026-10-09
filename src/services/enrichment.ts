@@ -121,6 +121,24 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
       error = e instanceof CrawlError ? e.message : `Crawl failed: ${(e as Error).message}`;
     }
   }
+
+  // A site that is down today mustn't wipe what an earlier read of it found (score, contacts, links).
+  if (pages.length === 0 && company.enrichedAt && company.homepageText) {
+    const note = `${error ?? 'Nothing could be read'}; kept the score from ${company.enrichedAt.toISOString().slice(0, 10)}`;
+    await prisma.company.update({ where: { id: company.id }, data: { enrichError: note } });
+    return {
+      companyId: company.id,
+      name: company.name,
+      score: company.score,
+      qualified: company.score >= env.MIN_SCORE,
+      website,
+      pagesCrawled: 0,
+      leadsCreated: [],
+      fitCheck: null,
+      error: note,
+    };
+  }
+
   const domain =
     company.domain ?? (crawledHost ? crawledHost.replace(/^www\d*\./, '') : null) ?? normalizeWebsite(website)?.domain ?? null;
 
