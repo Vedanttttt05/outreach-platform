@@ -53,12 +53,12 @@ const LEGAL_SUFFIX = /[\s,.]*\b(?:(?:pvt|private)\.?\s*(?:ltd|limited)|ltd|limit
 
 /**
  * The name people use in conversation, for emails: listing taglines and legal suffixes removed.
- * "Mauli Infotech - A software Company" -> "Mauli Infotech",
+ * "Mauli Infotech - A software Company" and "Noetic Systems- Custom Software" -> the name before the dash,
  * "Grras Solutions Pvt. Ltd." -> "Grras Solutions", "Acme Technologies (OPC) Private Limited" -> "Acme Technologies".
  */
 export function shortCompanyName(raw: string): string {
   const full = cleanCompanyName(raw);
-  let name = full.split(/\s+[-–—|:]\s+/)[0] ?? full;
+  let name = full.split(/\s*[-–—|:]\s+/)[0] ?? full;
   name = name.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
   // Twice: "Acme Software Pvt Ltd." then a stray "Co." / "Ltd" left over.
   for (let i = 0; i < 2; i++) name = name.replace(LEGAL_SUFFIX, '').trim();
