@@ -50,6 +50,14 @@ export interface RecalculateSummary {
 const BATCH = 1_000;
 const UPDATE_CHUNK = 500;
 
+/** Same items in the same order (jsonb reorders object keys, so JSON text can't be compared). */
+const sameItems = (a: readonly ScoreItem[], b: readonly ScoreItem[]) =>
+  a.length === b.length &&
+  a.every((item, i) => {
+    const other = b[i]!;
+    return item.key === other.key && item.rule === other.rule && item.points === other.points && item.detail === other.detail;
+  });
+
 /**
  * Applies the current SCORE_POINTS and MIN_SCORE to every scored company from its stored breakdown,
  * and the current fit-check rules to its stored AI verdict, without reading any site or asking the
@@ -77,7 +85,7 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
       const totals = scoreTotals(breakdown);
       if (company.score >= env.MIN_SCORE) summary.qualifiedBefore++;
       if (totals.score >= env.MIN_SCORE) summary.qualifiedAfter++;
-      if (totals.score !== company.score || totals.fitScore !== company.fitScore || JSON.stringify(breakdown) !== JSON.stringify(stored)) {
+      if (totals.score !== company.score || totals.fitScore !== company.fitScore || !sameItems(breakdown, stored)) {
         updates.push({ id: company.id, ...totals, breakdown });
       }
     }
