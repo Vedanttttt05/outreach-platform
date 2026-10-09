@@ -25,6 +25,9 @@
     "fitcheck": "tsx src/jobs/fitcheck.ts",
     "personalize": "tsx src/jobs/personalize.ts",
     "review": "tsx src/cli/review.ts",
+    "send": "tsx src/jobs/send.ts",
+    "followup": "tsx src/jobs/send.ts --followups-only",
+    "inbox": "tsx src/jobs/inbox.ts",
     "ui": "tsx src/server/index.ts"
   },
   "license": "MIT",

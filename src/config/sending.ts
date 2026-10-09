@@ -1,0 +1,29 @@
+// Sending and inbox rules (services/outreach.ts, services/inbox.ts). Edit freely.
+
+export const GMAIL_SMTP = { host: 'smtp.gmail.com', port: 465 } as const;
+export const GMAIL_IMAP = { host: 'imap.gmail.com', port: 993 } as const;
+
+/**
+ * Sending pauses when, over the last `days`, at least `minBounces` first emails bounced and they are
+ * more than `maxRate` of those sent. Many bounces get a Gmail account flagged; fix the data first.
+ */
+export const BOUNCE_GUARD = { days: 14, minBounces: 3, maxRate: 0.08 } as const;
+
+/** Senders of delivery-failure reports. */
+export const BOUNCE_SENDER = /mailer-daemon|postmaster|mail delivery (?:subsystem|system)|delivery status notification/i;
+export const BOUNCE_SUBJECT =
+  /undeliver|delivery status notification \(failure\)|delivery failure|failure notice|returned mail|mail delivery failed|could not be delivered|address not found|delivery has failed/i;
+/** Reports that delivery is only delayed (it will be retried): not a bounce. */
+export const DELAY_NOTICE = /\(delay\)|delivery delayed|will (?:retry|be retried)|still trying|not yet been delivered/i;
+/** The line of a bounce report that says why. */
+export const BOUNCE_REASON =
+  /\b5\d\d\b|\b5\.\d\.\d+\b|does ?n[o']t exist|no such user|user unknown|unknown user|not found|address couldn['’]t be found|mailbox (?:unavailable|full|disabled)|rejected|couldn['’]t be delivered|domain.*(?:not found|doesn['’]t exist)/i;
+
+/** Automatic replies (out of office...): recorded, but they don't count as a reply. */
+export const AUTO_REPLY_SUBJECT = /^(?:auto(?:matic)?[\s-]?(?:reply|response)|autoreply|out of (?:the )?office|away from (?:the )?office|on leave|on vacation|thank you for (?:your )?(?:email|mail|contacting))/i;
+
+/** A reply asking not to be emailed again: the lead becomes UNSUBSCRIBED. */
+export const OPT_OUT = /\bunsubscribe\b|\bremove me\b|\bstop (?:emailing|mailing|sending|contacting)\b|\b(?:do not|don['’]t) (?:email|mail|contact) (?:me|us)\b|\btake me off\b/i;
+
+/** Where a reply stops and the quoted earlier email begins. */
+export const QUOTE_START = /^(?:>|On .{5,200}wrote:?$|-{2,}\s*Original Message\s*-{2,}|_{5,}|From: .+|Sent from my )/im;

@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { env } from '../config/env.js';
-import { Prisma, prisma, type Company } from '../db/client.js';
+import { Prisma, prisma, type Company, type LeadStatus } from '../db/client.js';
 import { SOFTWARE_KINDS } from '../config/fitCheck.js';
 import { discover, type DiscoverResult } from '../jobs/discover.js';
 import { enrich, recalculate, type EnrichSummary } from '../jobs/enrich.js';
 import { fitCheck, kindLabel, type FitCheckSummary } from '../jobs/fitcheck.js';
 import { personalize, type PersonalizeSummary } from '../jobs/personalize.js';
+import { describeOutreachEvent } from '../jobs/send.js';
 import {
   assertCityRemovable,
   canonicalCityName,
@@ -26,8 +27,10 @@ import {
   type LinkedinNoteCompany,
 } from '../services/composer.js';
 import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
+import { checkInbox, type InboxSummary } from '../services/inbox.js';
 import { linkedinSearchLinks, parseStoredPeople } from '../services/linkedin.js';
 import { ollamaStatus } from '../services/ollama.js';
+import { nextFollowupAt, outreachStatus, runOutreach, sendTestEmail, type OutreachSummary } from '../services/outreach.js';
 import { loadProjects } from '../services/projects.js';
 import { quotaUsed } from '../services/quota.js';
 import type { RecalculateSummary } from '../services/rescore.js';
@@ -89,6 +92,12 @@ const jobBody = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('recalculate'), city: z.string().trim().min(1).optional() }),
   z.object({
+    type: z.literal('send'),
+    limit: z.number().int().positive().optional(),
+    followupsOnly: z.boolean().optional(),
+  }),
+  z.object({ type: z.literal('inbox') }),
+  z.object({
     type: z.literal('fitcheck'),
     city: z.string().trim().min(1).optional(),
     limit: z.number().int().positive().optional(),
@@ -110,6 +119,20 @@ const leadPatch = z.object({
   personalizedLine: z.string().max(600).nullable().optional(),
   name: z.string().max(120).nullable().optional(),
   status: z.enum(['READY', 'NEW', 'REJECTED']).optional(),
+});
+
+/** Outreach page tabs. */
+const OUTREACH_VIEWS = {
+  active: ['SENT', 'FOLLOWUP_1', 'FOLLOWUP_2'],
+  replied: ['REPLIED', 'UNSUBSCRIBED'],
+  bounced: ['BOUNCED'],
+} as const satisfies Record<string, readonly LeadStatus[]>;
+
+const outreachQuery = z.object({
+  view: z.enum(['active', 'replied', 'bounced']).default('active'),
+  q: z.string().trim().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
 });
 
 const linkedinQuery = z.object({
@@ -528,6 +551,65 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     return previewEmail(id);
   });
 
+  app.post('/api/leads/:id/test-send', async (request) => {
+    const { id } = idParam.parse(request.params);
+    return sendTestEmail(id);
+  });
+
+  // ─── Outreach ─────────────────────────────────────────────────────────────
+
+  app.get('/api/outreach/status', async () => outreachStatus());
+
+  app.get('/api/outreach/leads', async (request) => {
+    const q = outreachQuery.parse(request.query);
+    const where: Prisma.LeadWhereInput = { status: { in: [...OUTREACH_VIEWS[q.view]] } };
+    if (q.q) {
+      where.OR = [
+        { email: { contains: q.q, mode: 'insensitive' } },
+        { company: { name: { contains: q.q, mode: 'insensitive' } } },
+      ];
+    }
+    const [total, rows] = await Promise.all([
+      prisma.lead.count({ where }),
+      prisma.lead.findMany({
+        where,
+        orderBy: q.view === 'active' ? [{ lastContactedAt: 'asc' }, { id: 'asc' }] : [{ updatedAt: 'desc' }, { id: 'desc' }],
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: {
+          company: { select: { id: true, name: true, score: true, city: { select: { name: true } } } },
+          emailLogs: { select: { type: true, sentAt: true, subject: true }, orderBy: { sentAt: 'asc' } },
+          inboxEvents: { orderBy: { receivedAt: 'desc' }, take: 1 },
+        },
+      }),
+    ]);
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      minScore: env.MIN_SCORE,
+      items: rows.map(({ company, inboxEvents, ...lead }) => ({
+        id: lead.id,
+        email: lead.email,
+        name: lead.name,
+        status: lead.status,
+        lastContactedAt: lead.lastContactedAt,
+        nextFollowupAt: nextFollowupAt(lead),
+        emails: lead.emailLogs,
+        company: company && { id: company.id, name: company.name, score: company.score, city: company.city?.name ?? null },
+        latestEvent: inboxEvents[0] ?? null,
+      })),
+    };
+  });
+
+  app.get('/api/outreach/events', async () =>
+    prisma.inboxEvent.findMany({
+      orderBy: { receivedAt: 'desc' },
+      take: 30,
+      include: { lead: { select: { id: true, email: true, status: true, company: { select: { id: true, name: true } } } } },
+    }),
+  );
+
   // ─── Jobs ─────────────────────────────────────────────────────────────────
 
   app.get('/api/jobs', async () => jobs.list());
@@ -570,6 +652,41 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
           },
         });
         return results;
+      });
+      return reply.status(202).send(job);
+    }
+
+    if (body.type === 'send') {
+      const what = body.followupsOnly ? 'follow-ups' : 'follow-ups and first emails';
+      const label = `${env.DRY_RUN ? 'Dry run' : 'Send'} · ${what}${body.limit ? ` (up to ${body.limit})` : ''}`;
+      const job = jobs.start('send', label, async (ctx) => {
+        const summary: OutreachSummary = await runOutreach({
+          limit: body.limit,
+          initial: !body.followupsOnly,
+          signal: ctx.signal,
+          onProgress: (event) => {
+            if (event.type === 'plan') ctx.progress(0, event.total);
+            if (event.type === 'email') ctx.progress(event.done, event.total);
+            const line = describeOutreachEvent(event);
+            if (line) ctx.log(line.message, line.level);
+          },
+        });
+        if (summary.dryRun && summary.sent > 0) ctx.log('Dry run: the emails are in logs/dry-run.log. Set DRY_RUN=false in .env and restart the UI to send for real.');
+        return summary;
+      });
+      return reply.status(202).send(job);
+    }
+
+    if (body.type === 'inbox') {
+      const job = jobs.start('inbox', 'Check inbox', async (ctx) => {
+        ctx.log('Reading Gmail for replies and bounces...');
+        const summary: InboxSummary = await checkInbox({ signal: ctx.signal });
+        ctx.log(
+          summary.mailbox
+            ? `${summary.scanned} messages in ${summary.mailbox}: ${summary.replies} replies, ${summary.optOuts} opt-outs, ${summary.bounces} bounces, ${summary.autoReplies} automatic replies.`
+            : 'No sent emails are waiting for an answer.',
+        );
+        return summary;
       });
       return reply.status(202).send(job);
     }

@@ -165,7 +165,10 @@ function previewDrawer(preview) {
       <dt>Attachment</dt><dd>${preview.attachment ?? html`<span style="color:var(--bad)">none: no resume file at RESUME_PATH</span>`}</dd>
     </dl>
     <div class="email-body">${preview.text}</div>
-    <p class="muted small">Sent as plain text with a simple HTML version.</p>`;
+    <p class="muted small">Sent as plain text with a simple HTML version.</p>
+    <div class="actions">
+      <button class="btn btn-sm" data-action="test-send" data-id="${preview.leadId}" title="Sends this exact email (with the resume) to your own GMAIL_USER, so you can see it in Gmail. Nothing changes for this lead.">Send me a test</button>
+    </div>`;
 }
 
 function errorDrawer(message) {
@@ -333,6 +336,13 @@ export async function render(root, params) {
         }
         document.getElementById('drawer').onclick = (e) => {
           if (e.target.closest('[data-action="close"]')) closeDrawer();
+          const test = e.target.closest('[data-action="test-send"]');
+          if (test) {
+            withBusy(test, async () => {
+              const { to } = await api.testSend(test.dataset.id);
+              toast(`Test email sent to ${to}. Check your inbox.`, 'success');
+            });
+          }
         };
       }
     });

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { z } from 'zod';
+import { UserError } from '../utils/errors.js';
 
 // Real environment variables always win over .env (loadEnvFile never overrides).
 if (existsSync('.env')) process.loadEnvFile('.env');
@@ -39,6 +40,9 @@ const envSchema = z
     GITHUB_PROFILE_URL: z.preprocess(blankToUndefined, z.url().optional()),
 
     DAILY_LIMIT: intWithDefault(25).pipe(z.number().min(1)),
+    /** Days without a reply before follow-up 1, and between follow-up 1 and 2. */
+    FOLLOWUP_1_DAYS: intWithDefault(4).pipe(z.number().min(1)),
+    FOLLOWUP_2_DAYS: intWithDefault(7).pipe(z.number().min(1)),
     MIN_DELAY_SEC: intWithDefault(120).pipe(z.number().min(0)),
     MAX_DELAY_SEC: intWithDefault(300).pipe(z.number().min(0)),
     DRY_RUN: boolWithDefault(true),
@@ -101,7 +105,7 @@ export function requireMailConfig(): MailConfig {
     (key) => !env[key],
   );
   if (missing.length > 0) {
-    throw new Error(`Missing mail configuration in .env: ${missing.join(', ')}`);
+    throw new UserError(`Missing mail configuration in .env: ${missing.join(', ')}`);
   }
   return {
     user: env.GMAIL_USER!,

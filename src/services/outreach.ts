@@ -1,0 +1,445 @@
+import { env, requireMailConfig } from '../config/env.js';
+import { BOUNCE_GUARD } from '../config/sending.js';
+import { prisma, type EmailType, type Lead, type LeadStatus, type Prisma } from '../db/client.js';
+import { randomDelayMs, sleep } from '../utils/delay.js';
+import { mailDeliverability } from '../utils/dns.js';
+import { errorMessage, UserError } from '../utils/errors.js';
+import { createLogger } from '../utils/logger.js';
+import { addDays, startOfDay } from '../utils/time.js';
+import { composeEmail, EMAIL_COMPANY_SELECT, resumeFile, sendingSetupIssues } from './composer.js';
+import { isFreeEmail } from './emailExtractor.js';
+import { AWAITING_REPLY, checkInbox, type InboxSummary } from './inbox.js';
+import {
+  createDryRunMailer,
+  createGmailMailer,
+  MailAccountError,
+  newMessageId,
+  RecipientRejectedError,
+  type Mailer,
+  type OutgoingEmail,
+} from './mailer.js';
+import type { TemplateName } from './template.js';
+
+const log = createLogger('outreach');
+
+/** We're talking to the company through one of its contacts: the others wait (one conversation per company). */
+const IN_TOUCH: readonly LeadStatus[] = [...AWAITING_REPLY, 'REPLIED', 'UNSUBSCRIBED'];
+
+const STEPS: Record<EmailType, { template: TemplateName; status: LeadStatus }> = {
+  INITIAL: { template: 'initial', status: 'SENT' },
+  FOLLOWUP_1: { template: 'followup1', status: 'FOLLOWUP_1' },
+  FOLLOWUP_2: { template: 'followup2', status: 'FOLLOWUP_2' },
+};
+
+/** After this many failures in a row (network, Gmail hiccups) a run stops instead of burning through the queue. */
+const MAX_CONSECUTIVE_FAILURES = 3;
+
+export const OUTREACH_LEAD_INCLUDE = {
+  company: { select: { id: true, score: true, ...EMAIL_COMPANY_SELECT } },
+  emailLogs: { select: { type: true, messageId: true, subject: true, sentAt: true }, orderBy: { sentAt: 'asc' } },
+} satisfies Prisma.LeadInclude;
+
+export type OutreachLead = Prisma.LeadGetPayload<{ include: typeof OUTREACH_LEAD_INCLUDE }>;
+
+// ─── Schedule ───────────────────────────────────────────────────────────────
+
+/** When the lead's next follow-up is due, or null when its sequence is over. */
+export function nextFollowupAt(lead: Pick<Lead, 'status' | 'lastContactedAt'>): Date | null {
+  if (!lead.lastContactedAt) return null;
+  if (lead.status === 'SENT') return addDays(lead.lastContactedAt, env.FOLLOWUP_1_DAYS);
+  if (lead.status === 'FOLLOWUP_1') return addDays(lead.lastContactedAt, env.FOLLOWUP_2_DAYS);
+  return null;
+}
+
+/** The follow-up a lead is due for at `now`, if any. */
+export function followupDue(lead: Pick<Lead, 'status' | 'lastContactedAt'>, now = new Date()): EmailType | null {
+  const due = nextFollowupAt(lead);
+  if (!due || due > now) return null;
+  return lead.status === 'SENT' ? 'FOLLOWUP_1' : 'FOLLOWUP_2';
+}
+
+/** Emails sent today (first emails and follow-ups), in TIMEZONE. */
+export function sentToday(now = new Date()): Promise<number> {
+  return prisma.emailLog.count({ where: { sentAt: { gte: startOfDay(now, env.TIMEZONE) } } });
+}
+
+/** Why sending should pause because of bounces, or null when the bounce rate is fine. */
+export async function bounceRateProblem(now = new Date()): Promise<string | null> {
+  const since = addDays(now, -BOUNCE_GUARD.days);
+  const recent = { emailLogs: { some: { type: 'INITIAL' as const, sentAt: { gte: since } } } };
+  const [sent, bounced] = await Promise.all([
+    prisma.lead.count({ where: recent }),
+    prisma.lead.count({ where: { ...recent, status: 'BOUNCED' } }),
+  ]);
+  if (bounced < BOUNCE_GUARD.minBounces || bounced / sent <= BOUNCE_GUARD.maxRate) return null;
+  return (
+    `${bounced} of the ${sent} first emails of the last ${BOUNCE_GUARD.days} days bounced (over ${Math.round(BOUNCE_GUARD.maxRate * 100)}%). ` +
+    'Sending is paused to protect your Gmail account: look at the bounced addresses on the Outreach page, and reject doubtful contacts (guessed or generic ones) before sending more.'
+  );
+}
+
+// ─── Queues ─────────────────────────────────────────────────────────────────
+
+/** Leads whose next follow-up is due, the longest-waiting first. */
+export async function dueFollowups(now = new Date()): Promise<OutreachLead[]> {
+  return prisma.lead.findMany({
+    where: {
+      OR: [
+        { status: 'SENT', lastContactedAt: { lte: addDays(now, -env.FOLLOWUP_1_DAYS) } },
+        { status: 'FOLLOWUP_1', lastContactedAt: { lte: addDays(now, -env.FOLLOWUP_2_DAYS) } },
+      ],
+    },
+    orderBy: { lastContactedAt: 'asc' },
+    include: OUTREACH_LEAD_INCLUDE,
+  });
+}
+
+/**
+ * Approved leads to email, best company first, one per company: the best contact of each company
+ * we aren't already talking to. `waiting` counts the other approved contacts held back.
+ */
+export async function initialQueue(): Promise<{ queue: OutreachLead[]; waiting: number }> {
+  const ready = await prisma.lead.findMany({
+    where: { status: 'READY' },
+    orderBy: [{ company: { score: 'desc' } }, { companyId: 'asc' }, { confidence: 'asc' }, { id: 'asc' }],
+    include: OUTREACH_LEAD_INCLUDE,
+  });
+  const companyIds = [...new Set(ready.map((l) => l.companyId).filter((id): id is number => id !== null))];
+  const inTouch = new Set(
+    (await prisma.lead.findMany({ where: { companyId: { in: companyIds }, status: { in: [...IN_TOUCH] } }, select: { companyId: true } })).map(
+      (l) => l.companyId,
+    ),
+  );
+  const picked = new Set<number>();
+  const queue: OutreachLead[] = [];
+  let waiting = 0;
+  for (const lead of ready) {
+    if (lead.companyId !== null && (inTouch.has(lead.companyId) || picked.has(lead.companyId))) {
+      waiting++;
+      continue;
+    }
+    if (lead.companyId !== null) picked.add(lead.companyId);
+    queue.push(lead);
+  }
+  return { queue, waiting };
+}
+
+// ─── Sending one email ──────────────────────────────────────────────────────
+
+export type SendOutcome =
+  | { status: 'sent'; lead: OutreachLead; type: EmailType; subject: string }
+  | { status: 'bounced'; lead: OutreachLead; type: EmailType; reason: string }
+  | { status: 'skipped'; lead: OutreachLead; type: EmailType; reason: string }
+  | { status: 'failed'; lead: OutreachLead; type: EmailType; reason: string };
+
+/** Subject, threading and attachment of the email of this step. */
+export function buildEmail(lead: OutreachLead, type: EmailType, rendered: { subject: string | null; text: string; html: string }, messageId: string): OutgoingEmail {
+  const initial = lead.emailLogs.find((l) => l.type === 'INITIAL');
+  const subject = type === 'INITIAL' ? (rendered.subject ?? '') : `Re: ${initial?.subject ?? lead.subject ?? ''}`.trim();
+  return {
+    to: { email: lead.email, name: lead.name },
+    subject,
+    text: rendered.text,
+    html: rendered.html,
+    messageId,
+    // Follow-ups answer the last email and reference the whole thread, so they stay in one conversation.
+    inReplyTo: type === 'INITIAL' ? null : (lead.lastMessageId ?? initial?.messageId ?? null),
+    references: type === 'INITIAL' ? [] : lead.emailLogs.map((l) => l.messageId),
+    attachment: type === 'INITIAL' ? resumeFile() : null,
+  };
+}
+
+async function markBounced(leadId: number, reason: string): Promise<void> {
+  await prisma.$transaction([
+    prisma.lead.update({ where: { id: leadId }, data: { status: 'BOUNCED' } }),
+    prisma.inboxEvent.create({
+      data: {
+        leadId,
+        type: 'BOUNCE',
+        messageId: `<not-sent-${leadId}-${Date.now()}@cold-email>`,
+        fromEmail: 'before sending',
+        snippet: reason.slice(0, 500),
+        receivedAt: new Date(),
+      },
+    }),
+  ]);
+}
+
+const isUniqueViolation = (error: unknown) => (error as { code?: string }).code === 'P2002';
+
+/**
+ * Sends one step of a lead's sequence. The EmailLog row is written before the email goes out (and
+ * removed if sending fails), so a crash can't lead to the same email twice. Dry runs change nothing.
+ */
+export async function sendStep(lead: OutreachLead, type: EmailType, mailer: Mailer, fromAddress: string): Promise<SendOutcome> {
+  const step = STEPS[type];
+  let rendered;
+  try {
+    rendered = await composeEmail(step.template, { lead, company: lead.company });
+  } catch (error) {
+    return { status: 'failed', lead, type, reason: errorMessage(error) };
+  }
+
+  const domain = lead.email.slice(lead.email.indexOf('@') + 1);
+  if (!isFreeEmail(lead.email) && (await mailDeliverability(domain)) === 'no') {
+    const reason = `${domain} can't receive email (the domain has no mail server or doesn't exist)`;
+    if (!mailer.dryRun) await markBounced(lead.id, reason);
+    return { status: 'bounced', lead, type, reason };
+  }
+
+  const email = buildEmail(lead, type, rendered, newMessageId(fromAddress));
+  if (mailer.dryRun) {
+    await mailer.send(email);
+    return { status: 'sent', lead, type, subject: email.subject };
+  }
+
+  let logId: number;
+  try {
+    logId = (await prisma.emailLog.create({ data: { leadId: lead.id, type, subject: email.subject, body: email.text, messageId: email.messageId } })).id;
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    return { status: 'skipped', lead, type, reason: `the ${type === 'INITIAL' ? 'first email' : type.toLowerCase().replace('_', ' ')} was already sent` };
+  }
+
+  try {
+    await mailer.send(email);
+  } catch (error) {
+    await prisma.emailLog.delete({ where: { id: logId } });
+    if (error instanceof RecipientRejectedError) {
+      await markBounced(lead.id, error.message);
+      return { status: 'bounced', lead, type, reason: error.message };
+    }
+    throw error;
+  }
+
+  await prisma.lead.update({
+    where: { id: lead.id },
+    data: {
+      status: step.status,
+      lastMessageId: email.messageId,
+      lastContactedAt: new Date(),
+      ...(type === 'INITIAL' ? { messageId: email.messageId, subject: email.subject } : {}),
+    },
+  });
+  return { status: 'sent', lead, type, subject: email.subject };
+}
+
+// ─── A sending run ──────────────────────────────────────────────────────────
+
+export interface OutreachOptions {
+  /** At most this many emails this run (the daily limit applies anyway). */
+  limit?: number;
+  /** Send due follow-ups (default true). */
+  followups?: boolean;
+  /** Send first emails to approved leads (default true). */
+  initial?: boolean;
+  /** Write to logs/dry-run.log instead of sending (default DRY_RUN from .env). */
+  dryRun?: boolean;
+  /** Send even though many recent emails bounced. */
+  ignoreBounceRate?: boolean;
+  signal?: AbortSignal;
+  onProgress?: (event: OutreachEvent) => void;
+}
+
+export type OutreachEvent =
+  | { type: 'inbox'; summary: InboxSummary }
+  | { type: 'inbox-failed'; reason: string }
+  | { type: 'plan'; dryRun: boolean; followups: number; initial: number; waiting: number; leftToday: number; total: number }
+  | { type: 'email'; done: number; total: number; outcome: SendOutcome }
+  | { type: 'waiting'; ms: number }
+  | { type: 'stopped'; reason: string };
+
+export interface OutreachSummary {
+  dryRun: boolean;
+  sent: number;
+  followupsSent: number;
+  bounced: number;
+  failed: number;
+  skipped: number;
+  /** Approved contacts held back because their company already has a conversation going. */
+  waiting: number;
+  sentToday: number;
+  dailyLimit: number;
+  inbox: InboxSummary | null;
+  stoppedBecause: string | null;
+  durationSec: number;
+}
+
+/**
+ * The daily routine: check the inbox (replies and bounces stop sequences), send due follow-ups, then
+ * first emails to approved leads, within DAILY_LIMIT and with a random pause between emails.
+ */
+export async function runOutreach(options: OutreachOptions = {}): Promise<OutreachSummary> {
+  const started = Date.now();
+  const dryRun = options.dryRun ?? env.DRY_RUN;
+  const emit = options.onProgress ?? (() => undefined);
+  const summary: OutreachSummary = {
+    dryRun,
+    sent: 0,
+    followupsSent: 0,
+    bounced: 0,
+    failed: 0,
+    skipped: 0,
+    waiting: 0,
+    sentToday: 0,
+    dailyLimit: env.DAILY_LIMIT,
+    inbox: null,
+    stoppedBecause: null,
+    durationSec: 0,
+  };
+  const stop = (reason: string) => {
+    summary.stoppedBecause = reason;
+    emit({ type: 'stopped', reason });
+    log.warn(reason);
+  };
+  const finish = async () => {
+    summary.sentToday = await sentToday();
+    summary.durationSec = Math.round((Date.now() - started) / 1000);
+    return summary;
+  };
+
+  if (!dryRun) {
+    const issues = await sendingSetupIssues();
+    if (issues.length > 0) throw new UserError(`Fix these in .env before sending for real (or keep DRY_RUN=true):\n  - ${issues.join('\n  - ')}`);
+  }
+
+  // Replies and bounces first: nobody who answered gets a follow-up. Without that check, no follow-ups.
+  let inboxChecked = false;
+  if (!dryRun) {
+    try {
+      summary.inbox = await checkInbox({ signal: options.signal });
+      inboxChecked = true;
+      emit({ type: 'inbox', summary: summary.inbox });
+    } catch (error) {
+      emit({ type: 'inbox-failed', reason: errorMessage(error) });
+      log.warn(`Inbox check failed, so no follow-ups this run: ${errorMessage(error)}`);
+    }
+  }
+
+  const bounceProblem = await bounceRateProblem();
+  if (bounceProblem && !options.ignoreBounceRate && !dryRun) {
+    stop(bounceProblem);
+    return finish();
+  }
+
+  const leftToday = Math.max(0, env.DAILY_LIMIT - (await sentToday()));
+  const budget = Math.min(leftToday, options.limit ?? Number.POSITIVE_INFINITY);
+  const followups = options.followups !== false && (inboxChecked || dryRun) ? await dueFollowups() : [];
+  const { queue, waiting } = options.initial !== false ? await initialQueue() : { queue: [], waiting: 0 };
+  summary.waiting = waiting;
+  const plan: Array<[OutreachLead, EmailType]> = [
+    ...followups.map((lead): [OutreachLead, EmailType] => [lead, followupDue(lead) ?? 'FOLLOWUP_1']),
+    ...queue.map((lead): [OutreachLead, EmailType] => [lead, 'INITIAL']),
+  ].slice(0, budget);
+  emit({ type: 'plan', dryRun, followups: followups.length, initial: queue.length, waiting, leftToday, total: plan.length });
+  if (budget <= 0) {
+    stop(`The daily limit is reached (DAILY_LIMIT=${env.DAILY_LIMIT}). The rest goes out tomorrow.`);
+    return finish();
+  }
+  if (plan.length === 0) return finish();
+
+  const config = dryRun ? null : requireMailConfig();
+  const fromAddress = config?.user ?? env.GMAIL_USER ?? 'you@gmail.com';
+  const mailer = config ? createGmailMailer(config) : createDryRunMailer(`${env.SENDER_NAME ?? 'You'} <${fromAddress}>`);
+  let consecutiveFailures = 0;
+  try {
+    for (const [index, [lead, type]] of plan.entries()) {
+      if (options.signal?.aborted) break;
+      if (!dryRun && (await sentToday()) >= env.DAILY_LIMIT) {
+        stop(`The daily limit is reached (DAILY_LIMIT=${env.DAILY_LIMIT}).`);
+        break;
+      }
+      let outcome: SendOutcome;
+      try {
+        outcome = await sendStep(lead, type, mailer, fromAddress);
+      } catch (error) {
+        if (error instanceof MailAccountError) {
+          stop(error.message);
+          break;
+        }
+        outcome = { status: 'failed', lead, type, reason: errorMessage(error) };
+      }
+      if (outcome.status === 'sent') {
+        summary.sent++;
+        if (type !== 'INITIAL') summary.followupsSent++;
+      }
+      if (outcome.status === 'bounced') summary.bounced++;
+      if (outcome.status === 'skipped') summary.skipped++;
+      if (outcome.status === 'failed') summary.failed++;
+      consecutiveFailures = outcome.status === 'failed' ? consecutiveFailures + 1 : 0;
+      emit({ type: 'email', done: index + 1, total: plan.length, outcome });
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+        stop(`${consecutiveFailures} emails in a row failed (last: ${outcome.status === 'failed' ? outcome.reason : ''}). Stopping.`);
+        break;
+      }
+      // A pause between real emails looks human and keeps Gmail happy; dry runs don't wait.
+      if (!dryRun && outcome.status === 'sent' && index < plan.length - 1) {
+        const ms = randomDelayMs(env.MIN_DELAY_SEC, env.MAX_DELAY_SEC);
+        emit({ type: 'waiting', ms });
+        try {
+          await sleep(ms, options.signal);
+        } catch {
+          break; // cancelled while waiting
+        }
+      }
+    }
+  } finally {
+    mailer.close();
+  }
+  return finish();
+}
+
+// ─── Status ─────────────────────────────────────────────────────────────────
+
+const EXAMPLE_GMAIL_USER = 'you@gmail.com';
+
+/** Everything the Outreach page shows above the lists. */
+export async function outreachStatus() {
+  const [today, setupIssues, queue, followups, byStatus, bounceProblem] = await Promise.all([
+    sentToday(),
+    sendingSetupIssues(),
+    initialQueue(),
+    dueFollowups(),
+    prisma.lead.groupBy({ by: ['status'], _count: true, where: { status: { notIn: ['NEW', 'REJECTED'] } } }),
+    bounceRateProblem(),
+  ]);
+  return {
+    dryRun: env.DRY_RUN,
+    mailConfigured: Boolean(env.GMAIL_USER && env.GMAIL_APP_PASSWORD && env.GMAIL_USER !== EXAMPLE_GMAIL_USER),
+    sender: env.GMAIL_USER ?? null,
+    dailyLimit: env.DAILY_LIMIT,
+    sentToday: today,
+    delaySec: [env.MIN_DELAY_SEC, env.MAX_DELAY_SEC],
+    followupDays: [env.FOLLOWUP_1_DAYS, env.FOLLOWUP_2_DAYS],
+    readyToSend: queue.queue.length,
+    waiting: queue.waiting,
+    followupsDue: followups.length,
+    counts: Object.fromEntries(byStatus.map((row) => [row.status, row._count])) as Partial<Record<LeadStatus, number>>,
+    setupIssues,
+    bounceProblem,
+  };
+}
+
+// ─── Test email ─────────────────────────────────────────────────────────────
+
+/** Sends this lead's first email to yourself (GMAIL_USER), to see it as they would. Changes nothing. */
+export async function sendTestEmail(leadId: number): Promise<{ to: string }> {
+  const config = requireMailConfig();
+  const lead = await prisma.lead.findUnique({ where: { id: leadId }, include: OUTREACH_LEAD_INCLUDE });
+  if (!lead) throw new UserError(`Lead #${leadId} not found`);
+  const rendered = await composeEmail('initial', { lead, company: lead.company });
+  const email = buildEmail(lead, 'INITIAL', rendered, newMessageId(config.user));
+  const mailer = createGmailMailer(config);
+  try {
+    await mailer.send({
+      ...email,
+      to: { email: config.user, name: config.senderName },
+      subject: `[Test] ${email.subject}`,
+      text: `(Test: this is the email ${lead.email} would get.)\n\n${email.text}`,
+      html: `<p style="color:#888">(Test: this is the email ${lead.email} would get.)</p>${email.html}`,
+    });
+  } finally {
+    mailer.close();
+  }
+  return { to: config.user };
+}

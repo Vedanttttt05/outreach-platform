@@ -1,0 +1,123 @@
+import { parseArgs } from 'node:util';
+import { env } from '../config/env.js';
+import { runOutreach, type OutreachEvent, type OutreachOptions, type SendOutcome } from '../services/outreach.js';
+import { errorMessage, UserError } from '../utils/errors.js';
+import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
+import { createLogger } from '../utils/logger.js';
+import { renderTable } from '../utils/table.js';
+import { formatDuration } from '../utils/time.js';
+
+const log = createLogger('send');
+
+const STEP_NAMES = { INITIAL: 'first email', FOLLOWUP_1: 'follow-up 1', FOLLOWUP_2: 'follow-up 2' } as const;
+
+/** One line per event, for the terminal and the UI's job log. */
+export function describeOutreachEvent(event: OutreachEvent): { message: string; level: 'info' | 'warn' | 'error' } | null {
+  switch (event.type) {
+    case 'inbox': {
+      const s = event.summary;
+      return {
+        message: `Inbox (${s.mailbox || 'nothing to check'}): ${s.replies} replies, ${s.optOuts} opt-outs, ${s.bounces} bounces, ${s.autoReplies} automatic replies`,
+        level: 'info',
+      };
+    }
+    case 'inbox-failed':
+      return { message: `Couldn't check the inbox, so no follow-ups this time: ${event.reason}`, level: 'warn' };
+    case 'plan':
+      return {
+        message:
+          `${event.dryRun ? 'DRY RUN (writing to logs/dry-run.log, nothing is sent). ' : ''}` +
+          `${event.followups} follow-ups due, ${event.initial} first emails ready` +
+          `${event.waiting ? ` (${event.waiting} more wait: their company already has a conversation going)` : ''}. ` +
+          `Sending ${event.total} now (${event.leftToday} of DAILY_LIMIT left today).`,
+        level: 'info',
+      };
+    case 'email':
+      return outcomeLine(event.outcome, event.done, event.total);
+    case 'waiting':
+      return { message: `Waiting ${formatDuration(event.ms)} before the next email...`, level: 'info' };
+    case 'stopped':
+      return { message: `Stopped: ${event.reason}`, level: 'warn' };
+  }
+}
+
+function outcomeLine(outcome: SendOutcome, done: number, total: number): { message: string; level: 'info' | 'warn' | 'error' } {
+  const who = `${outcome.lead.email}${outcome.lead.company ? ` (${outcome.lead.company.name})` : ''}`;
+  const step = STEP_NAMES[outcome.type];
+  const prefix = `[${done}/${total}]`;
+  if (outcome.status === 'sent') return { message: `${prefix} Sent ${step} to ${who}: ${outcome.subject}`, level: 'info' };
+  if (outcome.status === 'bounced') return { message: `${prefix} Bounced, ${who}: ${outcome.reason}`, level: 'warn' };
+  if (outcome.status === 'skipped') return { message: `${prefix} Skipped ${who}: ${outcome.reason}`, level: 'warn' };
+  return { message: `${prefix} Failed ${step} to ${who}: ${outcome.reason}`, level: 'error' };
+}
+
+// ─── CLI ────────────────────────────────────────────────────────────────────
+
+const USAGE = `Usage:
+  npm run send                         check the inbox, send due follow-ups, then first emails to approved leads
+  npm run send -- --limit 5            at most 5 emails this run (DAILY_LIMIT=${env.DAILY_LIMIT} applies anyway)
+  npm run send -- --dry-run            write the emails to logs/dry-run.log instead (also when DRY_RUN=true)
+  npm run followup                     only the inbox check and due follow-ups
+  npm run send -- --ignore-bounce-rate send even though many recent emails bounced
+
+DRY_RUN is ${env.DRY_RUN ? 'on: nothing is sent until you set DRY_RUN=false in .env' : 'off: emails really go out'}.`;
+
+function parseCli(): OutreachOptions | null {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      options: {
+        limit: { type: 'string' },
+        'dry-run': { type: 'boolean' },
+        'followups-only': { type: 'boolean' },
+        'ignore-bounce-rate': { type: 'boolean' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    });
+  } catch (error) {
+    throw new UserError(`${errorMessage(error)}\n\n${USAGE}`);
+  }
+  const { values } = parsed;
+  if (values.help) return null;
+  const limit = values.limit === undefined ? undefined : Number(values.limit);
+  if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) throw new UserError(`--limit must be a positive whole number (got "${values.limit}").`);
+  return {
+    limit,
+    dryRun: values['dry-run'] ? true : undefined,
+    initial: !values['followups-only'],
+    ignoreBounceRate: values['ignore-bounce-rate'],
+  };
+}
+
+if (isMainModule(import.meta.url)) {
+  runMain(async () => {
+    const options = parseCli();
+    if (!options) {
+      console.log(USAGE);
+      return;
+    }
+    const summary = await runOutreach({
+      ...options,
+      signal: shutdownSignal,
+      onProgress: (event) => {
+        const line = describeOutreachEvent(event);
+        if (line) log[line.level](line.message);
+      },
+    });
+    console.log(
+      `\n${renderTable([
+        {
+          mode: summary.dryRun ? 'dry run' : 'live',
+          sent: summary.sent,
+          followups: summary.followupsSent,
+          bounced: summary.bounced,
+          failed: summary.failed,
+          waiting: summary.waiting,
+          today: `${summary.sentToday}/${summary.dailyLimit}`,
+          seconds: summary.durationSec,
+        },
+      ])}`,
+    );
+    if (summary.dryRun && summary.sent > 0) log.info('Read them in logs/dry-run.log. Set DRY_RUN=false in .env to send for real.');
+  });
+}

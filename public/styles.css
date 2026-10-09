@@ -952,3 +952,24 @@ th.num {
   align-items: center;
   gap: 8px;
 }
+
+/* ─── Outreach ───────────────────────────────────────────────────────────── */
+
+.activity {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.activity li {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+
+.activity li:last-child {
+  border-bottom: none;
+}

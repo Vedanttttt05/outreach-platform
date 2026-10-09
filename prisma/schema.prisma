@@ -57,6 +57,17 @@ enum EmailType {
   FOLLOWUP_2
 }
 
+/// What an incoming message about a lead was.
+enum InboxEventType {
+  REPLY
+  /// Out-of-office and other automatic answers: recorded, but the sequence continues.
+  AUTO_REPLY
+  /// A delivery failure report, or an address rejected before sending.
+  BOUNCE
+  /// A reply asking not to be emailed again.
+  OPT_OUT
+}
+
 /// Who wrote a lead's opening line.
 enum LineSource {
   /// The local Ollama model.
@@ -171,8 +182,9 @@ model Lead {
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
 
-  company   Company?   @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  emailLogs EmailLog[]
+  company     Company?     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  emailLogs   EmailLog[]
+  inboxEvents InboxEvent[]
 
   @@index([status])
   @@index([companyId])
@@ -192,6 +204,26 @@ model EmailLog {
 
   @@unique([leadId, type])
   @@index([sentAt])
+}
+
+/// A message from your inbox about a lead (reply, out-of-office, bounce). One row per message.
+model InboxEvent {
+  id         Int            @id @default(autoincrement())
+  leadId     Int
+  type       InboxEventType
+  /// Message-ID of the incoming message (re-checking the inbox never records it twice).
+  messageId  String         @unique
+  fromEmail  String
+  subject    String?
+  /// The start of the reply without the quoted email, or why delivery failed.
+  snippet    String?
+  receivedAt DateTime
+  createdAt  DateTime       @default(now())
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Restrict)
+
+  @@index([leadId])
+  @@index([receivedAt])
 }
 
 /// Monthly call counter for free-tier quotas (e.g. Hunter).

@@ -4,7 +4,7 @@ import { env } from '../config/env.js';
 import { BUSINESS_WORDS_REGEX } from '../config/keywords.js';
 import type { Company, Lead, Prisma } from '../db/client.js';
 import { shortCompanyName } from '../utils/normalize.js';
-import { isRoleWord } from './emailExtractor.js';
+import { isMailboxWithSuffix, isRoleWord } from './emailExtractor.js';
 import { topServiceOrTech } from './personalizer.js';
 import { loadProjects, pickProject, projectLine, PROJECTS_FILE, type Project, type ProjectCompany, type ProjectMatch } from './projects.js';
 import { loadTemplate, renderTemplate, type RenderedTemplate, type Template, type TemplateName } from './template.js';
@@ -24,7 +24,7 @@ const EXAMPLE_GMAIL_USER = 'you@gmail.com';
 export function firstNameFor(name: string | null | undefined): string | null {
   const first = name?.trim().split(/\s+/)[0]?.replace(/[^\p{L}'-]/gu, '');
   if (!first || first.length < 2) return null;
-  if (isRoleWord(first) || BUSINESS_WORDS_REGEX.test(first)) return null;
+  if (isRoleWord(first) || BUSINESS_WORDS_REGEX.test(first) || isMailboxWithSuffix(first.toLowerCase())) return null;
   return first.charAt(0).toUpperCase() + first.slice(1);
 }
 

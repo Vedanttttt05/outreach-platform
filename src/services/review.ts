@@ -140,6 +140,7 @@ export async function autoApprove(): Promise<number> {
 }
 
 export interface EmailPreview {
+  leadId: number;
   to: string;
   subject: string;
   text: string;
@@ -156,6 +157,7 @@ export async function previewEmail(id: number): Promise<EmailPreview> {
   if (!lead) throw new UserError(`Lead #${id} not found`);
   const email = await composeEmail('initial', { lead, company: lead.company });
   return {
+    leadId: lead.id,
     to: lead.name ? `${lead.name} <${lead.email}>` : lead.email,
     subject: email.subject ?? '',
     text: email.text,

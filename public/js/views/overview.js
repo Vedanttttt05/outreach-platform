@@ -75,8 +75,12 @@ export async function render(root) {
             <a class="btn ${data.review.toReview > 0 ? 'btn-primary' : ''}" href="#/review">Review</a>
           </div>
           <div class="step">
-            <div><div class="title">5. Send</div><div class="muted small">Sending, follow-ups and reply tracking come in the next phase. ${config.dryRun ? 'DRY_RUN is on.' : ''}</div></div>
-            <a class="btn" href="#/review?view=ready">Approved</a>
+            <div><div class="title">5. Send and follow up</div><div class="muted small">${fmt.number(data.review.ready)} approved. Emails go out one at a time within the daily limit; a reply or bounce stops the follow-ups.${config.dryRun ? ' DRY_RUN is on, so nothing is sent yet.' : ''}</div></div>
+            <a class="btn ${data.review.ready > 0 ? 'btn-primary' : ''}" href="#/outreach">Outreach</a>
+          </div>
+          <div class="step">
+            <div><div class="title">6. LinkedIn</div><div class="muted small">For companies without a good email, or as a second channel: their page, people from their site, and HR/founder searches.</div></div>
+            <a class="btn" href="#/linkedin">LinkedIn</a>
           </div>
         </div>
       </div>
