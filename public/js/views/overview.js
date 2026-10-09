@@ -66,7 +66,7 @@ export async function render(root) {
             </div>
           </div>
           <div class="step">
-            <div><div class="title">3. Score companies</div><div class="muted small">${pending > 0 ? `${fmt.number(pending)} not scored yet. 32 sites are read at a time, at most one page a second per site; the AI check and opening lines follow as their own jobs.` : 'Everything found so far is scored.'}</div></div>
+            <div><div class="title">3. Score companies</div><div class="muted small">${pending > 0 ? `${fmt.number(pending)} not scored yet. 24 sites are read at a time, at most one page a second per site; the AI check and opening lines follow as their own jobs.` : 'Everything found so far is scored.'}</div></div>
             <div class="actions">
               ${totals.unreachable ? html`<button class="btn" data-action="retry-unreachable" title="Read again the sites whose homepage timed out or refused the connection">Retry ${fmt.number(totals.unreachable)} unreachable</button>` : ''}
               <button class="btn" data-action="score-sample" ${pending === 0 ? 'disabled' : ''}>Score 100</button>

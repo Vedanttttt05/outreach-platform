@@ -223,6 +223,7 @@ npm run enrich -- --force               # re-score everything (e.g. after editin
 npm run enrich -- --min-score 5         # re-score only companies that scored 5+ (quick after a rule change)
 npm run enrich -- --recalculate         # apply changed SCORE_POINTS / MIN_SCORE in seconds, no sites re-read
 npm run enrich -- --min-fit 3           # re-read companies that fit (e.g. to collect their LinkedIn links)
+npm run enrich -- --retry-unreachable   # read again sites that timed out or dropped the connection last time
 npm run fitcheck                        # AI check of companies scored before Ollama was running
 ```
 
@@ -233,8 +234,9 @@ For each company, enrichment:
    accepted only if it returns HTTP 200 and the page names the company.
 2. **Reads the site politely:** the homepage plus up to 6 useful pages (careers, services,
    technologies, about, team, contact). It respects robots.txt, waits at least 1 s between requests
-   to the same site, uses a 10 s timeout and a descriptive User-Agent, and falls back to http:// when a
-   site's HTTPS is broken. 32 different sites are read in parallel. The AI check runs afterwards, as its
+   to the same site, gives the homepage 15 s and other pages 10 s, uses a descriptive User-Agent, and
+   falls back to http:// when a site's HTTPS is broken. 24 different sites are read in parallel;
+   homepages that time out get a second try at the end of the run, 6 at a time. The AI check runs afterwards, as its
    own pass (`npm run enrich` runs it at the end; in the UI it's a queued job), so crawling never waits
    for the GPU.
 3. **Collects contacts** from mailto links, page text (including "name [at] domain [dot] com"),
