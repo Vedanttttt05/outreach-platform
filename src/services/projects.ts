@@ -11,7 +11,7 @@ const blankToUndefined = (value: unknown) => (typeof value === 'string' && value
 
 const projectSchema = z.object({
   name: z.string().trim().min(1),
-  /** What you built, as it should read in the email: "during an internship I built ...". */
+  /** What you built, as a sentence in the email (no full stop): "During an internship I built ...". */
   pitch: z.string().trim().min(10).transform((s) => s.replace(/[\s.]+$/, '')),
   /** Technologies used; matched against the company's stack ("Node.js", "PostgreSQL"). */
   tech: z.array(z.string().trim().min(1)).default([]),
@@ -94,23 +94,16 @@ export function pickProject(projects: readonly Project[], company: ProjectCompan
 const joinList = (items: readonly string[]) =>
   items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 
-/** "During an internship I built" -> "during an internship I built"; "I built", "REST APIs", "PostgreSQL" stay. */
-function lowerFirst(text: string): string {
-  const firstWord = text.split(/\s/)[0] ?? '';
-  if (firstWord === 'I' || /^[A-Z0-9]{2,}/.test(firstWord) || /[a-z][A-Z]/.test(firstWord)) return text;
-  return text.charAt(0).toLowerCase() + text.slice(1);
-}
-
 const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** The {{projectLine}} sentence: why this project, what it is, and its link. */
+/** The {{projectLine}} sentences: why this project, what it is, and its link. */
 export function projectLine(match: ProjectMatch): string {
   const { project, sharedTech, topics } = match;
-  const pitch = `${lowerFirst(project.pitch)}${project.url ? ` (${project.url})` : ''}`;
+  const pitch = `${upperFirst(project.pitch)}${project.url ? ` (${project.url})` : ''}`;
   const fill = (pattern: string, values: Record<string, string>) =>
     pattern.replace(/\{\{(\w+)\}\}/g, (_m, key: string) => values[key] ?? '');
   if (sharedTech.length > 0) return fill(PROJECT_LINE.sharedTech, { tech: joinList(sharedTech.slice(0, 2)), pitch });
   if (topics.length > 0) return fill(PROJECT_LINE.topic, { topic: topics[0]!, pitch });
   if (project.tech.length > 0) return fill(PROJECT_LINE.projectTech, { tech: joinList(project.tech.slice(0, 3)), pitch });
-  return `${upperFirst(pitch)}.`;
+  return `${pitch}.`;
 }

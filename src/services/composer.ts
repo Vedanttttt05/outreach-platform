@@ -53,6 +53,13 @@ const projectFacts = (company: EmailParts['company']): ProjectCompany => ({
 export const projectFor = (company: EmailParts['company'], projects: readonly Project[]): ProjectMatch =>
   pickProject(projects, projectFacts(company));
 
+/** The values about you that every template can use. */
+const senderValues = () => ({
+  senderName: env.SENDER_NAME ?? null,
+  senderFirstName: env.SENDER_NAME?.trim().split(/\s+/)[0] ?? null,
+  githubUrl: env.GITHUB_PROFILE_URL ?? null,
+});
+
 /** Every value a template can use. {{projectLine}} needs your projects (templates/projects.json). */
 export function templateValues({ lead, company }: EmailParts, projects: readonly Project[] | null = null): Record<string, string | null> {
   return {
@@ -60,8 +67,7 @@ export function templateValues({ lead, company }: EmailParts, projects: readonly
     company: company ? shortCompanyName(company.name) : null,
     personalizedLine: lead.personalizedLine,
     projectLine: projects ? projectLine(projectFor(company, projects)) : null,
-    senderName: env.SENDER_NAME ?? null,
-    githubUrl: env.GITHUB_PROFILE_URL ?? null,
+    ...senderValues(),
   };
 }
 
@@ -70,6 +76,7 @@ const HINTS: Record<string, string> = {
   personalizedLine: 'run `npm run personalize` or write one when reviewing',
   projectLine: `describe your projects in ${PROJECTS_FILE}`,
   senderName: 'set SENDER_NAME in .env',
+  senderFirstName: 'set SENDER_NAME in .env',
   githubUrl: 'set GITHUB_PROFILE_URL in .env',
 };
 
@@ -83,8 +90,8 @@ export async function composeEmail(type: TemplateName, parts: EmailParts): Promi
   return renderTemplate(template, templateValues(parts, projects), HINTS);
 }
 
-/** LinkedIn's limit for the note on a connection request. */
-export const LINKEDIN_NOTE_LIMIT = 300;
+/** LinkedIn's limit for the note on a connection request from a free account (Premium allows 300). */
+export const LINKEDIN_NOTE_LIMIT = 200;
 
 export type LinkedinNoteCompany = Pick<Company, 'name' | 'domain' | 'description' | 'matchedKeywords' | 'techStack' | 'homepageText'>;
 
@@ -97,8 +104,7 @@ export function linkedinNote(template: Template, company: LinkedinNoteCompany, p
     firstName: firstNameFor(personName) ?? GREETING_FALLBACK,
     company: shortCompanyName(company.name),
     topic: topServiceOrTech(company),
-    senderName: env.SENDER_NAME ?? null,
-    githubUrl: env.GITHUB_PROFILE_URL ?? null,
+    ...senderValues(),
   };
   return renderTemplate(template, values, HINTS).text.replace(/\s*\n\s*/g, ' ');
 }

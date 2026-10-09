@@ -1,14 +1,19 @@
 import { DEV_SERVICE_TERMS } from '../config/keywords.js';
 import {
   BANNED_PATTERNS,
-  FALLBACK_LINE,
   FALLBACK_TOPIC_PRIORITY,
   FALLBACK_TOPIC_WORDING,
+  FALLBACK_WORK,
   GENERIC_LINE_WORDS,
   MAX_LINE_WORDS,
+  MAX_WORK_WORDS,
   MIN_LINE_WORDS,
+  MIN_WORK_WORDS,
+  OPENING_LINE,
   PROMPT_HOMEPAGE_CHARS,
   SYSTEM_PROMPT,
+  WORK_BANNED_PATTERNS,
+  WORK_VERBS,
 } from '../config/personalization.js';
 import type { Company } from '../db/client.js';
 import { errorMessage } from '../utils/errors.js';
@@ -85,6 +90,15 @@ const lineWords = (line: string) =>
     .map((w) => w.replace(/^[("'“‘]+|[)"'”’,;:.?!]+$/g, '').replace(/['’]s$/i, ''))
     .filter(Boolean);
 
+/** The whole word a banned pattern matched ("innovative", not just the pattern's stem "innovati"), or null. */
+function bannedWord(text: string, patterns: readonly RegExp[]): string | null {
+  const banned = patterns.map((p) => text.match(p)).find((m) => m !== null);
+  if (!banned) return null;
+  const start = banned.index! - (text.slice(0, banned.index).match(/[\w'-]*$/)?.[0].length ?? 0);
+  const end = banned.index! + banned[0].length + (text.slice(banned.index! + banned[0].length).match(/^[\w'-]*/)?.[0].length ?? 0);
+  return text.slice(start, end);
+}
+
 /** Rejects lines that break the rules, invent facts, or say nothing specific about the company. */
 export function validateLine(line: string, facts: CompanyFacts): Validation {
   const fail = (reason: string): Validation => ({ ok: false, reason });
@@ -99,13 +113,8 @@ export function validateLine(line: string, facts: CompanyFacts): Validation {
   }
   if (/\p{Extended_Pictographic}/u.test(line)) return fail('has an emoji');
   if (/[.?]\s+[A-Z]/.test(line.slice(0, -1))) return fail('more than one sentence');
-  const banned = BANNED_PATTERNS.map((p) => line.match(p)).find((m) => m !== null);
-  if (banned) {
-    // Report the whole word ("innovative"), not just the pattern's stem ("innovati").
-    const start = banned.index! - (line.slice(0, banned.index).match(/[\w'-]*$/)?.[0].length ?? 0);
-    const end = banned.index! + banned[0].length + (line.slice(banned.index! + banned[0].length).match(/^[\w'-]*/)?.[0].length ?? 0);
-    return fail(`uses "${line.slice(start, end)}"`);
-  }
+  const banned = bannedWord(line, BANNED_PATTERNS);
+  if (banned) return fail(`uses "${banned}"`);
 
   const haystack = factsHaystack(facts);
   const compactHaystack = haystack.replace(/[^a-z0-9]/g, '');
@@ -140,14 +149,61 @@ export function topServiceOrTech(facts: CompanyFacts): string {
   return service.label === 'ERP/CRM development' ? 'ERP and CRM' : service.label.toLowerCase();
 }
 
-/** The spec's rule-based line: "Noticed {{company}} works on {{topServiceOrTech}} projects." */
+/** OPENING_LINE for a company: "I saw that Acme builds ERP software for manufacturers." */
+export function openingLine(facts: Pick<CompanyFacts, 'name'>, work: string): string {
+  return OPENING_LINE.replace('{{company}}', () => shortCompanyName(facts.name)).replace('{{work}}', () => work);
+}
+
+/** The rule-based line: "I saw that Acme works on Django and Flutter projects." */
 export function fallbackLine(facts: CompanyFacts): string {
-  return FALLBACK_LINE.replace('{{company}}', shortCompanyName(facts.name)).replace('{{topServiceOrTech}}', topServiceOrTech(facts));
+  return openingLine(facts, FALLBACK_WORK.replace('{{topServiceOrTech}}', () => topServiceOrTech(facts)));
+}
+
+const WORK_START = new RegExp(`^(?:${WORK_VERBS.map(escapeRegex).join('|')})(?:\\s|$)`);
+/** "helps build X" says nothing "builds X" doesn't. */
+const HELPS_BUILD = /^helps\s+(?:to\s+)?(build|develop|create|make|design)\b/i;
+/** The phrase is about the company: no "you", "we", "they" or "I". */
+const PRONOUN = /\b(?:[Yy]ou|[Yy]our|[Ww]e|[Oo]ur|us|[Tt]hey|[Tt]heir|them|I|my|me)\b/;
+
+/**
+ * The model's answer as the end of OPENING_LINE: wrappers removed (see cleanLine), and an echoed
+ * "I saw that Acme ..." or "The company ..." dropped, since the line adds those itself.
+ */
+export function cleanWork(raw: string, companyName: string): string {
+  let work = cleanLine(raw).replace(/[.?!]+$/, '');
+  work = work.replace(/^(?:i\s+)?(?:saw|noticed)\s+(?:that\s+)?/i, '');
+  for (const name of [companyName, shortCompanyName(companyName)]) {
+    // "Bharat Software" matches "Bharat-Software": any punctuation or spacing between the name's words.
+    const words = name.match(/[\p{L}\p{N}]+/gu) ?? [];
+    if (words.length === 0) continue;
+    const prefix = new RegExp(`^${words.map(escapeRegex).join('[^\\p{L}\\p{N}]*')}(?![\\p{L}\\p{N}])`, 'iu');
+    work = work.replace(prefix, '').trim();
+  }
+  work = work.replace(/^(?:the company|this company|it|they)\s+/i, '');
+  work = work.charAt(0).toLowerCase() + work.slice(1);
+  return work.replace(HELPS_BUILD, (_match, verb: string) => `${verb.toLowerCase()}s`);
+}
+
+/** Rejects a {{work}} phrase that doesn't read like plain speech: brochure words, lists, "we" or "you". */
+export function validateWork(work: string): Validation {
+  const fail = (reason: string): Validation => ({ ok: false, reason });
+  if (!work) return fail('empty answer');
+  if (!WORK_START.test(work)) return fail("doesn't start with builds, makes, develops, runs or helps");
+  const wordCount = work.split(/\s+/).length;
+  if (wordCount > MAX_WORK_WORDS) return fail(`too long (${wordCount} words, max ${MAX_WORK_WORDS})`);
+  if (wordCount < MIN_WORK_WORDS) return fail(`too short (${wordCount} words)`);
+  const banned = bannedWord(work, WORK_BANNED_PATTERNS);
+  if (banned) return fail(`uses "${banned}"`);
+  const pronoun = work.match(PRONOUN);
+  if (pronoun) return fail(`uses "${pronoun[0]}"`);
+  if ((work.match(/,/g) ?? []).length > 1) return fail('lists too many things');
+  return { ok: true };
 }
 
 /**
- * Writes the opening line for one company: asks the local model, validates the answer, retries once
- * with the reason it was rejected, then falls back to the rule-based line.
+ * Writes the opening line for one company: asks the local model what the company builds, checks the
+ * phrase and the whole line, retries once with the reason it was rejected, then falls back to the
+ * rule-based line.
  */
 export async function writeOpeningLine(facts: CompanyFacts, useOllama: boolean): Promise<OpeningLine> {
   const rejected: string[] = [];
@@ -155,16 +211,18 @@ export async function writeOpeningLine(facts: CompanyFacts, useOllama: boolean):
     const basePrompt = buildPrompt(facts);
     let prompt = basePrompt;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      let line: string;
+      let work: string;
       try {
-        line = cleanLine(await generate({ system: SYSTEM_PROMPT, prompt }));
+        work = cleanWork(await generate({ system: SYSTEM_PROMPT, prompt, temperature: 0.2, maxTokens: 60 }), facts.name);
       } catch (error) {
         return { line: fallbackLine(facts), source: 'FALLBACK', rejected, error: errorMessage(error) };
       }
-      const check = validateLine(line, facts);
+      const line = openingLine(facts, work);
+      const workCheck = validateWork(work);
+      const check = workCheck.ok ? validateLine(line, facts) : workCheck;
       if (check.ok) return { line, source: 'OLLAMA', rejected };
-      rejected.push(`${check.reason}: ${line}`);
-      prompt = `${basePrompt}\n\nYour previous answer was rejected (${check.reason}):\n${line}\nWrite a different sentence that follows every rule.`;
+      rejected.push(`${check.reason}: ${work}`);
+      prompt = `${basePrompt}\n\nYour previous answer was rejected (${check.reason}):\n${work}\nWrite a different phrase that follows every rule.`;
     }
   }
   return { line: fallbackLine(facts), source: 'FALLBACK', rejected };

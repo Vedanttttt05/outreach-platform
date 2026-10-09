@@ -66,21 +66,23 @@ describe('pickProject', () => {
 describe('projectLine', () => {
   it('says what you share with the company', () => {
     expect(projectLine(pickProject(projects, company({ techStack: ['Node.js', 'MongoDB', 'PostgreSQL'] })))).toBe(
-      'Like your team, I work with Node.js and PostgreSQL: during an internship I built a backtesting platform that processes 2.2M+ market data records.',
+      'Like your team, I work with Node.js and PostgreSQL. During an internship I built a backtesting platform that processes 2.2M+ market data records.',
     );
   });
 
-  it('mentions a matching topic, keeps "I" capitalised and adds the link', () => {
+  it('mentions a matching topic and adds the link', () => {
     expect(projectLine({ project: djangoApi, sharedTech: [], topics: ['healthcare'] })).toBe(
-      'Relevant to your healthcare work: I built a clinic booking API with Django and PostgreSQL (https://github.com/me/clinic-api).',
+      'I built a clinic booking API with Django and PostgreSQL (https://github.com/me/clinic-api), which is close to your healthcare work.',
     );
   });
 
   it('names your tech when nothing matches', () => {
     expect(projectLine({ project: backtester, sharedTech: [], topics: [] })).toBe(
-      'I work with Node.js, TypeScript and PostgreSQL: during an internship I built a backtesting platform that processes 2.2M+ market data records.',
+      'Most of my work is in Node.js, TypeScript and PostgreSQL. During an internship I built a backtesting platform that processes 2.2M+ market data records.',
     );
     expect(projectLine({ project: { ...backtester, tech: [] }, sharedTech: [], topics: [] })).toMatch(/^During an internship I built/);
+    // A pitch written in lower case still starts its sentence with a capital.
+    expect(projectLine({ project: { ...backtester, pitch: 'built a trading engine', tech: [] }, sharedTech: [], topics: [] })).toBe('Built a trading engine.');
   });
 });
 

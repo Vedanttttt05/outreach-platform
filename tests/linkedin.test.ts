@@ -153,7 +153,7 @@ describe('linkedinNote', () => {
       'Hi Rahul, noticed Acme Infotech works on Django and Node.js projects. Open to a backend intern?',
     );
     expect(linkedinNote(template, company)).toMatch(/^Hi there,/);
-    expect(LINKEDIN_NOTE_LIMIT).toBe(300);
+    expect(LINKEDIN_NOTE_LIMIT).toBe(200);
   });
 
   it('rejects a subject line', () => {

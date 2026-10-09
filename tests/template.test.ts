@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { firstNameFor, LINKEDIN_NOTE_LIMIT, templateValues } from '../src/services/composer.js';
 import { loadTemplate, parseTemplate, renderTemplate, TEMPLATE_NAMES, TemplateError, textToHtml } from '../src/services/template.js';
 
-const values = { firstName: 'Priya', company: 'Acme', personalizedLine: 'Noticed Acme builds fleet software.', senderName: 'Vedant' };
+const values = { firstName: 'Priya', company: 'Acme', personalizedLine: 'I saw that Acme builds fleet software.', senderName: 'Vedant Patil', senderFirstName: 'Vedant' };
 
 describe('parseTemplate', () => {
   it('splits off the subject line, ignoring a BOM, CRLF and blank lines before it', () => {
@@ -23,7 +23,7 @@ describe('renderTemplate', () => {
   it('fills every placeholder, with or without spaces inside the braces', () => {
     const email = renderTemplate(template, values);
     expect(email.subject).toBe('Internship at Acme');
-    expect(email.text).toBe('Hi Priya,\n\nNoticed Acme builds fleet software.\n\nVedant');
+    expect(email.text).toBe('Hi Priya,\n\nI saw that Acme builds fleet software.\n\nVedant Patil');
   });
 
   it('fails loudly on empty values, with a hint on how to fix them', () => {
@@ -59,9 +59,14 @@ describe('shipped templates', () => {
     expect(email.text).not.toMatch(/[{}]/);
     if (name === 'initial') {
       expect(email.subject).toBeTruthy();
-      expect(email.text.split('\n')[2]).toBe(values.personalizedLine); // the personalized line comes first
+      // Who you are, then why this company.
+      expect(email.text.split('\n')[2]).toMatch(/^I'm Vedant, .+ I saw that Acme builds fleet software\.$/);
     }
-    if (name === 'linkedin') expect(email.text.length).toBeLessThanOrEqual(LINKEDIN_NOTE_LIMIT);
+    if (name === 'linkedin') {
+      // A long company name and topic still fit a free account's note.
+      const long = renderTemplate(template, { ...values, firstName: 'Tanveer', company: 'Bluebenz Digitizations', topic: 'Python and MongoDB' });
+      expect(long.text.length).toBeLessThanOrEqual(LINKEDIN_NOTE_LIMIT);
+    }
   });
 });
 

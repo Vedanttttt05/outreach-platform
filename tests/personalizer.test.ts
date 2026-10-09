@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildPrompt,
   cleanLine,
+  cleanWork,
   fallbackLine,
   topServiceOrTech,
   validateLine,
+  validateWork,
   writeOpeningLine,
   type CompanyFacts,
 } from '../src/services/personalizer.js';
@@ -69,11 +71,49 @@ describe('validateLine', () => {
   });
 });
 
+describe('cleanWork', () => {
+  it.each([
+    ['builds fleet management software for transporters.', 'builds fleet management software for transporters'],
+    ['"Builds fleet software"', 'builds fleet software'],
+    // The model repeats the start of the sentence it was asked to finish.
+    ['I saw that Bharat-Software builds fleet software', 'builds fleet software'],
+    ['Bharat-Software builds fleet software', 'builds fleet software'],
+    ['Bharat Software Pvt Ltd builds fleet software', 'builds fleet software'],
+    ['The company makes school ERP software', 'makes school ERP software'],
+    ['helps build fleet software for transporters', 'builds fleet software for transporters'],
+    ['helps transporters track their fleets', 'helps transporters track their fleets'],
+  ])('%s', (raw, expected) => {
+    expect(cleanWork(raw, 'Bharat-Software Pvt. Ltd.')).toBe(expected);
+  });
+});
+
+describe('validateWork', () => {
+  it('accepts a short, plain phrase', () => {
+    expect(validateWork('builds fleet management software for transporters')).toEqual({ ok: true });
+    expect(validateWork('helps transporters manage fleets and invoices')).toEqual({ ok: true });
+  });
+
+  it.each([
+    ['offers fleet management software', /doesn't start with/],
+    ['builds fleet management software for transporters and for packers and movers in every city', /too long/],
+    ['builds software', /too short/],
+    ['builds fleet management solutions for transporters', /uses "solutions"/],
+    ['builds AI-powered fleet software for transporters', /uses "AI-powered"/],
+    ['builds software for various industries', /uses "various"/],
+    ['builds fleet software for transporters like you', /uses "you"/],
+    ['builds fleet, warehouse, school, and transport software', /lists too many things/],
+  ])('rejects %s', (work, reason) => {
+    const result = validateWork(work);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toMatch(reason);
+  });
+});
+
 describe('fallback line', () => {
   it('names the most specific technologies first', () => {
-    expect(fallbackLine(bharat)).toBe('Noticed Bharat-Software works on Laravel and MySQL projects.');
+    expect(fallbackLine(bharat)).toBe('I saw that Bharat-Software works on Laravel and MySQL projects.');
     const shop = { ...bharat, name: 'Acme Infotech Pvt. Ltd.', techStack: ['Backend', 'Full stack', 'Django', 'Flutter'], matchedKeywords: [] };
-    expect(fallbackLine(shop)).toBe('Noticed Acme Infotech works on Django and Flutter projects.');
+    expect(fallbackLine(shop)).toBe('I saw that Acme Infotech works on Django and Flutter projects.');
   });
 
   it('reads generic labels naturally and falls back to a service, then to "software"', () => {
@@ -99,17 +139,31 @@ describe('writeOpeningLine', () => {
   };
   const promptOf = (call: unknown[]) => JSON.parse((call[1] as RequestInit).body as string).prompt as string;
 
-  it('uses a valid model answer', async () => {
-    ollamaReplies('Saw that Bharat Software builds fleet management software with Fastag API integrations.');
-    expect(await writeOpeningLine(bharat, true)).toMatchObject({ source: 'OLLAMA', rejected: [] });
+  it('puts the model\'s phrase into a sentence you would write', async () => {
+    ollamaReplies('builds fleet management software with Fastag API integrations');
+    expect(await writeOpeningLine(bharat, true)).toEqual({
+      line: 'I saw that Bharat-Software builds fleet management software with Fastag API integrations.',
+      source: 'OLLAMA',
+      rejected: [],
+    });
   });
 
   it('retries once, telling the model why its answer was rejected', async () => {
-    const fetchMock = ollamaReplies('Amazing work on your fleet software, team!', 'Noticed Bharat Software builds transport and warehouse management software.');
+    const fetchMock = ollamaReplies(
+      'Bharat Software offers innovative transport solutions for various industries.',
+      'builds transport and warehouse management software',
+    );
     const result = await writeOpeningLine(bharat, true);
-    expect(result.source).toBe('OLLAMA');
+    expect(result).toMatchObject({ source: 'OLLAMA', line: 'I saw that Bharat-Software builds transport and warehouse management software.' });
     expect(result.rejected).toHaveLength(1);
-    expect(promptOf(fetchMock.mock.calls[1]!)).toContain('Your previous answer was rejected (has an exclamation mark)');
+    expect(promptOf(fetchMock.mock.calls[1]!)).toContain("Your previous answer was rejected (doesn't start with builds");
+  });
+
+  it('checks the whole line for made-up facts', async () => {
+    ollamaReplies('builds fleet dashboards with React and AWS', 'builds fleet software with Fastag and Vahan API integrations');
+    const result = await writeOpeningLine(bharat, true);
+    expect(result.rejected[0]).toMatch(/^mentions React, AWS/);
+    expect(result.line).toBe('I saw that Bharat-Software builds fleet software with Fastag and Vahan API integrations.');
   });
 
   it('falls back to the rule-based line after two bad answers or when Ollama is down', async () => {

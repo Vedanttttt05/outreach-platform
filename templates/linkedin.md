@@ -1,1 +1,1 @@
-Hi {{firstName}}, I'm a final-year Computer Engineering student and backend developer (Node.js, TypeScript, PostgreSQL). Noticed {{company}} works on {{topic}} projects. Would you be open to a backend intern? Happy to share my resume. {{githubUrl}}
+Hi {{firstName}}, I'm {{senderFirstName}}, a final-year Computer Engineering student. I saw that {{company}} works on {{topic}} projects. Are you open to a backend intern?

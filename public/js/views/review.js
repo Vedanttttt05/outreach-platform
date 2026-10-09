@@ -41,7 +41,7 @@ function banners(status) {
     ${templateError ? html`<div class="banner banner-error"><div><strong>templates/initial.md can't be used:</strong> ${templateError}</div></div>` : ''}
     ${ollama.problem
       ? html`<div class="banner banner-warn"><div>
-          <strong>Opening lines will be rule-based</strong> ("Noticed X works on Y projects."), which is fine but generic.
+          <strong>Opening lines will be rule-based</strong> ("I saw that X works on Y projects."), which is fine but generic.
           <div class="small">${ollama.problem}. Then use “Rewrite rule-based lines” here.</div>
         </div></div>`
       : html`<div class="banner"><div>Opening lines are written by <strong>${ollama.model}</strong>, running locally in Ollama.</div></div>`}

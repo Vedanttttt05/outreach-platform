@@ -1,22 +1,47 @@
 // Opening-line rules for `npm run personalize`. Edit freely; the logic lives in services/personalizer.ts.
 
-/** Hard limits for a generated opening line. */
+/**
+ * The opening line. The model only writes {{work}}, what the company builds ("builds ERP software for
+ * manufacturers"), so the sentence always reads like you wrote it; {{company}} is the short company name.
+ */
+export const OPENING_LINE = 'I saw that {{company}} {{work}}.';
+
+/** Hard limits for a whole opening line, including hand-written ones. */
 export const MAX_LINE_WORDS = 25;
 export const MIN_LINE_WORDS = 6;
+
+/** Limits for the model's {{work}} phrase. */
+export const MAX_WORK_WORDS = 12;
+export const MIN_WORK_WORDS = 3;
+
+/** How {{work}} may start ("helps" only as "helps clinics manage billing"). */
+export const WORK_VERBS: readonly string[] = ['builds', 'makes', 'develops', 'creates', 'designs', 'runs', 'automates', 'helps', 'works on'];
 
 /** Homepage text sent to the model (the spec's 2000-character budget). */
 export const PROMPT_HOMEPAGE_CHARS = 2_000;
 
-export const SYSTEM_PROMPT = `You write the opening line of a short cold email from a computer engineering student to a small software company.
-Write ONE sentence of at most ${MAX_LINE_WORDS} words about what this specific company builds or the technology it uses, based only on the facts given.
+export const SYSTEM_PROMPT = `You help a computer engineering student write a short, plain email to a software company.
+From the facts given, say what the company builds, as the end of the sentence "I saw that <company> ...".
+Reply with that phrase only: start with the verb, and don't repeat "I saw that" or the company name.
+Good answers for other companies (never copy them):
+builds project portfolio management software for PMOs
+makes billing software for clinics
+builds React Native apps with Node.js backends
+develops ERP software for manufacturers
+helps clinics manage appointments and billing
 Rules:
-- Plain, human tone, like a developer who looked at their website. Starting with "Saw that" or "Noticed" is fine.
-- Be specific: name a product, a kind of client, an industry or a technology that appears in the facts.
-- No flattery or praise, no buzzwords (innovative, cutting-edge, leverage, seamless, world-class...).
-- Never write "I came across" or "I hope this email finds you well".
-- No exclamation marks, no quotation marks, no emojis, no placeholders or brackets.
-- Don't mention internships, jobs or the sender; the rest of the email does that.
-Reply with the sentence only.`;
+- Start with builds, makes, develops or runs. Use helps only as "helps <customers> <do something>", never "helps build".
+- 4 to ${MAX_WORK_WORDS} words about one thing: the main product, or the kind of software and who it is for.
+- At most two technologies, only if they are central to the company.
+- Words a developer would use in conversation. Never use: solutions, services, various, range, including, such as, utilize, leverage, high-performance, innovative, cutting-edge, tailored, seamless, global, expertise. Say AI plainly, never AI-powered, AI-driven or AI-enabled.
+- No "you", "your", "we", "our", "their" or "I".`;
+
+/** Brochure words: a {{work}} phrase using one is rejected (the model gets one retry). */
+export const WORK_BANNED_PATTERNS: readonly RegExp[] = [
+  /\bsolutions?\b/i, /\bservices?\b/i, /\bvarious\b/i, /\bdiverse\b/i, /\brange\b/i, /\bincluding\b/i, /\bsuch as\b/i,
+  /\butili[sz]/i, /\bexpertise\b/i, /\btailored\b/i, /\bhigh[\s-]performance\b/i, /\bglobal\b/i, /\bcustomi[sz]ed\b/i,
+  /\b[\w.]+-(?:driven|enabled|powered|centric|first)\b/i,
+];
 
 /** Phrases that get a generated line rejected. */
 export const BANNED_PATTERNS: readonly RegExp[] = [
@@ -61,10 +86,11 @@ export const GENERIC_LINE_WORDS: readonly string[] = [
 ];
 
 /**
- * Used when Ollama isn't available or its answers fail validation twice (the spec's wording).
- * {{company}} is the short company name, {{topServiceOrTech}} its most specific detected tech or service.
+ * {{work}} when Ollama isn't available or its answers fail validation twice
+ * ("I saw that Acme works on Django and Flutter projects."). {{topServiceOrTech}} is the company's
+ * most specific detected tech or service.
  */
-export const FALLBACK_LINE = 'Noticed {{company}} works on {{topServiceOrTech}} projects.';
+export const FALLBACK_WORK = 'works on {{topServiceOrTech}} projects';
 
 /** Most specific first; the fallback names the top one or two found on the company's site. */
 export const FALLBACK_TOPIC_PRIORITY: readonly string[] = [
@@ -77,12 +103,13 @@ export const FALLBACK_TOPIC_PRIORITY: readonly string[] = [
 /**
  * {{projectLine}}: one of your projects from templates/projects.json, picked per company.
  * {{tech}} is the tech you share with the company (or your project's tech when none is shared),
- * {{topic}} a project topic found on their site, {{pitch}} the project's pitch with its link.
+ * {{topic}} a project topic found on their site, {{pitch}} the project's pitch (starting with a capital)
+ * with its link.
  */
 export const PROJECT_LINE = {
-  sharedTech: 'Like your team, I work with {{tech}}: {{pitch}}.',
-  topic: 'Relevant to your {{topic}} work: {{pitch}}.',
-  projectTech: 'I work with {{tech}}: {{pitch}}.',
+  sharedTech: 'Like your team, I work with {{tech}}. {{pitch}}.',
+  topic: '{{pitch}}, which is close to your {{topic}} work.',
+  projectTech: 'Most of my work is in {{tech}}. {{pitch}}.',
 };
 
 /** Tech too general to say "like your team, I work with ..." about; still counts a little when matching. */

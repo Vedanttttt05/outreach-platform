@@ -310,23 +310,30 @@ npm run personalize -- --redo-fallback       # after installing Ollama: rewrite 
 npm run personalize -- --force               # rewrite every line except ones you edited
 ```
 
-Each email opens with one line about what the company builds. For every company with queued leads
-(scoring `MIN_SCORE`+), the local model gets the company's name, description, the keywords found on its
-site and up to 2,000 characters of homepage text. It's asked for one plain sentence of at most 25
-words, with no flattery, no buzzwords, no "I came across", and no exclamation marks or quotes.
+Each email says in one line what the company builds: "I saw that Celoxis builds project portfolio
+management software for PMOs." For every company with queued leads (scoring `MIN_SCORE`+), the local
+model gets the company's name, description, the keywords found on its site and up to 2,000 characters of
+homepage text. It only writes the end of the sentence ("builds project portfolio management software
+for PMOs"); the code adds "I saw that Celoxis". Asked for a whole sentence, small models summarise the
+company's website back to it ("Celoxis offers a range of innovative solutions..."), which reads as
+automated.
 
 Every answer is checked before it's used:
 
-- 6 to 25 words, one sentence, and no `!`, quotes, emojis, brackets or placeholders.
-- None of the banned phrases (flattery, buzzwords, mentioning the internship).
+- The phrase starts with builds, makes, develops, runs or helps ("helps build X" becomes "builds X").
+  It's 3 to 12 words, with no brochure words (solutions, services, various, such as, AI-powered...),
+  no "you", "we" or "they", and no long lists.
+- The whole line has no `!`, quotes, emojis, brackets or placeholders, and none of the banned phrases
+  (flattery, buzzwords, mentioning the internship).
 - Every name, product or technology it mentions must appear in what we know about the company,
   which catches made-up facts ("...with React and AWS" when the site never says so).
 - At least one specific word from the company's site, not just its name.
 
 A rejected answer gets one retry, with the reason. If that fails too, or Ollama isn't running, the line
-falls back to the rule `Noticed {{company}} works on {{topServiceOrTech}} projects.`, using the most
-specific tech found on the site ("Noticed Mauli Infotech works on Android and iOS projects."). The prompt,
-limits, banned phrases and fallback wording are in [`src/config/personalization.ts`](src/config/personalization.ts).
+falls back to "I saw that {{company}} works on {{topServiceOrTech}} projects.", using the most specific
+tech found on the site ("I saw that Mauli Infotech works on Android and iOS projects."). The sentence,
+prompt, limits, banned words and fallback wording are in
+[`src/config/personalization.ts`](src/config/personalization.ts).
 
 ### Installing Ollama
 
@@ -375,6 +382,7 @@ that are approved automatically once their opening line is written.
 | `{{projectLine}}` | the one of your projects that fits this company best (below) |
 | `{{topic}}` | `linkedin.md` only: the most specific tech or service on their site ("Django and Node.js") |
 | `{{senderName}}` | `SENDER_NAME` |
+| `{{senderFirstName}}` | the first word of `SENDER_NAME` ("I'm Vedant, ...") |
 | `{{githubUrl}}` | `GITHUB_PROFILE_URL` |
 
 An unknown placeholder, an empty value or a typo like `{company}` stops with a message saying what to
@@ -402,13 +410,14 @@ Describe what you've built in [`templates/projects.json`](templates/projects.jso
 
 For each email the project sharing the most specific tech with the company wins (Node.js, Django,
 Spring Boot... count more than "REST API"; MERN and MEAN count as their parts), then one whose
-`topics` appear on the company's site, then the first one listed. The sentence says why:
+`topics` appear on the company's site, then the first one listed. The sentences say why:
 
-- Shared tech: "Like your team, I work with Node.js and PostgreSQL: during an internship I built …"
-- A topic: "Relevant to your fintech work: during an internship I built …"
-- Nothing in common: "I work with Node.js, TypeScript and PostgreSQL: during an internship I built …"
+- Shared tech: "Like your team, I work with Node.js and PostgreSQL. During an internship I built …"
+- A topic: "During an internship I built …, which is close to your fintech work."
+- Nothing in common: "Most of my work is in Node.js, TypeScript and PostgreSQL. During an internship I built …"
 
-`url` is optional; when set it follows the pitch in brackets. The wording is in `PROJECT_LINE` in
+Write `pitch` as a sentence without the full stop. `url` is optional; when set it follows the pitch in
+brackets. The wording is in `PROJECT_LINE` in
 [`src/config/personalization.ts`](src/config/personalization.ts). Two or three projects in different
 stacks (say a Node.js API and a Django one) make this work much better than one.
 
@@ -428,7 +437,8 @@ LinkedIn is never fetched or scraped (that breaks its terms and gets accounts re
   (`"Acme Infotech" AND (founder OR CTO OR ...)`), plus a company-page search when the site doesn't
   link one. They open in your own logged-in browser.
 - **A connection note** from [`templates/linkedin.md`](templates/linkedin.md), greeting the person found
-  on the site when there is one, with a counter for LinkedIn's 300-character limit and a Copy button.
+  on the site when there is one, with a counter for the 200-character limit of a free account's note
+  (Premium allows 300) and a Copy button.
   Free accounts get a limited number of notes a month; otherwise connect without one and send it as a
   message once they accept.
 - **Mark as contacted** to keep track; the LinkedIn page hides contacted companies by default.
