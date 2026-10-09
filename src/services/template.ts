@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UserError } from '../utils/errors.js';
 
-export const TEMPLATE_NAMES = ['initial', 'followup1', 'followup2'] as const;
+export const TEMPLATE_NAMES = ['initial', 'followup1', 'followup2', 'linkedin'] as const;
 export type TemplateName = (typeof TEMPLATE_NAMES)[number];
 
 /** templates/ at the project root, whichever directory the command runs from. */
@@ -42,6 +42,9 @@ export function parseTemplate(name: TemplateName, source: string): Template {
   const body = lines.join('\n').trim();
 
   if (name === 'initial' && !subject) throw new TemplateError(`${fileOf(name)} must start with a "Subject: ..." line`);
+  if (name === 'linkedin' && subject !== null) {
+    throw new TemplateError(`${fileOf(name)} is a LinkedIn connection note, which has no subject: remove its Subject line`);
+  }
   if (name !== 'initial' && subject !== null) {
     throw new TemplateError(`${fileOf(name)}: follow-ups reply in the same thread as "Re: <original subject>", so remove its Subject line`);
   }

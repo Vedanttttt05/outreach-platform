@@ -24,6 +24,11 @@
   box-sizing: border-box;
 }
 
+/* Elements styled with display: flex/grid would otherwise ignore the hidden attribute. */
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
 }
@@ -884,4 +889,66 @@ th.num {
   .main {
     padding: 18px;
   }
+}
+
+/* ─── LinkedIn ───────────────────────────────────────────────────────────── */
+
+.li-block {
+  display: grid;
+  gap: 8px;
+}
+
+.li-people {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.li-people .chip {
+  font-size: 12px;
+  padding: 2px 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.li-chip {
+  background: #e8f0fb;
+  color: #0a66c2;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.li-block textarea {
+  font: inherit;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  resize: vertical;
+}
+
+.li-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.li-note-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.li-note-meta .over {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.li-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }

@@ -16,6 +16,7 @@ import {
   type PageKind,
 } from './emailExtractor.js';
 import { withFitVerdict, type FitChecker, type FitVerdict } from './fitCheck.js';
+import { collectPeople, pickCompanyPage } from './linkedin.js';
 import { untouchedLeads } from './rescore.js';
 import { scoreCompany, scoreTotals, type ScoreResult } from './scorer.js';
 import { resolveWebsite } from './websiteResolver.js';
@@ -113,7 +114,7 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
   let error: string | null = website ? null : 'No website found';
   if (website) {
     try {
-      const crawl = await crawlSite(website);
+      const crawl = await crawlSite(website, company.name);
       pages = crawl.pages;
       crawledHost = crawl.host;
     } catch (e) {
@@ -164,6 +165,11 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
     : null;
   const breakdown = withFitVerdict(result.breakdown, fitCheck);
   const { score, fitScore } = scoreTotals(breakdown);
+
+  // LinkedIn: the company page and people linked from the site (kept from earlier runs if none now).
+  const linkedinLinks = pages.flatMap((p) => p.linkedin);
+  const linkedinUrl = pickCompanyPage(linkedinLinks, company.name, domain) ?? company.linkedinUrl;
+  const linkedinPeople = collectPeople(linkedinLinks, company.name, domain);
 
   const qualified = score >= env.MIN_SCORE;
   const languages = company.githubOrg ? await githubLanguages(company.githubOrg) : [];
@@ -216,6 +222,8 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
       fitScore,
       scoreBreakdown: breakdown as unknown as Prisma.InputJsonValue,
       ...(fitCheck ? { fitCheck: fitCheck as unknown as Prisma.InputJsonValue } : {}),
+      linkedinUrl,
+      ...(linkedinPeople.length > 0 ? { linkedinPeople: linkedinPeople as unknown as Prisma.InputJsonValue } : {}),
       enrichError: error,
       enrichedAt: new Date(),
     };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { firstNameFor, templateValues } from '../src/services/composer.js';
+import { firstNameFor, LINKEDIN_NOTE_LIMIT, templateValues } from '../src/services/composer.js';
 import { loadTemplate, parseTemplate, renderTemplate, TEMPLATE_NAMES, TemplateError, textToHtml } from '../src/services/template.js';
 
 const values = { firstName: 'Priya', company: 'Acme', personalizedLine: 'Noticed Acme builds fleet software.', senderName: 'Vedant' };
@@ -55,12 +55,13 @@ describe('textToHtml', () => {
 describe('shipped templates', () => {
   it.each(TEMPLATE_NAMES)('templates/%s.md renders with the standard values', async (name) => {
     const template = await loadTemplate(name);
-    const email = renderTemplate(template, { ...values, githubUrl: 'https://github.com/me' });
+    const email = renderTemplate(template, { ...values, githubUrl: 'https://github.com/your-username', topic: 'Node.js and Django' });
     expect(email.text).not.toMatch(/[{}]/);
     if (name === 'initial') {
       expect(email.subject).toBeTruthy();
       expect(email.text.split('\n')[2]).toBe(values.personalizedLine); // the personalized line comes first
     }
+    if (name === 'linkedin') expect(email.text.length).toBeLessThanOrEqual(LINKEDIN_NOTE_LIMIT);
   });
 });
 

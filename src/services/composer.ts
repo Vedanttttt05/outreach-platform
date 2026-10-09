@@ -5,7 +5,8 @@ import { BUSINESS_WORDS_REGEX } from '../config/keywords.js';
 import type { Company, Lead } from '../db/client.js';
 import { shortCompanyName } from '../utils/normalize.js';
 import { isRoleWord } from './emailExtractor.js';
-import { loadTemplate, renderTemplate, type RenderedTemplate, type TemplateName } from './template.js';
+import { topServiceOrTech } from './personalizer.js';
+import { loadTemplate, renderTemplate, type RenderedTemplate, type Template, type TemplateName } from './template.js';
 
 /** Greeting when the contact's first name isn't known: "Hi there,". */
 export const GREETING_FALLBACK = 'there';
@@ -51,6 +52,26 @@ const HINTS: Record<string, string> = {
 /** Renders one of the templates for a lead; throws a TemplateError naming what's missing. */
 export async function composeEmail(type: TemplateName, parts: EmailParts): Promise<RenderedTemplate> {
   return renderTemplate(await loadTemplate(type), templateValues(parts), HINTS);
+}
+
+/** LinkedIn's limit for the note on a connection request. */
+export const LINKEDIN_NOTE_LIMIT = 300;
+
+export type LinkedinNoteCompany = Pick<Company, 'name' | 'domain' | 'description' | 'matchedKeywords' | 'techStack' | 'homepageText'>;
+
+/**
+ * templates/linkedin.md for a company: {{topic}} is the most specific tech or service on its site,
+ * {{firstName}} the person's first name when known ("there" otherwise; edit it before sending).
+ */
+export function linkedinNote(template: Template, company: LinkedinNoteCompany, personName: string | null = null): string {
+  const values = {
+    firstName: firstNameFor(personName) ?? GREETING_FALLBACK,
+    company: shortCompanyName(company.name),
+    topic: topServiceOrTech(company),
+    senderName: env.SENDER_NAME ?? null,
+    githubUrl: env.GITHUB_PROFILE_URL ?? null,
+  };
+  return renderTemplate(template, values, HINTS).text.replace(/\s*\n\s*/g, ' ');
 }
 
 /** Absolute path of the resume to attach, or null when RESUME_PATH isn't set or the file isn't there. */

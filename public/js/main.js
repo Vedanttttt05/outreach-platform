@@ -3,10 +3,11 @@ import { closeDrawer, fmt, html, progressBar, toast } from './ui.js';
 import * as cities from './views/cities.js';
 import * as companies from './views/companies.js';
 import * as jobs from './views/jobs.js';
+import * as linkedin from './views/linkedin.js';
 import * as overview from './views/overview.js';
 import * as review from './views/review.js';
 
-const VIEWS = { '': overview, cities, companies, review, jobs };
+const VIEWS = { '': overview, cities, companies, review, linkedin, jobs };
 const root = document.getElementById('view');
 let currentView = overview;
 

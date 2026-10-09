@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { env } from '../config/env.js';
-import { prisma, type Prisma } from '../db/client.js';
+import { Prisma, prisma, type Company } from '../db/client.js';
 import { SOFTWARE_KINDS } from '../config/fitCheck.js';
 import { discover, type DiscoverResult } from '../jobs/discover.js';
 import { enrich, recalculate, type EnrichSummary } from '../jobs/enrich.js';
@@ -16,8 +16,16 @@ import {
   findCityByName,
   removeCity,
 } from '../services/cities.js';
-import { firstNameFor, GREETING_FALLBACK, sendingSetupIssues } from '../services/composer.js';
+import {
+  firstNameFor,
+  GREETING_FALLBACK,
+  LINKEDIN_NOTE_LIMIT,
+  linkedinNote,
+  sendingSetupIssues,
+  type LinkedinNoteCompany,
+} from '../services/composer.js';
 import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
+import { linkedinSearchLinks, parseStoredPeople } from '../services/linkedin.js';
 import { ollamaStatus } from '../services/ollama.js';
 import { quotaUsed } from '../services/quota.js';
 import type { RecalculateSummary } from '../services/rescore.js';
@@ -101,6 +109,61 @@ const leadPatch = z.object({
   name: z.string().max(120).nullable().optional(),
   status: z.enum(['READY', 'NEW', 'REJECTED']).optional(),
 });
+
+const linkedinQuery = z.object({
+  q: z.string().trim().optional(),
+  city: z.coerce.number().int().positive().optional(),
+  /** Fit score at least this (3 = backend work, whatever the contacts). */
+  minFit: z.coerce.number().int().default(3),
+  /** Companies with an email contact, without one, or either. */
+  email: z.enum(['any', 'with', 'without']).default('any'),
+  /** Only companies whose website links a LinkedIn page or profile. */
+  found: z.stringbool().optional(),
+  showContacted: z.stringbool().default(false),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+/** Loads templates/linkedin.md once per request; a broken template is reported instead of failing the page. */
+async function linkedinNoteMaker(): Promise<{ make: (company: LinkedinNoteCompany, person: string | null) => string | null; error: string | null }> {
+  try {
+    const template = await loadTemplate('linkedin');
+    let error: string | null = null;
+    return {
+      make: (company, person) => {
+        try {
+          return linkedinNote(template, company, person);
+        } catch (e) {
+          error ??= (e as Error).message;
+          return null;
+        }
+      },
+      get error() {
+        return error;
+      },
+    };
+  } catch (e) {
+    return { make: () => null, error: (e as Error).message };
+  }
+}
+
+type NoteMaker = Awaited<ReturnType<typeof linkedinNoteMaker>>;
+
+/** Everything the UI shows to reach a company on LinkedIn. */
+function linkedinView(
+  company: LinkedinNoteCompany & Pick<Company, 'linkedinUrl' | 'linkedinPeople' | 'linkedinContactedAt'>,
+  note: NoteMaker,
+) {
+  const people = parseStoredPeople(company.linkedinPeople);
+  return {
+    url: company.linkedinUrl,
+    people,
+    search: linkedinSearchLinks(company.name),
+    note: note.make(company, people.find((p) => p.name)?.name ?? null),
+    noteLimit: LINKEDIN_NOTE_LIMIT,
+    contactedAt: company.linkedinContactedAt,
+  };
+}
 
 /** Per-city counts in one round trip each. */
 async function cityStats() {
@@ -308,6 +371,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         mentionsInternship: c.mentionsInternship,
         leads: c.leads,
         listingEmails: c.discoveredEmails,
+        hasLinkedin: c.linkedinUrl !== null || c.linkedinPeople !== null,
       })),
     };
   });
@@ -319,7 +383,69 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
       include: { city: { select: { name: true } }, leads: { orderBy: { id: 'asc' } } },
     });
     if (!company) throw new NotFoundError('Company not found');
-    return { ...company, city: company.city?.name ?? null, minScore: env.MIN_SCORE };
+    const note = await linkedinNoteMaker();
+    return { ...company, city: company.city?.name ?? null, minScore: env.MIN_SCORE, linkedin: linkedinView(company, note) };
+  });
+
+  app.patch('/api/companies/:id/linkedin', async (request) => {
+    const { id } = idParam.parse(request.params);
+    const { contacted } = z.object({ contacted: z.boolean() }).parse(request.body);
+    const company = await prisma.company
+      .update({ where: { id }, data: { linkedinContactedAt: contacted ? new Date() : null }, select: { linkedinContactedAt: true } })
+      .catch(() => {
+        throw new NotFoundError('Company not found');
+      });
+    return { contactedAt: company.linkedinContactedAt };
+  });
+
+  // ─── LinkedIn ─────────────────────────────────────────────────────────────
+
+  app.get('/api/linkedin', async (request) => {
+    const q = linkedinQuery.parse(request.query);
+    const and: Prisma.CompanyWhereInput[] = [{ enrichedAt: { not: null }, fitScore: { gte: q.minFit } }];
+    if (q.city) and.push({ cityId: q.city });
+    if (q.email === 'without') and.push({ leads: { none: {} } });
+    if (q.email === 'with') and.push({ leads: { some: {} } });
+    if (q.found) and.push({ OR: [{ linkedinUrl: { not: null } }, { linkedinPeople: { not: Prisma.DbNull } }] });
+    if (!q.showContacted) and.push({ linkedinContactedAt: null });
+    if (q.q) and.push({ OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { domain: { contains: q.q, mode: 'insensitive' } }] });
+    const where: Prisma.CompanyWhereInput = { AND: and };
+
+    const [total, rows, note] = await Promise.all([
+      prisma.company.count({ where }),
+      prisma.company.findMany({
+        where,
+        orderBy: [{ fitScore: 'desc' }, { score: 'desc' }, { name: 'asc' }],
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: {
+          city: { select: { name: true } },
+          leads: { select: { email: true, status: true, confidence: true }, orderBy: [{ confidence: 'asc' }, { id: 'asc' }] },
+        },
+      }),
+      linkedinNoteMaker(),
+    ]);
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      minScore: env.MIN_SCORE,
+      noteLimit: LINKEDIN_NOTE_LIMIT,
+      noteError: note.error,
+      items: rows.map((c) => ({
+        id: c.id,
+        name: c.name,
+        city: c.city?.name ?? null,
+        locality: c.locality,
+        website: c.website,
+        domain: c.domain,
+        score: c.score,
+        fitScore: c.fitScore,
+        techStack: c.techStack,
+        leads: c.leads,
+        linkedin: linkedinView(c, note),
+      })),
+    };
   });
 
   // ─── Review ───────────────────────────────────────────────────────────────

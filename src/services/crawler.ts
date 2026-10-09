@@ -5,6 +5,7 @@ import { fetchWithTimeout, USER_AGENT } from '../utils/http.js';
 import { createLogger } from '../utils/logger.js';
 import { RateLimiter } from '../utils/rateLimiter.js';
 import { decodeCloudflareEmail, extractEmailsFromText, extractPhones, type PageKind } from './emailExtractor.js';
+import { extractLinkedin, type LinkedinLink } from './linkedin.js';
 
 const log = createLogger('crawler');
 
@@ -36,6 +37,8 @@ export interface ParsedPage {
   /** From mailto links, Cloudflare-protected addresses and the visible text. */
   emails: string[];
   phones: string[];
+  /** LinkedIn company pages and people's profiles linked from the page. */
+  linkedin: LinkedinLink[];
 }
 
 export interface CrawledPage extends ParsedPage {
@@ -59,8 +62,11 @@ export class CrawlError extends Error {
   override name = 'CrawlError';
 }
 
-/** Extracts what enrichment needs from one HTML page. Pure, so it is unit-tested with fixtures. */
-export function parsePage(html: string, url: string): ParsedPage {
+/**
+ * Extracts what enrichment needs from one HTML page. Pure, so it is unit-tested with fixtures.
+ * `companyName` keeps the company's own name from being read as a person's next to a LinkedIn link.
+ */
+export function parsePage(html: string, url: string, companyName = ''): ParsedPage {
   const $ = cheerio.load(html);
   const emails = new Set<string>();
 
@@ -96,6 +102,8 @@ export function parsePage(html: string, url: string): ParsedPage {
   const description =
     $('meta[name="description" i]').attr('content')?.trim() || $('meta[property="og:description" i]').attr('content')?.trim() || null;
 
+  // JSON-LD often lists the company's LinkedIn page ("sameAs"), so read it before scripts go.
+  const jsonLd = $('script[type="application/ld+json" i]').clone();
   $('script, style, noscript, svg, template, iframe').remove();
   // .text() glues adjacent elements ("<p>+91 22 4000 0000</p><p>info@x.com</p>" -> "0000info@x.com"),
   // so separate block and link-like elements first.
@@ -103,6 +111,9 @@ export function parsePage(html: string, url: string): ParsedPage {
     $(el).prepend(' ').append(' ');
   });
   $('br').replaceWith(' ');
+  $('body').append(jsonLd);
+  const linkedin = extractLinkedin($, url, companyName);
+  jsonLd.remove();
   const text = $('body').text().replace(/\s+/g, ' ').trim();
   for (const email of extractEmailsFromText(text)) emails.add(email);
 
@@ -114,6 +125,7 @@ export function parsePage(html: string, url: string): ParsedPage {
     links,
     emails: [...emails],
     phones: extractPhones([...phonesFromLinks, text].join(' \n ')),
+    linkedin,
   };
 }
 
@@ -237,15 +249,15 @@ async function fetchHomepage(website: string): Promise<FetchedPage> {
 }
 
 /** Crawls the homepage plus up to MAX_EXTRA_PAGES useful internal pages. */
-export async function crawlSite(website: string, maxExtraPages = MAX_EXTRA_PAGES): Promise<CrawlResult> {
+export async function crawlSite(website: string, companyName = '', maxExtraPages = MAX_EXTRA_PAGES): Promise<CrawlResult> {
   const home = await fetchHomepage(website);
-  const homePage = parsePage(home.html, home.url);
+  const homePage = parsePage(home.html, home.url, companyName);
   const pages: CrawledPage[] = [{ ...homePage, kind: 'home' }];
 
   for (const target of pickPagesToCrawl(homePage.links, home.url, maxExtraPages)) {
     try {
       const fetched = await fetchHtml(target.url);
-      if (fetched) pages.push({ ...parsePage(fetched.html, fetched.url), kind: target.kind });
+      if (fetched) pages.push({ ...parsePage(fetched.html, fetched.url, companyName), kind: target.kind });
     } catch (error) {
       log.debug({ url: target.url, reason: (error as Error).message }, 'Page fetch failed');
     }

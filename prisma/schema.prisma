@@ -94,42 +94,48 @@ model City {
 }
 
 model Company {
-  id                 Int           @id @default(autoincrement())
-  name               String
-  normalizedName     String
-  domain             String?       @unique
-  website            String?
-  description        String?
-  address            String?
+  id                  Int           @id @default(autoincrement())
+  name                String
+  normalizedName      String
+  domain              String?       @unique
+  website             String?
+  description         String?
+  address             String?
   /// City-level part of the address as the listing states it ("Pimpri-Chinchwad" for a Pune company).
-  locality           String?
-  phone              String?
-  lat                Float?
-  lng                Float?
+  locality            String?
+  phone               String?
+  lat                 Float?
+  lng                 Float?
   /// Visible homepage text captured during enrichment (truncated), used for personalization.
-  homepageText       String?
+  homepageText        String?
   /// Null for companies imported from CSV / added manually.
-  cityId             Int?
-  source             CompanySource
-  techStack          String[]      @default([])
-  matchedKeywords    String[]      @default([])
-  hasCareersPage     Boolean       @default(false)
-  mentionsInternship Boolean       @default(false)
-  githubOrg          String?
+  cityId              Int?
+  source              CompanySource
+  techStack           String[]      @default([])
+  matchedKeywords     String[]      @default([])
+  hasCareersPage      Boolean       @default(false)
+  mentionsInternship  Boolean       @default(false)
+  githubOrg           String?
+  /// The company's LinkedIn page, as linked from its own website.
+  linkedinUrl         String?
+  /// People's LinkedIn profiles linked from the website (team/about pages): [{ url, name, role }].
+  linkedinPeople      Json?
+  /// When you marked the company as contacted on LinkedIn (from the UI).
+  linkedinContactedAt DateTime?
   /// Emails seen during discovery (OSM tags, GitHub org profile). Enrichment filters and ranks them.
-  discoveredEmails   String[]      @default([])
-  score              Int           @default(0)
+  discoveredEmails    String[]      @default([])
+  score               Int           @default(0)
   /// The score without the contact rules (named email / only generic emails): how well the company
   /// itself fits, whatever contacts were found. Used to pick companies to reach on LinkedIn.
-  fitScore           Int           @default(0)
+  fitScore            Int           @default(0)
   /// How the score was reached: [{ key, rule, points, detail }], shown in the UI.
-  scoreBreakdown     Json?
+  scoreBreakdown      Json?
   /// The local model's verdict on what the company does: { kind, backendWork, reason, model, textHash, checkedAt }.
-  fitCheck           Json?
+  fitCheck            Json?
   /// Why enrichment couldn't use the website (unreachable, blocked by robots.txt...).
-  enrichError        String?
-  enrichedAt         DateTime?
-  discoveredAt       DateTime      @default(now())
+  enrichError         String?
+  enrichedAt          DateTime?
+  discoveredAt        DateTime      @default(now())
 
   city  City?  @relation(fields: [cityId], references: [id], onDelete: Restrict)
   leads Lead[]

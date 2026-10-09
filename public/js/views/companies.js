@@ -1,6 +1,7 @@
 import { rescoreCompany } from '../actions.js';
 import { api } from '../api.js';
 import { closeDrawer, confidencePill, fmt, html, openDrawer, scoreBadge, statusPill, withBusy } from '../ui.js';
+import { bindLinkedinBlocks, linkedinBlock } from './linkedin.js';
 
 const DEFAULTS = { q: '', city: '', source: '', status: 'all', minScore: '', hasEmail: '', sort: 'score', page: '1' };
 const SOURCES = ['OVERTURE', 'OVERPASS', 'FOURSQUARE', 'GEOAPIFY', 'GITHUB', 'MCA', 'CSV'];
@@ -32,7 +33,7 @@ function rows(data) {
     (c) => html`<tr class="clickable" data-id="${c.id}">
       <td>${scoreBadge(c.score, data.minScore)}</td>
       <td>
-        <div class="company-name">${c.name}</div>
+        <div class="company-name">${c.name}${c.hasLinkedin ? html` <span class="chip li-chip" title="Its website links its LinkedIn page or people">in</span>` : ''}</div>
         <div class="muted small">${[c.locality, c.domain].filter(Boolean).join(' · ') || '—'}</div>
         ${c.enrichError ? html`<div class="small" style="color:var(--mid)">${c.enrichError}</div>` : ''}
       </td>
@@ -111,6 +112,9 @@ function detail(c) {
           ${c.leads.map((l) => html`<tr><td>${l.email}${l.name ? html`<div class="muted small">${l.name}${l.role ? ` · ${l.role}` : ''}</div>` : ''}</td><td>${confidencePill(l.confidence)}</td><td>${statusPill(l.status)}</td><td class="small muted">${l.emailSource.toLowerCase().replace('_', ' ')}</td></tr>`)}
         </tbody></table>`}
 
+    <h3>LinkedIn</h3>
+    ${linkedinBlock(c.id, c.linkedin)}
+
     <h3>Details</h3>
     <dl class="kv">
       <dt>Website</dt><dd>${c.website ?? '—'}</dd>
@@ -131,6 +135,7 @@ export async function showCompany(id) {
   const company = await api.company(id);
   openDrawer(detail(company));
   const drawer = document.getElementById('drawer');
+  bindLinkedinBlocks(drawer);
   drawer.onclick = (event) => {
     const button = event.target.closest('button[data-action]');
     if (!button) return;
