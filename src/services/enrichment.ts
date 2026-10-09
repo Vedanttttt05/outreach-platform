@@ -98,6 +98,21 @@ function scorePages(pages: readonly CrawledPage[], emailConfidences: readonly Co
 
 const confidences = (emails: readonly ClassifiedEmail[]) => emails.map((e) => e.confidence);
 
+/**
+ * Companies whose homepage failed for a reason that passes (a timeout, a dropped connection), never
+ * read since: worth another try. Domains that don't exist or bad certificates aren't retried.
+ */
+export const RETRY_UNREACHABLE_WHERE = {
+  enrichedAt: { not: null },
+  homepageText: null,
+  OR: ['timeout', 'aborted', 'ECONNRESET', 'ETIMEDOUT', 'socket hang up'].map((reason) => ({
+    enrichError: { contains: reason, mode: 'insensitive' as const },
+  })),
+} satisfies Prisma.CompanyWhereInput;
+
+/** With many sites read at once, a save may wait for a free connection (Prisma's default is 2 s). */
+const TRANSACTION_OPTIONS = { maxWait: 15_000, timeout: 30_000 };
+
 /** Sets a resolved domain only if no other company has it (the column is unique). */
 async function freeDomain(domain: string | null, companyId: number): Promise<string | null> {
   if (!domain) return null;
@@ -266,7 +281,7 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
     };
     await tx.company.update({ where: { id: company.id }, data });
     return chosen.map((e) => ({ email: e.email, confidence: e.confidence }));
-  });
+  }, TRANSACTION_OPTIONS);
 
   return {
     companyId: company.id,

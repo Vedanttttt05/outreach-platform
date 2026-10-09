@@ -27,6 +27,7 @@ import {
   sendingSetupIssues,
   type LinkedinNoteCompany,
 } from '../services/composer.js';
+import { RETRY_UNREACHABLE_WHERE } from '../services/enrichment.js';
 import { isProductCompany, PRODUCT_COMPANY_WHERE } from '../services/fitCheck.js';
 import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
 import { checkInbox, type InboxSummary } from '../services/inbox.js';
@@ -88,6 +89,8 @@ const jobBody = z.discriminatedUnion('type', [
     companyId: z.number().int().positive().optional(),
     /** Re-score scored companies with at least this fit score (LinkedIn page: collect links). */
     minFit: z.number().int().optional(),
+    /** Read again the companies whose homepage couldn't be reached. */
+    retryUnreachable: z.boolean().optional(),
   }),
   z.object({
     type: z.literal('personalize'),
@@ -281,7 +284,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
   });
 
   app.get('/api/overview', async () => {
-    const [cities, leadsByStatus, scores, hunterUsed, review, ollama, productCompanies] = await Promise.all([
+    const [cities, leadsByStatus, scores, hunterUsed, review, ollama, productCompanies, unreachable] = await Promise.all([
       cityStats(),
       prisma.lead.groupBy({ by: ['status'], _count: true }),
       prisma.$queryRaw<Array<{ score: number; count: number }>>`
@@ -290,6 +293,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
       reviewCounts(),
       ollamaStatus(),
       prisma.company.count({ where: { ...PRODUCT_COMPANY_WHERE, score: { gte: env.MIN_SCORE } } }),
+      prisma.company.count({ where: RETRY_UNREACHABLE_WHERE }),
     ]);
     const sum = (key: 'companies' | 'enriched' | 'qualified' | 'leads') => cities.reduce((s, c) => s + c[key], 0);
     return {
@@ -317,6 +321,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         qualified: sum('qualified'),
         leads: sum('leads'),
         productCompanies,
+        unreachable,
       },
       leadsByStatus: Object.fromEntries(leadsByStatus.map((row) => [row.status, row._count])),
       review,
@@ -691,11 +696,11 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     });
   };
 
-  const startScore = (params: { city?: string; limit?: number; force?: boolean; minFit?: number; companyId?: number }) => {
+  const startScore = (params: { city?: string; limit?: number; force?: boolean; minFit?: number; companyId?: number; retryUnreachable?: boolean }) => {
     const target = params.companyId ? `company #${params.companyId}` : (params.city ?? 'all active cities');
     const label =
       `Score · ${target}${params.limit ? ` (up to ${params.limit})` : ''}${params.force ? ' · re-score' : ''}` +
-      `${params.minFit !== undefined ? ` · fit ${params.minFit}+ again` : ''}`;
+      `${params.minFit !== undefined ? ` · fit ${params.minFit}+ again` : ''}${params.retryUnreachable ? ' · unreachable sites again' : ''}`;
     // One company (re-scored from its page) gets its AI check at once; bulk runs queue the AI check
     // as its own job, so crawling never waits for the GPU and the next city can be scored meanwhile.
     const single = params.companyId !== undefined;
@@ -705,6 +710,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         limit: params.limit,
         force: params.force,
         minFit: params.minFit,
+        retryUnreachable: params.retryUnreachable,
         companyIds: single ? [params.companyId!] : undefined,
         aiCheck: single,
         signal: ctx.signal,

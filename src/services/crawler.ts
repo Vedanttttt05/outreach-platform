@@ -18,6 +18,8 @@ const robotsParser = robotsParserModule as unknown as (url: string, robotsTxt: s
 /** Politeness: at most one request a second to any one site (a site is read in under 10 s). */
 const hostLimiter = new RateLimiter(1_000);
 const PAGE_TIMEOUT_MS = 10_000;
+/** The homepage decides most of the score: slow sites get longer before they count as unreachable. */
+const HOMEPAGE_TIMEOUT_MS = 15_000;
 /** Pages larger than this are cut off; contact details are near the top or in the footer anyway. */
 const MAX_HTML_BYTES = 1_500_000;
 export const MAX_EXTRA_PAGES = 6;
@@ -238,7 +240,7 @@ async function fetchHomepage(website: string): Promise<FetchedPage> {
   let lastError = 'no response';
   for (const url of attempts) {
     try {
-      const page = await fetchHtml(url);
+      const page = await fetchHtml(url, HOMEPAGE_TIMEOUT_MS);
       if (page) return page;
       lastError = 'not an HTML page, an error status, or blocked by robots.txt';
     } catch (error) {

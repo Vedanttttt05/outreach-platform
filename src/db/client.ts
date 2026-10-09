@@ -16,8 +16,8 @@ export function driverConnectionString(url: string): string {
 export const prisma = new PrismaClient({
   adapter: new PrismaPg({
     connectionString: driverConnectionString(env.DATABASE_URL),
-    // Jobs run side by side (scoring 32 sites at once while the AI check and the UI also query).
-    max: 20,
+    // Jobs run side by side (scoring 24 sites at once while the AI check and the UI also query).
+    max: 30,
     // TCP keep-alives stop routers and proxies from silently dropping a connection between queries.
     keepAlive: true,
   }),

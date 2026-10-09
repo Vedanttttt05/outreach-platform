@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { env } from '../config/env.js';
 import { prisma, type Prisma } from '../db/client.js';
 import { findCityByName } from '../services/cities.js';
-import { enrichCompany, type EnrichmentOutcome } from '../services/enrichment.js';
+import { enrichCompany, RETRY_UNREACHABLE_WHERE, type EnrichmentOutcome } from '../services/enrichment.js';
 import { FitChecker } from '../services/fitCheck.js';
 import { ollamaStatus } from '../services/ollama.js';
 import { recalculateScores, type RecalculateSummary } from '../services/rescore.js';
@@ -17,8 +17,14 @@ import { fitCheck } from './fitcheck.js';
 
 const log = createLogger('enrich');
 
-/** Sites are crawled in parallel; each site still gets at most one request a second. */
-export const DEFAULT_CONCURRENCY = 32;
+/**
+ * Sites are crawled in parallel; each site still gets at most one request a second. At 32 the share
+ * of homepages timing out tripled (2.5% to 6.8%), so it stays below that.
+ */
+export const DEFAULT_CONCURRENCY = 24;
+/** Homepages that timed out get one more try at the end of a run, a few at a time. */
+const RETRY_CONCURRENCY = 6;
+const isTimeout = (outcome: EnrichmentOutcome) => outcome.pagesCrawled === 0 && /timeout|timed out|aborted/i.test(outcome.error ?? '');
 
 export interface EnrichOptions {
   /** Only this city (default: all active cities, plus imported companies without a city). */
@@ -33,6 +39,8 @@ export interface EnrichOptions {
   minScore?: number;
   /** Only re-score companies whose fit score is at least this (e.g. to collect LinkedIn links). */
   minFit?: number;
+  /** Re-read companies whose homepage couldn't be reached last time (timeouts, resets). */
+  retryUnreachable?: boolean;
   concurrency?: number;
   /**
    * Ask the local model about each company as it's scored (one at a time on the GPU). Off by default:
@@ -63,8 +71,9 @@ const scoreBucket = (score: number) => (score <= 0 ? '≤0' : score >= 7 ? '7+' 
 
 async function companiesToEnrich(options: EnrichOptions) {
   if (options.companyIds) return prisma.company.findMany({ where: { id: { in: options.companyIds } } });
-  const where: Prisma.CompanyWhereInput =
-    options.minScore !== undefined || options.minFit !== undefined
+  const where: Prisma.CompanyWhereInput = options.retryUnreachable
+    ? { ...RETRY_UNREACHABLE_WHERE }
+    : options.minScore !== undefined || options.minFit !== undefined
       ? {
           enrichedAt: { not: null },
           ...(options.minScore !== undefined ? { score: { gte: options.minScore } } : {}),
@@ -115,38 +124,45 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
   const offline = new AbortController();
   const signal = AbortSignal.any([options.signal ?? shutdownSignal, offline.signal]);
 
-  await runPool(
-    companies,
-    options.concurrency ?? DEFAULT_CONCURRENCY,
-    async (company) => {
-      try {
-        // A dropped database connection gets one more try (the crawl is repeated; nothing was saved).
-        const outcome = await withDbRetry(() => enrichCompany(company, { fitChecker, signal }));
-        summary.processed++;
-        if (outcome.qualified) summary.qualified++;
-        else summary.belowMinScore++;
-        summary.leadsCreated += outcome.leadsCreated.length;
-        for (const lead of outcome.leadsCreated) summary.leadsByConfidence[lead.confidence]++;
-        const bucket = scoreBucket(outcome.score);
-        summary.scoreDistribution[bucket] = (summary.scoreDistribution[bucket] ?? 0) + 1;
-        options.onProgress?.({ type: 'company', done: summary.processed + summary.failed, total, outcome });
-        log.debug({ company: outcome.name, score: outcome.score, leads: outcome.leadsCreated.length }, 'Enriched');
-      } catch (error) {
-        if (error instanceof OfflineError) {
-          if (!offline.signal.aborted) offline.abort(error);
-          return;
-        }
-        // Cancelled while waiting for the connection: not this company's failure.
-        if (signal.aborted) return;
-        summary.failed++;
-        options.onProgress?.({ type: 'failed', done: summary.processed + summary.failed, total, company: company.name, reason: errorMessage(error) });
-        log.warn({ company: company.name, reason: errorMessage(error) }, 'Enrichment failed');
+  // Homepages that timed out wait for a second, gentler try at the end (a slow site isn't a dead one).
+  const timedOut: typeof companies = [];
+  const scoreOne = async (company: (typeof companies)[number], lastTry: boolean) => {
+    try {
+      // A dropped database connection gets one more try (the crawl is repeated; nothing was saved).
+      const outcome = await withDbRetry(() => enrichCompany(company, { fitChecker, signal }));
+      if (!lastTry && isTimeout(outcome)) {
+        timedOut.push(company);
+        return;
       }
-      const done = summary.processed + summary.failed;
-      if (done % 25 === 0) log.info(`${done}/${total} enriched, ${summary.qualified} qualify (score >= ${env.MIN_SCORE})`);
-    },
-    signal,
-  );
+      summary.processed++;
+      if (outcome.qualified) summary.qualified++;
+      else summary.belowMinScore++;
+      summary.leadsCreated += outcome.leadsCreated.length;
+      for (const lead of outcome.leadsCreated) summary.leadsByConfidence[lead.confidence]++;
+      const bucket = scoreBucket(outcome.score);
+      summary.scoreDistribution[bucket] = (summary.scoreDistribution[bucket] ?? 0) + 1;
+      options.onProgress?.({ type: 'company', done: summary.processed + summary.failed, total, outcome });
+      log.debug({ company: outcome.name, score: outcome.score, leads: outcome.leadsCreated.length }, 'Enriched');
+    } catch (error) {
+      if (error instanceof OfflineError) {
+        if (!offline.signal.aborted) offline.abort(error);
+        return;
+      }
+      // Cancelled while waiting for the connection: not this company's failure.
+      if (signal.aborted) return;
+      summary.failed++;
+      options.onProgress?.({ type: 'failed', done: summary.processed + summary.failed, total, company: company.name, reason: errorMessage(error) });
+      log.warn({ company: company.name, reason: errorMessage(error) }, 'Enrichment failed');
+    }
+    const done = summary.processed + summary.failed;
+    if (done % 25 === 0) log.info(`${done}/${total} enriched, ${summary.qualified} qualify (score >= ${env.MIN_SCORE})`);
+  };
+
+  await runPool(companies, options.concurrency ?? DEFAULT_CONCURRENCY, (company) => scoreOne(company, false), signal);
+  if (timedOut.length > 0 && !signal.aborted) {
+    log.info(`Second try for ${timedOut.length} homepages that timed out, ${RETRY_CONCURRENCY} at a time`);
+    await runPool(timedOut, RETRY_CONCURRENCY, (company) => scoreOne(company, true), signal);
+  }
 
   summary.durationSec = Math.round((Date.now() - started) / 1000);
   if (offline.signal.aborted) {
@@ -169,7 +185,8 @@ const USAGE = `Usage:
   npm run enrich -- --recalculate              apply changed SCORE_POINTS / MIN_SCORE to scored companies,
                                                without reading their sites again (takes seconds)
   npm run enrich -- --concurrency 20           sites crawled in parallel (default ${DEFAULT_CONCURRENCY})
-  npm run enrich -- --no-ai                    skip the AI check that follows scoring when Ollama is up`;
+  npm run enrich -- --no-ai                    skip the AI check that follows scoring when Ollama is up
+  npm run enrich -- --retry-unreachable        read again the sites whose homepage couldn't be reached`;
 
 /** Runs `recalculateScores` for one city (by name) or all of them. */
 export async function recalculate(city?: string): Promise<RecalculateSummary> {
@@ -195,6 +212,7 @@ function parseCli(): (EnrichOptions & { recalculate?: boolean; noAi?: boolean })
         recalculate: { type: 'boolean' },
         concurrency: { type: 'string' },
         'no-ai': { type: 'boolean' },
+        'retry-unreachable': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -225,6 +243,7 @@ function parseCli(): (EnrichOptions & { recalculate?: boolean; noAi?: boolean })
     minFit: wholeNumber(parsed.values['min-fit'], '--min-fit'),
     concurrency: positiveInt(concurrency, '--concurrency'),
     noAi: parsed.values['no-ai'],
+    retryUnreachable: parsed.values['retry-unreachable'],
   };
 }
 
