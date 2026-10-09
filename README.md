@@ -280,8 +280,10 @@ course seller with an unusual website. When Ollama is running, scoring also asks
 the description and homepage of every company near or above `MIN_SCORE` and answer, as JSON, what kind of
 business it is and whether it writes server-side code. Software companies with backend work gain 1
 point; training institutes, staffing agencies, hardware/networking/CCTV shops, marketing agencies and
-other businesses lose 4. The verdict and its one-line reason show in the company's details; it's stored
-with a hash of the site text, so re-scoring an unchanged site doesn't ask again. Companies scored before
+other businesses lose 4. An answer that contradicts itself ("a marketing agency" that "writes
+server-side code") counts as unclear and changes nothing. The verdict and its one-line reason show in
+the company's details; it's stored with a hash of the site text, so re-scoring an unchanged site doesn't
+ask again, and `--recalculate` re-applies stored verdicts when these rules change. Companies scored before
 Ollama was running are caught up with `npm run fitcheck` (or **AI check** on the Overview page). The
 prompt and kinds are in [`src/config/fitCheck.ts`](src/config/fitCheck.ts).
 
