@@ -74,6 +74,56 @@ export const FALLBACK_TOPIC_PRIORITY: readonly string[] = [
   'Backend',
 ];
 
+/**
+ * {{projectLine}}: one of your projects from templates/projects.json, picked per company.
+ * {{tech}} is the tech you share with the company (or your project's tech when none is shared),
+ * {{topic}} a project topic found on their site, {{pitch}} the project's pitch with its link.
+ */
+export const PROJECT_LINE = {
+  sharedTech: 'Like your team, I work with {{tech}}: {{pitch}}.',
+  topic: 'Relevant to your {{topic}} work: {{pitch}}.',
+  projectTech: 'I work with {{tech}}: {{pitch}}.',
+};
+
+/** Tech too general to say "like your team, I work with ..." about; still counts a little when matching. */
+export const UNSPECIFIC_TECH: readonly string[] = [
+  'Backend', 'Full stack', 'REST API', 'Microservices', 'Custom software', 'Mobile apps', 'SaaS',
+];
+
+/** Stacks named by their acronym, and the tech they stand for. */
+export const STACK_PARTS: Readonly<Record<string, readonly string[]>> = {
+  MERN: ['MongoDB', 'Express.js', 'React', 'Node.js'],
+  'MEAN stack': ['MongoDB', 'Express.js', 'Angular', 'Node.js'],
+};
+
+/** Other spellings of the same tech (after lowercasing and removing punctuation). */
+export const PROJECT_TECH_ALIASES: Readonly<Record<string, string>> = {
+  node: 'nodejs',
+  express: 'expressjs',
+  nest: 'nestjs',
+  postgres: 'postgresql',
+  psql: 'postgresql',
+  mongo: 'mongodb',
+  golang: 'go',
+  dotnet: 'net',
+  aspnet: 'net',
+  aspnetcore: 'net',
+  phpdevelopment: 'php',
+  rails: 'rubyonrails',
+  ror: 'rubyonrails',
+  rest: 'restapi',
+  restapis: 'restapi',
+  restful: 'restapi',
+  restfulapi: 'restapi',
+  restfulapis: 'restapi',
+  microservice: 'microservices',
+  fullstack: 'fullstack',
+  reactjs: 'react',
+  springboot: 'springboot',
+  spring: 'springboot',
+  k8s: 'kubernetes',
+};
+
 /** How a detected label reads inside "works on ... projects". */
 export const FALLBACK_TOPIC_WORDING: Readonly<Record<string, string>> = {
   MERN: 'MERN stack',

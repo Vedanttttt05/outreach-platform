@@ -122,6 +122,9 @@ function leadCard(lead, view, minScore) {
         <label class="greeting" title="Name used in the greeting; leave empty for “Hi there,”">Hi <input type="text" name="name" value="${lead.greeting === 'there' ? '' : lead.greeting}" placeholder="there">,</label>
       </div>
       <textarea name="line" rows="2" placeholder="No opening line yet. Write one, or use “Write opening lines” above.">${lead.personalizedLine ?? ''}</textarea>
+      ${lead.project
+        ? html`<div class="muted small" title="Picked from templates/projects.json by the tech and topics on their site">Mentions your project: <strong>${lead.project.name}</strong>${lead.project.because.length ? ` (matches ${lead.project.because.join(', ')})` : ''}</div>`
+        : ''}
       <footer>
         <div class="actions">
           ${view === 'review' ? html`<button class="btn btn-primary btn-sm" data-action="approve" ${lead.personalizedLine ? '' : 'disabled'} title="Needs an opening line">Approve</button>` : ''}

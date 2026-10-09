@@ -55,7 +55,7 @@ describe('textToHtml', () => {
 describe('shipped templates', () => {
   it.each(TEMPLATE_NAMES)('templates/%s.md renders with the standard values', async (name) => {
     const template = await loadTemplate(name);
-    const email = renderTemplate(template, { ...values, githubUrl: 'https://github.com/your-username', topic: 'Node.js and Django' });
+    const email = renderTemplate(template, { ...values, githubUrl: 'https://github.com/your-username', topic: 'Node.js and Django', projectLine: 'I built a thing.' });
     expect(email.text).not.toMatch(/[{}]/);
     if (name === 'initial') {
       expect(email.subject).toBeTruthy();

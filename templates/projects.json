@@ -1,0 +1,11 @@
+{
+  "projects": [
+    {
+      "name": "Backtesting platform and trading engine",
+      "pitch": "During an internship I built a backtesting platform that processes 2.2M+ market data records, and an event-driven trading engine",
+      "tech": ["Node.js", "TypeScript", "PostgreSQL"],
+      "topics": ["fintech", "trading", "stock market", "capital markets", "finance", "investment"],
+      "url": ""
+    }
+  ]
+}

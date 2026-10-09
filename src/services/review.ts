@@ -1,7 +1,7 @@
 import { env } from '../config/env.js';
 import { prisma, type LeadStatus, type Prisma } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
-import { composeEmail, resumeFile, resumeName, sendingSetupIssues } from './composer.js';
+import { composeEmail, EMAIL_COMPANY_SELECT, resumeFile, resumeName, sendingSetupIssues } from './composer.js';
 
 /** Statuses a person can move a lead between before it's contacted. */
 const REVIEWABLE: readonly LeadStatus[] = ['NEW', 'READY', 'REJECTED'];
@@ -152,7 +152,7 @@ export interface EmailPreview {
 
 /** The initial email exactly as it would be sent to this lead. */
 export async function previewEmail(id: number): Promise<EmailPreview> {
-  const lead = await prisma.lead.findUnique({ where: { id }, include: { company: { select: { name: true } } } });
+  const lead = await prisma.lead.findUnique({ where: { id }, include: { company: { select: EMAIL_COMPANY_SELECT } } });
   if (!lead) throw new UserError(`Lead #${id} not found`);
   const email = await composeEmail('initial', { lead, company: lead.company });
   return {
@@ -161,7 +161,7 @@ export async function previewEmail(id: number): Promise<EmailPreview> {
     text: email.text,
     html: email.html,
     attachment: resumeFile() ? resumeName() : null,
-    setupIssues: sendingSetupIssues(),
+    setupIssues: await sendingSetupIssues(),
   };
 }
 

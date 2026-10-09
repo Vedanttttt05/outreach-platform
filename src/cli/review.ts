@@ -97,7 +97,7 @@ async function main(): Promise<void> {
     logger.info(`Nothing to review: no queued leads at companies scoring ${options.minScore ?? env.MIN_SCORE}+.`);
     return;
   }
-  for (const issue of sendingSetupIssues()) logger.warn(issue);
+  for (const issue of await sendingSetupIssues()) logger.warn(issue);
   logger.info(`${queue.length} leads to review, best companies first. Ctrl+C stops; decisions so far are saved.`);
 
   const tally = { approved: 0, rejected: 0, skipped: 0 };

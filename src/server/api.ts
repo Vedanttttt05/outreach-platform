@@ -21,12 +21,14 @@ import {
   GREETING_FALLBACK,
   LINKEDIN_NOTE_LIMIT,
   linkedinNote,
+  projectFor,
   sendingSetupIssues,
   type LinkedinNoteCompany,
 } from '../services/composer.js';
 import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
 import { linkedinSearchLinks, parseStoredPeople } from '../services/linkedin.js';
 import { ollamaStatus } from '../services/ollama.js';
+import { loadProjects } from '../services/projects.js';
 import { quotaUsed } from '../services/quota.js';
 import type { RecalculateSummary } from '../services/rescore.js';
 import {
@@ -464,7 +466,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
       counts,
       ollama,
       templateError,
-      setupIssues: sendingSetupIssues(),
+      setupIssues: await sendingSetupIssues(),
       minScore: env.MIN_SCORE,
       autoApproveMinScore: env.AUTO_APPROVE_MIN_SCORE ?? null,
       dryRun: env.DRY_RUN,
@@ -474,26 +476,33 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
   app.get('/api/leads', async (request) => {
     const q = leadQuery.parse(request.query);
     const where = leadWhere(q);
-    const [total, rows] = await Promise.all([
+    const [total, rows, projects] = await Promise.all([
       prisma.lead.count({ where }),
       prisma.lead.findMany({
         where,
         orderBy: LEAD_ORDER,
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
-        include: { company: { select: LEAD_COMPANY_SELECT } },
+        include: { company: { select: { ...LEAD_COMPANY_SELECT, homepageText: true } } },
       }),
+      // A broken projects.json shows up in the email preview; the list still loads.
+      loadProjects().catch(() => null),
     ]);
     return {
       total,
       page: q.page,
       pageSize: q.pageSize,
       minScore: env.MIN_SCORE,
-      items: rows.map(({ company, ...lead }) => ({
-        ...lead,
-        greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK,
-        company: company && { ...company, city: company.city?.name ?? null },
-      })),
+      items: rows.map(({ company, ...lead }) => {
+        const match = projects ? projectFor(company, projects) : null;
+        const { homepageText: _text, ...companyFields } = company ?? { homepageText: null };
+        return {
+          ...lead,
+          greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK,
+          company: company && { ...companyFields, city: company.city?.name ?? null },
+          project: match && { name: match.project.name, because: match.sharedTech.length ? match.sharedTech : match.topics },
+        };
+      }),
     };
   });
 

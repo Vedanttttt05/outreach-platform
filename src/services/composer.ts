@@ -2,10 +2,11 @@ import { existsSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { env } from '../config/env.js';
 import { BUSINESS_WORDS_REGEX } from '../config/keywords.js';
-import type { Company, Lead } from '../db/client.js';
+import type { Company, Lead, Prisma } from '../db/client.js';
 import { shortCompanyName } from '../utils/normalize.js';
 import { isRoleWord } from './emailExtractor.js';
 import { topServiceOrTech } from './personalizer.js';
+import { loadProjects, pickProject, projectLine, PROJECTS_FILE, type Project, type ProjectCompany, type ProjectMatch } from './projects.js';
 import { loadTemplate, renderTemplate, type RenderedTemplate, type Template, type TemplateName } from './template.js';
 
 /** Greeting when the contact's first name isn't known: "Hi there,". */
@@ -14,6 +15,7 @@ export const GREETING_FALLBACK = 'there';
 /** .env.example values that would otherwise go out in real emails. */
 const EXAMPLE_SENDER_NAME = 'Your Name';
 const EXAMPLE_GITHUB_URL = /github\.com\/your-username/i;
+const EXAMPLE_GMAIL_USER = 'you@gmail.com';
 
 /**
  * The first name to greet, or null when the stored name isn't safely a person's first name: initials
@@ -26,17 +28,38 @@ export function firstNameFor(name: string | null | undefined): string | null {
   return first.charAt(0).toUpperCase() + first.slice(1);
 }
 
+/** The company fields an email can use (select these when loading a lead to email). */
+export const EMAIL_COMPANY_SELECT = {
+  name: true,
+  techStack: true,
+  matchedKeywords: true,
+  description: true,
+  homepageText: true,
+} satisfies Prisma.CompanySelect;
+
 export interface EmailParts {
   lead: Pick<Lead, 'name' | 'personalizedLine'>;
-  company: Pick<Company, 'name'> | null;
+  company: (Pick<Company, 'name'> & Partial<ProjectCompany>) | null;
 }
 
-/** Every value a template can use. */
-export function templateValues({ lead, company }: EmailParts): Record<string, string | null> {
+const projectFacts = (company: EmailParts['company']): ProjectCompany => ({
+  techStack: company?.techStack ?? [],
+  matchedKeywords: company?.matchedKeywords ?? [],
+  description: company?.description ?? null,
+  homepageText: company?.homepageText ?? null,
+});
+
+/** The project an email to this company mentions (null without projects). */
+export const projectFor = (company: EmailParts['company'], projects: readonly Project[]): ProjectMatch =>
+  pickProject(projects, projectFacts(company));
+
+/** Every value a template can use. {{projectLine}} needs your projects (templates/projects.json). */
+export function templateValues({ lead, company }: EmailParts, projects: readonly Project[] | null = null): Record<string, string | null> {
   return {
     firstName: firstNameFor(lead.name) ?? GREETING_FALLBACK,
     company: company ? shortCompanyName(company.name) : null,
     personalizedLine: lead.personalizedLine,
+    projectLine: projects ? projectLine(projectFor(company, projects)) : null,
     senderName: env.SENDER_NAME ?? null,
     githubUrl: env.GITHUB_PROFILE_URL ?? null,
   };
@@ -45,13 +68,19 @@ export function templateValues({ lead, company }: EmailParts): Record<string, st
 const HINTS: Record<string, string> = {
   company: 'this contact has no company',
   personalizedLine: 'run `npm run personalize` or write one when reviewing',
+  projectLine: `describe your projects in ${PROJECTS_FILE}`,
   senderName: 'set SENDER_NAME in .env',
   githubUrl: 'set GITHUB_PROFILE_URL in .env',
 };
 
+export const usesPlaceholder = (template: Template, name: string): boolean =>
+  new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`).test(`${template.subject ?? ''}\n${template.body}`);
+
 /** Renders one of the templates for a lead; throws a TemplateError naming what's missing. */
 export async function composeEmail(type: TemplateName, parts: EmailParts): Promise<RenderedTemplate> {
-  return renderTemplate(await loadTemplate(type), templateValues(parts), HINTS);
+  const template = await loadTemplate(type);
+  const projects = usesPlaceholder(template, 'projectLine') ? await loadProjects() : null;
+  return renderTemplate(template, templateValues(parts, projects), HINTS);
 }
 
 /** LinkedIn's limit for the note on a connection request. */
@@ -82,15 +111,25 @@ export function resumeFile(): string | null {
 
 export const resumeName = (): string | null => (env.RESUME_PATH ? basename(env.RESUME_PATH) : null);
 
-/** Settings that must be fixed before real emails go out (shown in the review screen). */
-export function sendingSetupIssues(): string[] {
+/** Settings that must be fixed before real emails go out (shown in the review screen, checked before sending). */
+export async function sendingSetupIssues(): Promise<string[]> {
   const issues: string[] = [];
   if (!env.SENDER_NAME || env.SENDER_NAME === EXAMPLE_SENDER_NAME) issues.push('SENDER_NAME in .env is still "Your Name"; emails are signed with it.');
   if (!env.GITHUB_PROFILE_URL || EXAMPLE_GITHUB_URL.test(env.GITHUB_PROFILE_URL)) {
     issues.push('GITHUB_PROFILE_URL in .env still points to the example profile.');
   }
   if (!resumeFile()) issues.push(`No resume at ${env.RESUME_PATH ?? '(RESUME_PATH not set)'}; add your PDF there or change RESUME_PATH.`);
+  const initial = await loadTemplate('initial').catch(() => null);
+  if (initial && usesPlaceholder(initial, 'projectLine')) {
+    try {
+      const projects = await loadProjects();
+      if (projects.some((p) => EXAMPLE_GITHUB_URL.test(p.url ?? ''))) issues.push(`${PROJECTS_FILE} still links an example repository.`);
+    } catch (error) {
+      issues.push((error as Error).message);
+    }
+  }
   const missingMail = (['GMAIL_USER', 'GMAIL_APP_PASSWORD'] as const).filter((key) => !env[key]);
+  if (env.GMAIL_USER === EXAMPLE_GMAIL_USER) issues.push('GMAIL_USER in .env is still the example address.');
   if (missingMail.length > 0) issues.push(`${missingMail.join(' and ')} not set in .env (only needed to send).`);
   return issues;
 }
