@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { closeDrawer, fmt, html, progressBar, toast } from './ui.js';
+import { closeDrawer, emptyState, fmt, html, icon, progressBar, toast } from './ui.js';
 import * as cities from './views/cities.js';
 import * as companies from './views/companies.js';
 import * as jobs from './views/jobs.js';
@@ -27,10 +27,11 @@ async function renderRoute() {
   // Views that attach handlers to the shared container must not keep firing on the next page.
   root.onclick = null;
   root.oninput = null;
+  root.onchange = null;
   try {
     await currentView.render(root, params);
   } catch (error) {
-    root.innerHTML = html`<div class="card"><h2>Couldn't load this page</h2><p class="muted">${error.message}</p><p class="small">Is the database reachable? Check the terminal running <code>npm run ui</code>.</p></div>`.toString();
+    root.innerHTML = html`<div class="card">${emptyState('alert', "Couldn't load this page", html`${error.message}<br>Is the database reachable? Check the terminal running <code>npm run ui</code>.`)}</div>`.toString();
   }
 }
 
@@ -63,21 +64,22 @@ async function refreshNavCounts() {
 function renderWidget(running, queued) {
   setCount('jobs', running.length + queued.length);
   if (running.length === 0 && queued.length === 0) {
-    widget.innerHTML = html`<div class="muted small">No job running</div>`.toString();
+    widget.innerHTML = html`<div class="job-widget-idle"><span class="live-dot"></span>No jobs running</div>`.toString();
     return;
   }
   widget.innerHTML = html`
-    <a href="#/jobs" class="job-widget-link">
+    <a href="#/jobs" class="job-widget-link" title="Open Jobs">
+      <div class="job-widget-head"><span class="live-dot ${running.length ? 'on' : ''}"></span>${running.length ? `${running.length} running` : 'Waiting to start'}</div>
       ${running.slice(0, 3).map((job) => {
         const { done, total } = job.progress;
         return html`<div class="job-widget-item">
-          <div class="job-widget-label">${job.label}</div>
-          ${progressBar(done, total)}
-          <div>${total ? `${fmt.number(done)} / ${fmt.number(total)}` : 'Starting…'} · ${fmt.duration(job.startedAt)}</div>
+          <div class="job-widget-label" title="${job.label}">${job.label}</div>
+          ${progressBar(done, total, 'live')}
+          <div class="job-widget-meta"><span>${total ? `${fmt.number(done)} / ${fmt.number(total)}` : 'Starting…'}</span><span>${fmt.duration(job.startedAt)}</span></div>
         </div>`;
       })}
       ${running.length > 3 ? html`<div>+${running.length - 3} more running</div>` : ''}
-      ${queued.length ? html`<div class="job-widget-queue">${queued.length} queued · next: ${queued[0].label}</div>` : ''}
+      ${queued.length ? html`<div class="job-widget-queue" title="Next: ${queued[0].label}">${queued.length} queued · next: ${queued[0].label}</div>` : ''}
     </a>`.toString();
 }
 
@@ -106,7 +108,7 @@ async function poll() {
     if (currentView === jobs) jobs.update(root, { running, queued });
     else if (finishedAny && !isEditing()) renderRoute(); // show the new data
   } catch {
-    widget.innerHTML = html`<div class="small" style="color:#fca5a5">Server not reachable</div>`.toString();
+    widget.innerHTML = html`<div class="job-widget-error">${icon('alert')}Server not reachable</div>`.toString();
   }
   clearTimeout(pollTimer);
   pollTimer = setTimeout(poll, activeIds.size ? 1500 : 6000);
@@ -121,25 +123,30 @@ document.getElementById('drawer-backdrop').addEventListener('click', closeDrawer
 
 // ─── Theme ───────────────────────────────────────────────────────────────────
 
-const themeToggle = document.getElementById('theme-toggle');
-const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
-const isDark = () => (document.documentElement.dataset.theme ?? (systemDark.matches ? 'dark' : 'light')) === 'dark';
+// System (follow Windows), light or dark; the choice is kept in this browser.
+const themeSwitch = document.getElementById('theme-switch');
 
 function showTheme() {
-  themeToggle.querySelector('span').textContent = isDark() ? 'Light theme' : 'Dark theme';
+  const current = document.documentElement.dataset.theme ?? 'system';
+  for (const button of themeSwitch.querySelectorAll('[data-theme-choice]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.themeChoice === current));
+  }
 }
 
-themeToggle.addEventListener('click', () => {
-  const next = isDark() ? 'light' : 'dark';
-  document.documentElement.dataset.theme = next;
+themeSwitch.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-theme-choice]');
+  if (!button) return;
+  const choice = button.dataset.themeChoice;
+  if (choice === 'system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = choice;
   try {
-    localStorage.setItem('theme', next);
+    if (choice === 'system') localStorage.removeItem('theme');
+    else localStorage.setItem('theme', choice);
   } catch {
     // Private window: the choice lasts until the page closes.
   }
   showTheme();
 });
-systemDark.addEventListener('change', showTheme);
 showTheme();
 
 renderRoute();

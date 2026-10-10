@@ -1,6 +1,6 @@
 import { startJob } from '../actions.js';
 import { api } from '../api.js';
-import { fmt, html, scoreBadge, toast, withBusy } from '../ui.js';
+import { confidencePill, emptyState, fmt, html, icon, loading, pagerBar, scoreBadge, toast, withBusy } from '../ui.js';
 import { showCompany } from './companies.js';
 
 const DEFAULTS = { q: '', city: '', minFit: '3', email: 'any', found: '', showContacted: '', page: '1' };
@@ -25,7 +25,7 @@ export function linkedinBlock(companyId, li) {
   return html`
     <div class="li-block" data-company="${companyId}">
       <div class="actions">
-        ${li.url ? external(li.url, 'Company page', 'btn btn-sm btn-primary') : external(li.search.companies, 'Find company page')}
+        ${li.url ? external(li.url, 'Company page', 'btn btn-sm btn-li') : external(li.search.companies, 'Find company page')}
         ${external(li.search.hiring, 'HR & recruiters')}
         ${external(li.search.leaders, 'Founders & tech leads')}
       </div>
@@ -35,13 +35,13 @@ export function linkedinBlock(companyId, li) {
             ${li.people.map((p) => html`<a class="chip" href="${p.url}" target="_blank" rel="noopener noreferrer">${p.name ?? 'Profile'}${p.role ? ` · ${p.role}` : ''} ↗</a>`)}
           </div>`
         : ''}
-      ${li.note !== null ? html`<textarea name="note" rows="2" aria-label="Connection note">${li.note}</textarea>` : ''}
+      ${li.note !== null ? html`<textarea name="note" rows="1" aria-label="Connection note">${li.note}</textarea>` : ''}
       <div class="li-footer">
         <div class="li-status">${contactedStatus(li.contactedAt)}</div>
         ${li.note !== null
           ? html`<div class="li-note-meta">
               <span class="small ${length > li.noteLimit ? 'over' : 'muted'}" data-count title="LinkedIn allows ${li.noteLimit} characters in a connection note">${length} / ${li.noteLimit}</span>
-              <button class="btn btn-sm" data-action="copy-note">Copy note</button>
+              <button class="btn btn-sm" data-action="copy-note">${icon('copy')}Copy note</button>
             </div>`
           : ''}
       </div>
@@ -50,8 +50,8 @@ export function linkedinBlock(companyId, li) {
 
 function contactedStatus(contactedAt) {
   return contactedAt
-    ? html`<span class="pill conf-high">contacted ${fmt.ago(contactedAt)}</span> <button class="btn btn-sm" data-action="li-contacted" data-value="false">Undo</button>`
-    : html`<button class="btn btn-sm" data-action="li-contacted" data-value="true">Mark as contacted</button>`;
+    ? html`<span class="pill conf-high">${icon('check')}contacted ${fmt.ago(contactedAt)}</span> <button class="btn btn-sm btn-ghost" data-action="li-contacted" data-value="false">Undo</button>`
+    : html`<button class="btn btn-sm" data-action="li-contacted" data-value="true">${icon('check')}Mark as contacted</button>`;
 }
 
 /** Handles the block's buttons and note counter inside `container` (a page or the drawer), once per element. */
@@ -90,8 +90,8 @@ export function bindLinkedinBlocks(container, { onContacted } = {}) {
 function emailSummary(leads) {
   const live = leads.filter((l) => l.status !== 'REJECTED');
   if (leads.length === 0) return html`<span class="pill status-rejected">no email found</span>`;
-  const best = (live[0] ?? leads[0]);
-  return html`<span class="muted small">Email: ${best.email} (${best.confidence.toLowerCase()})${leads.length > 1 ? ` +${leads.length - 1}` : ''}</span>`;
+  const best = live[0] ?? leads[0];
+  return html`<span class="email-hint" title="The best address found for this company">${icon('mail')}${best.email}${confidencePill(best.confidence)}${leads.length > 1 ? ` +${leads.length - 1}` : ''}</span>`;
 }
 
 function card(c, minScore) {
@@ -102,23 +102,13 @@ function card(c, minScore) {
         ${scoreBadge(c.score, minScore)}
         <div class="grow">
           <a href="#" class="company-name" data-action="company" data-company="${c.id}">${c.name}</a>
-          <div class="muted small">${place || '—'}${c.website ? html` · <a href="${c.website}" target="_blank" rel="noopener">${c.domain ?? 'website'} ↗</a>` : ''} · fit ${c.fitScore}</div>
+          <div class="sub-line">${place || '—'}${c.website ? html` · <a href="${c.website}" target="_blank" rel="noopener">${c.domain ?? 'website'} ↗</a>` : ''} · fit ${c.fitScore}</div>
         </div>
         ${emailSummary(c.leads)}
       </header>
       ${c.techStack.length ? html`<div class="chips">${c.techStack.slice(0, 8).map((t) => html`<span class="chip">${t}</span>`)}</div>` : ''}
       ${linkedinBlock(c.id, c.linkedin)}
     </article>`;
-}
-
-function pager(data) {
-  const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
-  return html`
-    <span class="muted">${fmt.number(data.total)} companies · page ${data.page} of ${pages}</span>
-    <div class="actions">
-      <button class="btn btn-sm" data-page="${data.page - 1}" ${data.page <= 1 ? 'disabled' : ''}>← Previous</button>
-      <button class="btn btn-sm" data-page="${data.page + 1}" ${data.page >= pages ? 'disabled' : ''}>Next →</button>
-    </div>`;
 }
 
 export async function render(root, params) {
@@ -131,25 +121,25 @@ export async function render(root, params) {
       <div class="page-header">
         <div>
           <h1>LinkedIn</h1>
-          <p class="muted">Companies that fit, best first, with their LinkedIn page, people linked from their website, and searches for
+          <p>Companies that fit, best first, with their LinkedIn page, people linked from their website, and searches for
             HR and founders at that company. Open them in your browser, connect, and paste the note. Nothing on LinkedIn is automated.</p>
         </div>
         <div class="actions">
-          <button class="btn" data-action="collect" title="Reads the websites of the companies matching the city and fit filters again, to pick up their LinkedIn page and people (companies scored before this existed have none yet). Runs in the background, about a second per company.">Find LinkedIn links</button>
+          <button class="btn" data-action="collect" title="Reads the websites of the companies matching the city and fit filters again, to pick up their LinkedIn page and people (companies scored before this existed have none yet). Runs in the background, about a second per company.">${icon('search')}Find LinkedIn links</button>
         </div>
       </div>
-      <div class="filters">
+      <div class="toolbar filters">
         <input type="search" name="q" placeholder="Search company or domain" value="${filters.q}">
-        <select name="city">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
-        <label title="The score without the email rules: backend tech is 3, interns/freshers on the careers page 2, apps 1">Fit at least <input type="number" name="minFit" value="${filters.minFit}" style="width:70px"></label>
-        <select name="email">
+        <select name="city" title="City">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
+        <label title="The score without the email rules: backend tech is 3, interns/freshers on the careers page 2, apps 1">Fit at least <input type="number" name="minFit" value="${filters.minFit}"></label>
+        <select name="email" title="Email">
           ${option('any', 'With or without email', filters.email)}${option('without', 'No email found', filters.email)}${option('with', 'Has an email too', filters.email)}
         </select>
         <label><input type="checkbox" name="found" ${filters.found === 'true' ? 'checked' : ''}> Links LinkedIn on its site</label>
         <label><input type="checkbox" name="showContacted" ${filters.showContacted === 'true' ? 'checked' : ''}> Show contacted</label>
       </div>
       <div class="banner banner-error" id="note-banner" hidden></div>
-      <div class="lead-list" id="li-list"><div class="card empty">Loading…</div></div>
+      <div class="lead-list" id="li-list"><div class="card">${loading()}</div></div>
       <div class="pager card" id="li-pager"></div>
     </div>`.toString();
 
@@ -167,13 +157,13 @@ export async function render(root, params) {
       if (current !== requestId) return;
       list.innerHTML = data.items.length
         ? html`${data.items.map((c) => card(c, data.minScore))}`.toString()
-        : html`<div class="card empty">No companies match. Lower "Fit at least", or score more companies.</div>`.toString();
-      pagerEl.innerHTML = pager(data).toString();
+        : html`<div class="card">${emptyState('userPlus', 'No companies match', 'Lower “Fit at least”, or score more companies.')}</div>`.toString();
+      pagerEl.innerHTML = pagerBar(data, ['company', 'companies']).toString();
       pagerEl.hidden = data.total <= data.pageSize;
       noteBanner.hidden = !data.noteError;
       noteBanner.textContent = data.noteError ? `templates/linkedin.md can't be used: ${data.noteError}` : '';
     } catch (error) {
-      list.innerHTML = html`<div class="card empty">${error.message}</div>`.toString();
+      list.innerHTML = html`<div class="card">${emptyState('alert', "Couldn't load companies", error.message)}</div>`.toString();
     }
   };
 

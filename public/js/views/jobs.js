@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { fmt, html, progressBar, statusPill, toast, withBusy } from '../ui.js';
+import { emptyState, fmt, html, icon, progressBar, statusPill, toast, withBusy } from '../ui.js';
 
 function summary(job) {
   const r = job.result;
@@ -43,31 +43,37 @@ const LANE_LABEL = {
   inbox: 'mail',
   recalculate: 'web + AI',
 };
+const JOB_ICONS = { discover: 'globe', enrich: 'target', fitcheck: 'sparkles', personalize: 'pencil', recalculate: 'refresh', send: 'send', inbox: 'inbox' };
+
+const jobIcon = (job) => html`<span class="job-icon">${icon(JOB_ICONS[job.type] ?? 'activity')}</span>`;
+const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 function runningCard(job) {
   const { done, total } = job.progress;
   const percent = total ? Math.floor((done / total) * 100) : 0;
+  const eta = fmt.eta(job.startedAt, done, total);
   return html`
     <div class="card job-card" data-job="${job.id}">
       <div class="job-card-head">
+        ${jobIcon(job)}
         <div class="grow">
           <h2>${job.label}</h2>
-          <div class="muted small">
-            <span class="lane">${LANE_LABEL[job.type] ?? ''}</span>
-            Started ${fmt.ago(job.startedAt)} · running ${fmt.duration(job.startedAt)}
-          </div>
+          <div class="muted small"><span class="lane">${LANE_LABEL[job.type] ?? ''}</span>Started ${fmt.ago(job.startedAt)} · running ${fmt.duration(job.startedAt)}</div>
         </div>
-        <button class="btn btn-danger btn-sm" data-action="cancel" data-id="${job.id}">Cancel</button>
+        <button class="btn btn-danger btn-sm" data-action="cancel" data-id="${job.id}">${icon('x')}Cancel</button>
       </div>
-      ${progressBar(done, total)}
-      <div class="muted small">${total ? `${fmt.number(done)} of ${fmt.number(total)} · ${percent}%` : 'Starting…'}</div>
-      <div class="log" data-log="${job.id}">${job.events.map((e) => html`<div class="${e.level}">${new Date(e.at).toLocaleTimeString()}  ${e.message}</div>`)}</div>
+      ${progressBar(done, total, 'live')}
+      <div class="job-progress">
+        <span>${total ? html`<strong>${fmt.number(done)}</strong> of ${fmt.number(total)} · ${percent}%` : 'Starting…'}</span>
+        <span>${eta}</span>
+      </div>
+      <div class="log" data-log="${job.id}">${job.events.map((e) => html`<div class="${e.level}"><span class="time">${time(e.at)}</span>  ${e.message}</div>`)}</div>
     </div>`;
 }
 
 function runningSection(running) {
   if (running.length === 0) {
-    return html`<div class="card"><h2>Running now</h2><p class="muted">Nothing is running. Start discovery or scoring from the Overview or Cities page, or opening lines from the Review page.</p></div>`;
+    return html`<div class="card">${emptyState('activity', 'Nothing running', 'Start discovery or scoring from the Overview or Cities page, or opening lines from the Review page. Jobs you start show up here with their progress and log.')}</div>`;
   }
   return html`${running.map(runningCard)}`;
 }
@@ -76,14 +82,16 @@ function queuedSection(queued) {
   if (queued.length === 0) return html``;
   return html`
     <div class="card">
-      <h2>Queued <span class="count">${queued.length}</span></h2>
-      <p class="muted small">Each starts as soon as the job ahead of it in the same lane (web, AI or mail) finishes; different lanes run at the same time.</p>
+      <div class="card-head"><div>
+        <h2>Queued <span class="count">${queued.length}</span></h2>
+        <p>Each starts as soon as the job ahead of it in the same lane (web, AI or mail) finishes; different lanes run at the same time.</p>
+      </div></div>
       <ul class="queue">
         ${queued.map(
           (job, index) => html`<li>
             <span class="queue-pos">${index + 1}</span>
-            <div class="grow"><strong>${job.label}</strong><div class="muted small"><span class="lane">${LANE_LABEL[job.type] ?? ''}</span> queued ${fmt.ago(job.queuedAt)}</div></div>
-            <button class="btn btn-sm" data-action="cancel" data-id="${job.id}">Remove</button>
+            <div class="grow"><strong>${job.label}</strong><div class="muted small"><span class="lane">${LANE_LABEL[job.type] ?? ''}</span>queued ${fmt.ago(job.queuedAt)}</div></div>
+            <button class="btn btn-sm btn-ghost" data-action="cancel" data-id="${job.id}">Remove</button>
           </li>`,
         )}
       </ul>
@@ -91,13 +99,13 @@ function queuedSection(queued) {
 }
 
 function history(jobs) {
-  if (jobs.length === 0) return html`<tr><td colspan="5" class="empty">No finished jobs yet.</td></tr>`;
+  if (jobs.length === 0) return html`<tr><td colspan="5">${emptyState('clock', 'No finished jobs yet', 'Finished jobs are listed here until the UI restarts.')}</td></tr>`;
   return jobs.map(
     (job) => html`<tr>
-      <td><strong>${job.label}</strong></td>
+      <td><div class="history-job">${jobIcon(job)}<strong>${job.label}</strong></div></td>
       <td>${statusPill(job.status)}</td>
-      <td>${job.startedAt ? fmt.date(job.startedAt) : '—'}</td>
-      <td>${job.startedAt ? fmt.duration(job.startedAt, job.finishedAt) : '—'}</td>
+      <td class="muted" title="${job.startedAt ? fmt.date(job.startedAt) : ''}">${job.startedAt ? fmt.ago(job.startedAt) : '—'}</td>
+      <td class="muted">${job.startedAt ? fmt.duration(job.startedAt, job.finishedAt) : '—'}</td>
       <td class="small">${summary(job)}</td>
     </tr>`,
   );
@@ -106,12 +114,13 @@ function history(jobs) {
 export async function render(root) {
   const { running, queued, history: past } = await api.jobs();
   root.innerHTML = html`
-    <div class="page-header"><div><h1>Jobs</h1><p class="muted">Discovery, scoring, AI checks and sending run in the background, side by side when they can. Start as many as you like: the rest wait in the queue.</p></div></div>
+    <div class="page-header"><div><h1>Jobs</h1><p>Discovery, scoring, AI checks and sending run in the background, side by side when they can. Start as many as you like: the rest wait in the queue.</p></div></div>
     <div id="running">${runningSection(running)}</div>
     <div id="queued">${queuedSection(queued)}</div>
     <div class="card flush">
+      <div class="card-head"><div><h2>Finished</h2></div></div>
       <div class="table-wrap"><table>
-        <thead><tr><th>Finished job</th><th>Status</th><th>Started</th><th>Took</th><th>Result</th></tr></thead>
+        <thead><tr><th>Job</th><th>Status</th><th>Started</th><th>Took</th><th>Result</th></tr></thead>
         <tbody>${history(past)}</tbody>
       </table></div>
     </div>`.toString();

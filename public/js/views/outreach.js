@@ -1,6 +1,6 @@
 import { startJob } from '../actions.js';
 import { api } from '../api.js';
-import { fmt, html, scoreBadge, statusPill, withBusy } from '../ui.js';
+import { emptyState, fmt, html, icon, loading, pagerBar, progressBar, scoreBadge, statusPill, withBusy } from '../ui.js';
 import { showCompany } from './companies.js';
 
 const DEFAULTS = { view: 'active', q: '', page: '1' };
@@ -10,7 +10,12 @@ const TABS = [
   { id: 'bounced', label: 'Bounced', statuses: ['BOUNCED'] },
 ];
 const STEP = { INITIAL: 'First email', FOLLOWUP_1: 'Follow-up 1', FOLLOWUP_2: 'Follow-up 2' };
-const EVENT = { REPLY: ['reply', 'conf-high'], OPT_OUT: ['asked to stop', 'status-unsubscribed'], BOUNCE: ['bounce', 'status-bounced'], AUTO_REPLY: ['automatic reply', 'conf-medium'] };
+const EVENT = {
+  REPLY: ['reply', 'conf-high', 'reply', 'tone-good'],
+  OPT_OUT: ['asked to stop', 'status-unsubscribed', 'ban', 'tone-bad'],
+  BOUNCE: ['bounce', 'status-bounced', 'alert', 'tone-bad'],
+  AUTO_REPLY: ['automatic reply', 'conf-medium', 'inbox', 'tone-accent'],
+};
 
 function readFilters(params) {
   return Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, params.get(key) ?? value]));
@@ -26,25 +31,27 @@ const count = (status, statuses) => statuses.reduce((sum, s) => sum + (status.co
 function banners(status) {
   return html`
     ${status.dryRun
-      ? html`<div class="banner banner-warn"><div><strong>Dry run.</strong> DRY_RUN=true in .env: “Send” writes each email to <code>logs/dry-run.log</code>
+      ? html`<div class="banner banner-warn">${icon('info')}<div><strong>Dry run.</strong> DRY_RUN=true in .env: “Dry run” writes each email to <code>logs/dry-run.log</code>
           and changes nothing, so you can read exactly what would go out. Set <code>DRY_RUN=false</code> and restart the UI to send for real.</div></div>`
-      : html`<div class="banner"><div><strong>Live.</strong> Emails go out from ${status.sender} through Gmail.</div></div>`}
+      : html`<div class="banner banner-quiet">${icon('send')}<div><strong>Live.</strong> Emails go out from ${status.sender} through Gmail.</div></div>`}
     ${status.setupIssues.length
-      ? html`<div class="banner ${status.dryRun ? 'banner-warn' : 'banner-error'}"><div><strong>Fix before sending for real:</strong>
+      ? html`<div class="banner ${status.dryRun ? 'banner-warn' : 'banner-error'}">${icon('alert')}<div><strong>Fix before sending for real:</strong>
           <ul>${status.setupIssues.map((issue) => html`<li>${issue}</li>`)}</ul></div></div>`
       : ''}
-    ${status.bounceProblem ? html`<div class="banner banner-error"><div><strong>Sending is paused.</strong> ${status.bounceProblem}</div></div>` : ''}`;
+    ${status.bounceProblem ? html`<div class="banner banner-error">${icon('alert')}<div><strong>Sending is paused.</strong> ${status.bounceProblem}</div></div>` : ''}`;
 }
 
 function stats(status) {
+  const kpi = (iconName, tone, label, value, sub = '') =>
+    html`<div class="kpi"><div class="label"><span class="label-icon ${tone}">${icon(iconName)}</span>${label}</div><div class="value">${value}</div>${sub}</div>`;
   return html`
-    <div class="stats">
-      <div class="stat"><div class="value">${status.sentToday}<span class="muted small"> / ${status.dailyLimit}</span></div><div class="label">Sent today</div></div>
-      <div class="stat"><div class="value">${fmt.number(status.readyToSend)}</div><div class="label">Approved, ready to send${status.waiting ? ` (+${status.waiting} waiting)` : ''}</div></div>
-      <div class="stat"><div class="value">${fmt.number(status.followupsDue)}</div><div class="label">Follow-ups due</div></div>
-      <div class="stat"><div class="value">${fmt.number(count(status, TABS[0].statuses))}</div><div class="label">Waiting for a reply</div></div>
-      <div class="stat"><div class="value">${fmt.number(count(status, TABS[1].statuses))}</div><div class="label">Replied</div></div>
-      <div class="stat"><div class="value">${fmt.number(count(status, TABS[2].statuses))}</div><div class="label">Bounced</div></div>
+    <div class="kpis">
+      ${kpi('send', 'tone-accent', 'Sent today', html`${status.sentToday}<span class="of">/ ${status.dailyLimit}</span>`, progressBar(status.sentToday, status.dailyLimit))}
+      ${kpi('checkSquare', '', 'Ready to send', fmt.number(status.readyToSend), status.waiting ? html`<div class="sub">+${status.waiting} waiting</div>` : '')}
+      ${kpi('clock', '', 'Follow-ups due', fmt.number(status.followupsDue))}
+      ${kpi('mail', '', 'Waiting for a reply', fmt.number(count(status, TABS[0].statuses)))}
+      ${kpi('reply', 'tone-good', 'Replied', fmt.number(count(status, TABS[1].statuses)))}
+      ${kpi('alert', 'tone-bad', 'Bounced', fmt.number(count(status, TABS[2].statuses)))}
     </div>`;
 }
 
@@ -54,21 +61,22 @@ function actions(status) {
   const [minDelay, maxDelay] = status.delaySec.map((s) => Math.round(s / 60));
   return html`
     <div class="card">
-      <h2>Send</h2>
-      <p class="muted small">
-        Each run checks the inbox first (anyone who replied or bounced gets no follow-up), sends due follow-ups, then first emails to approved leads:
-        best companies first, one contact per company, ${minDelay}–${maxDelay} minutes apart, at most ${status.dailyLimit} a day,
-        only ${status.sendWindow?.label ?? "in sending hours"} (dry runs any time).
-        Follow-ups go ${status.followupDays[0]} days after the first email and ${status.followupDays[1]} days after that, in the same thread.
-      </p>
-      <div class="actions">
-        <button class="btn btn-primary" data-action="send" ${blocked || left === 0 ? 'disabled' : ''}>${status.dryRun ? 'Dry run' : 'Send'}</button>
-        <label class="small">up to <input type="number" name="limit" min="1" max="${status.dailyLimit}" value="${Math.min(left || status.dailyLimit, status.dailyLimit)}" style="width:70px"> emails</label>
+      <div class="card-head"><div><h2>Send</h2><p>Checks the inbox, sends due follow-ups, then first emails to approved leads, best companies first.</p></div></div>
+      <div class="send-row">
+        <button class="btn btn-primary" data-action="send" ${blocked || left === 0 ? 'disabled' : ''}>${icon('send')}${status.dryRun ? 'Dry run' : 'Send'}</button>
+        <label>up to <input type="number" name="limit" min="1" max="${status.dailyLimit}" value="${Math.min(left || status.dailyLimit, status.dailyLimit)}"> emails</label>
         <button class="btn" data-action="followups" ${blocked || status.followupsDue === 0 ? 'disabled' : ''}>Only follow-ups (${status.followupsDue})</button>
-        <button class="btn" data-action="inbox" ${status.mailConfigured ? '' : 'disabled'} title="${status.mailConfigured ? 'Record replies and bounces now' : 'Needs GMAIL_USER and GMAIL_APP_PASSWORD in .env'}">Check inbox</button>
+        <button class="btn" data-action="inbox" ${status.mailConfigured ? '' : 'disabled'} title="${status.mailConfigured ? 'Record replies and bounces now' : 'Needs GMAIL_USER and GMAIL_APP_PASSWORD in .env'}">${icon('inbox')}Check inbox</button>
       </div>
       ${left === 0 ? html`<p class="small muted">Today's limit is used up; the rest goes out tomorrow.</p>` : ''}
       ${!status.dryRun && status.sendWindow?.closed ? html`<p class="small muted">Outside sending hours: a run now only checks the inbox. ${status.sendWindow.closed}</p>` : ''}
+      <details class="explain">
+        <summary>${icon('chevronRight')}How sending works</summary>
+        <p>Each run checks the inbox first (anyone who replied or bounced gets no follow-up), sends due follow-ups, then first emails to approved leads:
+          best companies first, one contact per company, ${minDelay}–${maxDelay} minutes apart, at most ${status.dailyLimit} a day,
+          only ${status.sendWindow?.label ?? 'in sending hours'} (dry runs any time).
+          Follow-ups go ${status.followupDays[0]} days after the first email and ${status.followupDays[1]} days after that, in the same thread.</p>
+      </details>
     </div>`;
 }
 
@@ -81,7 +89,7 @@ function tabs(status, filters) {
 function eventLine(event) {
   if (!event) return '';
   const [label, cls] = EVENT[event.type] ?? [event.type, ''];
-  return html`<div class="small"><span class="pill ${cls}">${label}</span> <span class="muted">${fmt.ago(event.receivedAt)}</span> ${event.snippet ?? ''}</div>`;
+  return html`<div class="event-line"><span class="pill ${cls}">${label}</span> <span class="muted">${fmt.ago(event.receivedAt)}</span> ${event.snippet ?? ''}</div>`;
 }
 
 function row(lead, view, minScore) {
@@ -96,7 +104,7 @@ function row(lead, view, minScore) {
     <td>${c ? scoreBadge(c.score, minScore) : ''}</td>
     <td>
       ${c ? html`<a href="#" class="company-name" data-company="${c.id}">${c.name}</a>` : '(no company)'}
-      <div class="muted small">${lead.email}${lead.name ? ` · ${lead.name}` : ''}${c?.city ? ` · ${c.city}` : ''}</div>
+      <div class="sub-line">${lead.email}${lead.name ? ` · ${lead.name}` : ''}${c?.city ? ` · ${c.city}` : ''}</div>
       ${eventLine(lead.latestEvent)}
     </td>
     <td>${statusPill(lead.status)}</td>
@@ -105,32 +113,31 @@ function row(lead, view, minScore) {
   </tr>`;
 }
 
+const EMPTY = {
+  active: ['send', 'No emails sent yet', 'Approve emails on the Review page, then use Send (or Dry run) above.'],
+  replied: ['reply', 'No replies yet', 'Replies show up here after an inbox check; the follow-ups to them stop on their own.'],
+  bounced: ['alert', 'No bounces', 'Addresses that bounce are listed here and never emailed again.'],
+};
+
 function table(data, view) {
   const columns = view === 'active' ? 5 : 4;
   return html`
     <table>
-      <thead><tr><th></th><th>Company · contact</th><th>Status</th><th>Sent</th>${view === 'active' ? html`<th>Next follow-up</th>` : ''}</tr></thead>
+      <thead><tr><th>Score</th><th>Company · contact</th><th>Status</th><th>Sent</th>${view === 'active' ? html`<th>Next follow-up</th>` : ''}</tr></thead>
       <tbody>${data.items.length
         ? data.items.map((lead) => row(lead, view, data.minScore))
-        : html`<tr><td colspan="${columns}" class="empty">${view === 'active' ? 'No emails sent yet.' : 'Nothing here yet.'}</td></tr>`}</tbody>
+        : html`<tr><td colspan="${columns}">${emptyState(...EMPTY[view])}</td></tr>`}</tbody>
     </table>`;
 }
 
-function pager(data) {
-  const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
-  return html`
-    <span class="muted">${fmt.number(data.total)} contacts · page ${data.page} of ${pages}</span>
-    <div class="actions">
-      <button class="btn btn-sm" data-page="${data.page - 1}" ${data.page <= 1 ? 'disabled' : ''}>← Previous</button>
-      <button class="btn btn-sm" data-page="${data.page + 1}" ${data.page >= pages ? 'disabled' : ''}>Next →</button>
-    </div>`;
-}
-
 function activity(events) {
-  if (events.length === 0) return html`<p class="muted small">Replies, automatic answers and bounces show up here after an inbox check.</p>`;
-  return html`<ul class="activity">${events.map(
-    (e) => html`<li>${eventLine(e)}<div class="muted small">${e.lead.company?.name ?? ''} · ${e.lead.email}</div></li>`,
-  )}</ul>`;
+  if (events.length === 0) {
+    return html`<p class="muted small">Replies, automatic answers and bounces show up here after an inbox check.</p>`;
+  }
+  return html`<ul class="activity">${events.map((e) => {
+    const [, , iconName, tone] = EVENT[e.type] ?? [e.type, '', 'mail', ''];
+    return html`<li><span class="label-icon ${tone}">${icon(iconName)}</span><div>${eventLine(e)}<div class="muted small">${e.lead.company?.name ?? ''} · ${e.lead.email}</div></div></li>`;
+  })}</ul>`;
 }
 
 export async function render(root, params) {
@@ -142,19 +149,19 @@ export async function render(root, params) {
       <div class="page-header">
         <div>
           <h1>Outreach</h1>
-          <p class="muted">Send approved emails, follow up, and see who replied. Approve emails on the <a href="#/review">Review</a> page first.</p>
+          <p>Send approved emails, follow up, and see who replied. Approve emails on the <a href="#/review">Review</a> page first.</p>
         </div>
       </div>
       ${banners(status)}
       ${stats(status)}
       <div class="grid grid-2">
         ${actions(status)}
-        <div class="card"><h2>Inbox activity</h2>${activity(events)}</div>
+        <div class="card"><div class="card-head"><div><h2>Inbox activity</h2></div></div>${activity(events)}</div>
       </div>
       <div id="outreach-tabs">${tabs(status, filters)}</div>
-      <div class="filters"><input type="search" name="q" placeholder="Search company or email" value="${filters.q}"></div>
+      <div class="toolbar"><input type="search" name="q" placeholder="Search company or email" value="${filters.q}"></div>
       <div class="card flush">
-        <div class="table-wrap" id="outreach-table"><p class="empty">Loading…</p></div>
+        <div class="table-wrap" id="outreach-table">${loading()}</div>
         <div class="pager" id="outreach-pager"></div>
       </div>
     </div>`.toString();
@@ -171,10 +178,10 @@ export async function render(root, params) {
       const data = await api.outreachLeads(filters);
       if (current !== requestId) return;
       tableEl.innerHTML = table(data, filters.view).toString();
-      pagerEl.innerHTML = pager(data).toString();
+      pagerEl.innerHTML = pagerBar(data, ['contact', 'contacts']).toString();
       pagerEl.hidden = data.total <= data.pageSize;
     } catch (error) {
-      tableEl.innerHTML = html`<p class="empty">${error.message}</p>`.toString();
+      tableEl.innerHTML = emptyState('alert', "Couldn't load contacts", error.message).toString();
     }
   };
 

@@ -1,6 +1,6 @@
 import { writeLines } from '../actions.js';
 import { api } from '../api.js';
-import { closeDrawer, confidencePill, fmt, html, openDrawer, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
+import { closeDrawer, confidencePill, drawerClose, emptyState, fmt, html, icon, loading, openDrawer, pagerBar, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
 import { companyBadges, showCompany } from './companies.js';
 
 const DEFAULTS = { view: 'review', city: '', minScore: '', q: '', lineSource: '', kind: 'all', page: '1' };
@@ -24,6 +24,12 @@ const EMAIL_SOURCES = {
   CSV: 'your import',
 };
 
+const EMPTY = {
+  review: ['checkSquare', 'Nothing left to review', 'No emails match these filters. Change them, or score more companies.'],
+  ready: ['send', 'Nothing approved yet', 'Approved emails wait here until you send them from the Outreach page.'],
+  rejected: ['ban', 'Nothing rejected', 'Rejected contacts are kept here; “Restore” brings one back.'],
+};
+
 const wordCount = (text) => (text?.trim() ? text.trim().split(/\s+/).length : 0);
 
 function readFilters(params) {
@@ -36,17 +42,19 @@ function writeFilters(filters) {
 }
 
 function banners(status) {
-  const { ollama, setupIssues, templateError } = status;
+  const { ollama, setupIssues, templateError, counts } = status;
   return html`
-    ${templateError ? html`<div class="banner banner-error"><div><strong>templates/initial.md can't be used:</strong> ${templateError}</div></div>` : ''}
+    ${templateError ? html`<div class="banner banner-error">${icon('alert')}<div><strong>templates/initial.md can't be used:</strong> ${templateError}</div></div>` : ''}
     ${ollama.problem
-      ? html`<div class="banner banner-warn"><div>
+      ? html`<div class="banner banner-warn">${icon('alert')}<div>
           <strong>Opening lines will be rule-based</strong> ("I saw that X works on Y projects."), which is fine but generic.
-          <div class="small">${ollama.problem}. Then use “Rewrite rule-based lines” here.</div>
+          <div class="small">${ollama.problem}. Then use “Rewrite rule-based” here.</div>
         </div></div>`
-      : html`<div class="banner"><div>Opening lines are written by <strong>${ollama.model}</strong>, running locally in Ollama.</div></div>`}
+      : html`<div class="banner banner-quiet">${icon('sparkles')}<div>Opening lines are written by <strong>${ollama.model}</strong>, running locally in Ollama.${counts.ruleBased > 0
+          ? html` <span class="muted">${fmt.number(counts.ruleBased)} are rule-based (written while Ollama was busy or unreachable); “Rewrite” redoes them with the model.</span>`
+          : ''}</div></div>`}
     ${setupIssues.length > 0
-      ? html`<div class="banner banner-warn"><div><strong>Fix before sending</strong> (reviewing works without these):
+      ? html`<div class="banner banner-warn">${icon('alert')}<div><strong>Fix before sending</strong> (reviewing works without these):
           <ul>${setupIssues.map((issue) => html`<li>${issue}</li>`)}</ul></div></div>`
       : ''}`;
 }
@@ -58,13 +66,13 @@ function header(status) {
     <div class="page-header">
       <div>
         <h1>Review</h1>
-        <p class="muted">Check each email's opening line, fix the greeting if needed, and approve what you want sent. Nothing is sent from this page${dryRun ? ', and DRY_RUN is on' : ''}.</p>
+        <p>Check each email's opening line, fix the greeting if needed, and approve what you want sent. Nothing is sent from this page${dryRun ? ', and dry run is on' : ''}.</p>
       </div>
       <div class="actions">
-        ${canRedo ? html`<button class="btn" data-action="redo">Rewrite ${fmt.number(counts.ruleBased)} rule-based lines</button>` : ''}
+        ${canRedo ? html`<button class="btn" data-action="redo" title="Runs in the background with ${ollama.model}">${icon('refresh')}Rewrite ${fmt.number(counts.ruleBased)} rule-based</button>` : ''}
         <button class="btn btn-primary" data-action="write" ${counts.withoutLine > 0 ? '' : 'disabled'}
           title="${counts.withoutLine > 0 ? 'Runs in the background; Ollama if available, otherwise rule-based' : 'Every queued lead has an opening line'}">
-          Write opening lines${counts.withoutLine > 0 ? ` (${fmt.number(counts.withoutLine)})` : ''}
+          ${icon('sparkles')}Write opening lines${counts.withoutLine > 0 ? ` (${fmt.number(counts.withoutLine)})` : ''}
         </button>
       </div>
     </div>`;
@@ -80,14 +88,14 @@ function tabs(status, filters) {
 function filterBar(cities, filters, minScore) {
   const option = (value, label, current) => html`<option value="${value}" ${String(current) === String(value) ? 'selected' : ''}>${label}</option>`;
   return html`
-    <div class="filters">
+    <div class="toolbar">
       <input type="search" name="q" placeholder="Search company, domain or email" value="${filters.q}">
-      <select name="city">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
-      <input type="number" name="minScore" placeholder="Min score (${minScore})" value="${filters.minScore}" style="width:150px">
-      <select name="kind">
+      <select name="city" title="City">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
+      <input type="number" name="minScore" placeholder="Min score (${minScore})" value="${filters.minScore}" style="width:140px">
+      <select name="kind" title="Kind of company">
         ${option('all', 'All companies', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}
       </select>
-      <select name="lineSource">
+      <select name="lineSource" title="Who wrote the opening line">
         ${option('', 'Any opening line', filters.lineSource)}${option('OLLAMA', 'Written by Ollama', filters.lineSource)}
         ${option('FALLBACK', 'Rule-based', filters.lineSource)}${option('MANUAL', 'Edited by you', filters.lineSource)}
         ${option('NONE', 'No line yet', filters.lineSource)}
@@ -95,8 +103,9 @@ function filterBar(cities, filters, minScore) {
     </div>
     ${filters.view === 'review'
       ? html`<div class="bulk">
-          <span>Approve every lead with an opening line whose company scores at least</span>
-          <input type="number" name="bulkMin" value="${Math.max(minScore, 7)}" style="width:80px">
+          ${icon('checkSquare')}
+          <span>Approve every lead with an opening line at companies scoring at least</span>
+          <input type="number" name="bulkMin" value="${Math.max(minScore, 7)}">
           <button class="btn btn-sm" data-action="approve-all">Approve all</button>
         </div>`
       : ''}`;
@@ -107,83 +116,82 @@ function leadCard(lead, view, minScore) {
   const [sourceLabel, sourceClass] = LINE_SOURCES[lead.lineSource] ?? ['no line yet', 'status-rejected'];
   const place = [c.locality && c.locality !== c.city ? c.locality : null, c.city].filter(Boolean).join(', ');
   const keywords = (c.matchedKeywords ?? []).filter((k) => k !== 'Internships');
+  const who = [lead.name, lead.role].filter(Boolean).join(', ');
   return html`
     <article class="lead-card" data-id="${lead.id}">
       <header>
         ${scoreBadge(c.score ?? null, minScore)}
         <div class="grow">
-          <a href="#" class="company-name" data-action="company" data-company="${c.id}">${c.name ?? '(no company)'}</a>${companyBadges({ ...c, hasLinkedin: false })}
-          <div class="muted small">${place || '—'}${c.website ? html` · <a href="${c.website}" target="_blank" rel="noopener">${c.domain ?? 'website'} ↗</a>` : ''}</div>
+          <div class="name-line"><a href="#" class="company-name" data-action="company" data-company="${c.id}">${c.name ?? '(no company)'}</a>${companyBadges({ ...c, hasLinkedin: false })}${view !== 'review' ? statusPill(lead.status) : ''}</div>
+          <div class="sub-line">${place || '—'}${c.website ? html` · <a href="${c.website}" target="_blank" rel="noopener">${c.domain ?? 'website'} ↗</a>` : ''}</div>
         </div>
-        ${view !== 'review' ? statusPill(lead.status) : ''}
+        <div class="lead-to">
+          <div class="to">${icon('mail')}<strong>${lead.email}</strong></div>
+          <div class="meta">${who ? html`<span>${who}</span><span>·</span>` : ''}${confidencePill(lead.confidence)}<span>via ${EMAIL_SOURCES[lead.emailSource] ?? lead.emailSource}</span></div>
+        </div>
       </header>
-      ${keywords.length ? html`<div class="chips">${keywords.slice(0, 8).map((k) => html`<span class="chip">${k}</span>`)}</div>` : ''}
-      <div class="lead-to">
-        <span>To <strong>${lead.email}</strong>${lead.name ? html` <span class="muted">(${lead.name}${lead.role ? `, ${lead.role}` : ''})</span>` : lead.role ? html` <span class="muted">(${lead.role})</span>` : ''}</span>
-        ${confidencePill(lead.confidence)}
-        <span class="muted small">found via ${EMAIL_SOURCES[lead.emailSource] ?? lead.emailSource}</span>
-      </div>
-      <div class="draft" title="The start of the email; “Preview email” shows all of it">
+      <div class="draft" title="The start of the email; “Preview” shows all of it">
         <label class="greeting" title="Name used in the greeting; leave empty for “Hi there,”">Hi <input type="text" name="name" value="${lead.greeting === 'there' ? '' : lead.greeting}" placeholder="there">,</label>
         ${lead.context?.before ? html`<p class="draft-text">${lead.context.before}</p>` : ''}
-        <textarea name="line" rows="2" placeholder="No opening line yet. Write one, or use “Write opening lines” above.">${lead.personalizedLine ?? ''}</textarea>
-        ${lead.context?.after ? html`<p class="draft-text muted">${lead.context.after}</p>` : ''}
+        <textarea name="line" rows="1" aria-label="Opening line" placeholder="No opening line yet. Write one, or use “Write opening lines” above.">${lead.personalizedLine ?? ''}</textarea>
+        ${lead.context?.after ? html`<p class="draft-text after">${lead.context.after}</p>` : ''}
       </div>
-      ${lead.project
-        ? html`<div class="muted small" title="Picked from templates/projects.json by the tech and topics on their site">Mentions your project: <strong>${lead.project.name}</strong>${lead.project.because.length ? ` (matches ${lead.project.because.join(', ')})` : ''}</div>`
+      ${keywords.length || lead.project
+        ? html`<div class="lead-facts">
+            ${lead.project
+              ? html`<span class="fact" title="Picked from templates/projects.json by the tech and topics on their site">${icon('folder')}Mentions <strong>${lead.project.name}</strong>${lead.project.because.length ? ` (matches ${lead.project.because.join(', ')})` : ''}</span>`
+              : ''}
+            ${keywords.length ? html`<span class="fact">${icon('cpu')}<span class="chips">${keywords.slice(0, 6).map((k) => html`<span class="chip">${k}</span>`)}${keywords.length > 6 ? html`<span class="chip chip-more">+${keywords.length - 6}</span>` : ''}</span></span>` : ''}
+          </div>`
         : ''}
       <footer>
         <div class="actions">
-          ${view === 'review' ? html`<button class="btn btn-primary btn-sm" data-action="approve" ${lead.personalizedLine ? '' : 'disabled'} title="Needs an opening line">Approve</button>` : ''}
-          ${view === 'ready' ? html`<button class="btn btn-sm" data-action="unapprove">Back to review</button>` : ''}
-          ${view === 'rejected' ? html`<button class="btn btn-sm" data-action="restore">Restore</button>` : ''}
-          <button class="btn btn-sm" data-action="preview">Preview email</button>
-          ${c.jobsUrl ? html`<a class="btn btn-sm" href="${c.jobsUrl}" target="_blank" rel="noopener" title="Apply on their jobs or careers page too">Apply ↗</a>` : ''}
-          ${view !== 'rejected' ? html`<button class="btn btn-sm btn-danger" data-action="reject">Reject</button>` : ''}
+          ${view === 'review' ? html`<button class="btn btn-primary btn-sm" data-action="approve" ${lead.personalizedLine ? '' : 'disabled'} title="Needs an opening line">${icon('check')}Approve</button>` : ''}
+          ${view === 'ready' ? html`<button class="btn btn-sm" data-action="unapprove">${icon('reply')}Back to review</button>` : ''}
+          ${view === 'rejected' ? html`<button class="btn btn-sm" data-action="restore">${icon('reply')}Restore</button>` : ''}
+          <button class="btn btn-sm" data-action="preview">${icon('eye')}Preview</button>
+          ${c.jobsUrl ? html`<a class="btn btn-sm" href="${c.jobsUrl}" target="_blank" rel="noopener" title="Apply on their jobs or careers page too">${icon('briefcase')}Apply</a>` : ''}
+          ${view !== 'rejected' ? html`<button class="btn btn-sm btn-ghost btn-danger" data-action="reject">${icon('x')}Reject</button>` : ''}
         </div>
         <div class="line-meta">
-          <span class="pill ${sourceClass}" data-source>${sourceLabel}</span>
+          <span class="pill ${sourceClass}" data-source title="Who wrote the opening line">${sourceLabel}</span>
           <span class="muted small" data-words>${wordCount(lead.personalizedLine)} words</span>
         </div>
       </footer>
     </article>`;
 }
 
-function pager(data) {
-  const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
-  return html`
-    <span class="muted">${fmt.number(data.total)} leads · page ${data.page} of ${pages}</span>
-    <div class="actions">
-      <button class="btn btn-sm" data-page="${data.page - 1}" ${data.page <= 1 ? 'disabled' : ''}>← Previous</button>
-      <button class="btn btn-sm" data-page="${data.page + 1}" ${data.page >= pages ? 'disabled' : ''}>Next →</button>
-    </div>`;
-}
-
 function previewDrawer(preview) {
   return html`
-    <button class="btn btn-sm close" data-action="close">Close ✕</button>
-    <h1>Email preview</h1>
-    <p class="muted small">Exactly what this contact would receive. Change the wording in <code>templates/initial.md</code>.</p>
+    ${drawerClose()}
+    <div class="drawer-head"><div class="grow">
+      <h1>Email preview</h1>
+      <div class="sub-line">Exactly what this contact would receive. Change the wording in <code>templates/initial.md</code>.</div>
+    </div></div>
     ${preview.setupIssues.length
-      ? html`<div class="banner banner-warn"><div><strong>Fix before sending:</strong><ul>${preview.setupIssues.map((i) => html`<li>${i}</li>`)}</ul></div></div>`
+      ? html`<div class="banner banner-warn" style="margin-top:16px">${icon('alert')}<div><strong>Fix before sending:</strong><ul>${preview.setupIssues.map((i) => html`<li>${i}</li>`)}</ul></div></div>`
       : ''}
-    <dl class="kv">
-      <dt>To</dt><dd>${preview.to}</dd>
-      <dt>Subject</dt><dd><strong>${preview.subject}</strong></dd>
-      <dt>Attachment</dt><dd>${preview.attachment ?? html`<span style="color:var(--bad)">none: no resume file at RESUME_PATH</span>`}</dd>
-    </dl>
-    <div class="email-body">${preview.text}</div>
-    <p class="muted small">Sent as plain text with a simple HTML version.</p>
-    <div class="actions">
-      <button class="btn btn-sm" data-action="test-send" data-id="${preview.leadId}" title="Sends this exact email (with the resume) to your own GMAIL_USER, so you can see it in Gmail. Nothing changes for this lead.">Send me a test</button>
+    <div class="mail">
+      <dl class="mail-head">
+        <dt>To</dt><dd>${preview.to}</dd>
+        <dt>Subject</dt><dd><strong>${preview.subject}</strong></dd>
+        <dt>Attached</dt><dd>${preview.attachment
+          ? html`<span class="attachment">${icon('paperclip')}${preview.attachment}</span>`
+          : html`<span class="warn-text">none: no resume file at RESUME_PATH</span>`}</dd>
+      </dl>
+      <div class="mail-body">${preview.text}</div>
+    </div>
+    <div class="actions" style="margin-top:14px">
+      <button class="btn btn-sm" data-action="test-send" data-id="${preview.leadId}" title="Sends this exact email (with the resume) to your own GMAIL_USER, so you can see it in Gmail. Nothing changes for this lead.">${icon('send')}Send me a test</button>
+      <span class="muted small">Sent as plain text with a simple HTML version.</span>
     </div>`;
 }
 
 function errorDrawer(message) {
   return html`
-    <button class="btn btn-sm close" data-action="close">Close ✕</button>
-    <h1>Can't build this email</h1>
-    <div class="banner banner-error"><div>${message}</div></div>`;
+    ${drawerClose()}
+    <div class="drawer-head"><div class="grow"><h1>Can't build this email</h1></div></div>
+    <div class="banner banner-error" style="margin-top:16px">${icon('alert')}<div>${message}</div></div>`;
 }
 
 export async function render(root, params) {
@@ -197,7 +205,7 @@ export async function render(root, params) {
       ${banners(status)}
       <div id="review-tabs">${tabs(status, filters)}</div>
       <div id="review-filters">${filterBar(cities, filters, minScore)}</div>
-      <div class="lead-list" id="lead-list"><div class="card empty">Loading…</div></div>
+      <div class="lead-list" id="lead-list"><div class="card">${loading()}</div></div>
       <div class="pager card" id="lead-pager"></div>
     </div>`.toString();
   // Handlers live on this page's element, so they disappear with it when you navigate away.
@@ -221,11 +229,11 @@ export async function render(root, params) {
       if (current !== requestId) return;
       list.innerHTML = data.items.length
         ? html`${data.items.map((lead) => leadCard(lead, filters.view, minScore))}`.toString()
-        : html`<div class="card empty">${filters.view === 'review' ? 'Nothing left to review with these filters.' : 'No leads here yet.'}</div>`.toString();
-      pagerEl.innerHTML = pager(data).toString();
+        : html`<div class="card">${emptyState(...EMPTY[filters.view])}</div>`.toString();
+      pagerEl.innerHTML = pagerBar(data, ['email', 'emails']).toString();
       pagerEl.hidden = data.total <= data.pageSize;
     } catch (error) {
-      list.innerHTML = html`<div class="card empty">${error.message}</div>`.toString();
+      list.innerHTML = html`<div class="card">${emptyState('alert', "Couldn't load emails", error.message)}</div>`.toString();
     }
   };
 

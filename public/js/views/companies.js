@@ -1,10 +1,11 @@
 import { rescoreCompany } from '../actions.js';
 import { api } from '../api.js';
-import { closeDrawer, confidencePill, fmt, html, openDrawer, scoreBadge, statusPill, withBusy } from '../ui.js';
+import { closeDrawer, confidencePill, drawerClose, emptyState, fmt, html, icon, loading, openDrawer, pagerBar, scoreBadge, statusPill, withBusy } from '../ui.js';
 import { bindLinkedinBlocks, linkedinBlock } from './linkedin.js';
 
 const DEFAULTS = { q: '', city: '', source: '', status: 'all', kind: 'all', minScore: '', hasEmail: '', sort: 'score', page: '1' };
 const SOURCES = ['OVERTURE', 'OVERPASS', 'YC', 'FOURSQUARE', 'GEOAPIFY', 'GITHUB', 'MCA', 'CSV'];
+const COLUMNS = 6;
 
 function readFilters(params) {
   return Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, params.get(key) ?? value]));
@@ -20,7 +21,8 @@ function writeFilters(filters) {
 function contactsCell(c) {
   const leads = c.leads.filter((l) => l.status !== 'REJECTED');
   if (leads.length > 0) {
-    return html`${leads.map((l) => html`<div class="small">${confidencePill(l.confidence)} ${l.email}</div>`)}`;
+    return html`${leads.slice(0, 2).map((l) => html`<div class="contact-line">${confidencePill(l.confidence)}<span>${l.email}</span></div>`)}
+      ${leads.length > 2 ? html`<div class="muted small">+${leads.length - 2} more</div>` : ''}`;
   }
   if (c.leads.length > 0) return html`<span class="muted small">${c.leads.length} below min score</span>`;
   if (c.listingEmails.length > 0) return html`<span class="muted small" title="${c.listingEmails.join(', ')}">${c.listingEmails.length} from listing</span>`;
@@ -29,36 +31,28 @@ function contactsCell(c) {
 
 /** Product company, hiring now, LinkedIn found: small badges after the name. */
 export function companyBadges(c) {
-  return html`${c.product ? html` <span class="badge badge-product" title="Builds its own product (YC, or the AI check says so)">Product</span>` : ''}${c.hiring ? html` <span class="badge badge-hiring" title="Hiring now">Hiring</span>` : ''}${c.hasLinkedin ? html` <span class="chip li-chip" title="Its website links its LinkedIn page or people">in</span>` : ''}`;
+  if (!c.product && !c.hiring && !c.hasLinkedin) return '';
+  return html`<span class="badges">${c.product ? html`<span class="badge badge-product" title="Builds its own product (YC, or the AI check says so)">Product</span>` : ''}${c.hiring ? html`<span class="badge badge-hiring" title="Hiring now">Hiring</span>` : ''}${c.hasLinkedin ? html`<span class="li-mark" title="Its website links its LinkedIn page or people">in</span>` : ''}</span>`;
 }
 
 function rows(data) {
-  if (data.items.length === 0) return html`<tr><td colspan="7" class="empty">No companies match these filters.</td></tr>`;
+  if (data.items.length === 0) {
+    return html`<tr><td colspan="${COLUMNS}">${emptyState('search', 'No companies match these filters', 'Clear the search or pick another city, status or kind.')}</td></tr>`;
+  }
   return data.items.map(
     (c) => html`<tr class="clickable" data-id="${c.id}">
       <td>${scoreBadge(c.score, data.minScore)}</td>
       <td>
-        <div class="company-name">${c.name}${companyBadges(c)}</div>
-        <div class="muted small">${[c.locality, c.domain].filter(Boolean).join(' · ') || '—'}</div>
-        ${c.enrichError ? html`<div class="small" style="color:var(--mid)">${c.enrichError}</div>` : ''}
+        <div class="name-line"><span class="company-name">${c.name}</span>${companyBadges(c)}</div>
+        <div class="sub-line">${[c.locality, c.domain].filter(Boolean).join(' · ') || '—'}</div>
+        ${c.enrichError ? html`<div class="sub-line warn-text" title="Why the site couldn't be read">${c.enrichError}</div>` : ''}
       </td>
       <td>${c.city ?? '—'}</td>
       <td>${contactsCell(c)}</td>
-      <td class="small">${c.phone ? c.phone.split(';')[0] : '—'}</td>
-      <td><div class="chips">${c.techStack.slice(0, 4).map((t) => html`<span class="chip">${t}</span>`)}${c.techStack.length > 4 ? html`<span class="chip">+${c.techStack.length - 4}</span>` : ''}</div></td>
-      <td class="small muted">${c.source.toLowerCase()}</td>
+      <td><div class="chips">${c.techStack.slice(0, 4).map((t) => html`<span class="chip">${t}</span>`)}${c.techStack.length > 4 ? html`<span class="chip chip-more">+${c.techStack.length - 4}</span>` : ''}</div></td>
+      <td><span class="tag">${c.source.toLowerCase()}</span></td>
     </tr>`,
   );
-}
-
-function pager(data) {
-  const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
-  return html`
-    <span class="muted">${fmt.number(data.total)} companies · page ${data.page} of ${pages}</span>
-    <div class="actions">
-      <button class="btn btn-sm" data-page="${data.page - 1}" ${data.page <= 1 ? 'disabled' : ''}>← Previous</button>
-      <button class="btn btn-sm" data-page="${data.page + 1}" ${data.page >= pages ? 'disabled' : ''}>Next →</button>
-    </div>`;
 }
 
 const COMPANY_KINDS = {
@@ -76,65 +70,84 @@ function fitNote(c) {
   if (!c.enrichedAt) return '';
   const verdict = c.fitCheck;
   return html`
-    <p class="small muted">Fit score, ignoring which contacts were found: <strong>${c.fitScore}</strong>.</p>
+    <p class="note">Fit score, ignoring which contacts were found: <strong>${c.fitScore}</strong>.</p>
     ${verdict
-      ? html`<p class="small muted">AI check by ${verdict.model} (${fmt.ago(verdict.checkedAt)}): ${COMPANY_KINDS[verdict.kind] ?? verdict.kind}${verdict.backendWork ? ', with backend work' : ''}. ${verdict.reason}</p>`
+      ? html`<p class="note">AI check by ${verdict.model} (${fmt.ago(verdict.checkedAt)}): ${COMPANY_KINDS[verdict.kind] ?? verdict.kind}${verdict.backendWork ? ', with backend work' : ''}. ${verdict.reason}</p>`
       : ''}`;
 }
+
+const signed = (points) => `${points > 0 ? '+' : ''}${points}`;
+const pointsClass = (points) => (points > 0 ? 'plus' : points < 0 ? 'minus' : 'zero');
 
 function breakdownList(company) {
   const items = Array.isArray(company.scoreBreakdown) ? company.scoreBreakdown : [];
   if (!company.enrichedAt) return html`<p class="muted">Not scored yet.</p>`;
   if (items.length === 0) return html`<p class="muted">No scoring rule matched (score 0).</p>`;
-  return html`<ul class="breakdown">${items.map(
-    (item) => html`<li><span class="pts ${item.points > 0 ? 'plus' : 'minus'}">${item.points > 0 ? '+' : ''}${item.points}</span>
-      <span><strong>${item.rule}</strong>${item.detail ? html`<div class="muted small">${item.detail}</div>` : ''}</span></li>`,
-  )}</ul>`;
+  return html`<ul class="breakdown">
+    ${items.map(
+      (item) => html`<li><span class="pts ${pointsClass(item.points)}">${signed(item.points)}</span>
+        <span><strong>${item.rule}</strong>${item.detail ? html`<div class="muted small">${item.detail}</div>` : ''}</span></li>`,
+    )}
+    <li class="total"><span class="pts ${pointsClass(company.score)}">${company.score}</span><span>Score <span class="muted small">· qualifies at ${company.minScore}</span></span></li>
+  </ul>`;
 }
 
 function detail(c) {
   const mapLink = c.lat && c.lng ? `https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lng}#map=17/${c.lat}/${c.lng}` : null;
+  const place = [c.locality && c.locality !== c.city ? c.locality : null, c.city].filter(Boolean).join(', ');
   return html`
-    <button class="btn btn-sm close" data-action="close">Close ✕</button>
-    <h1>${c.name}${companyBadges({ ...c, hasLinkedin: false })}</h1>
-    <p class="muted">${[c.locality, c.city].filter(Boolean).join(' · ')}</p>
-    <div class="actions" style="margin:12px 0">
-      ${scoreBadge(c.enrichedAt ? c.score : null, c.minScore)}
-      ${c.website ? html`<a class="btn btn-sm" href="${c.website}" target="_blank" rel="noopener">Website ↗</a>` : ''}
-      ${c.jobsUrl ? html`<a class="btn btn-sm" href="${c.jobsUrl}" target="_blank" rel="noopener" title="Their jobs or careers page">Apply ↗</a>` : ''}
-      ${mapLink ? html`<a class="btn btn-sm" href="${mapLink}" target="_blank" rel="noopener">Map ↗</a>` : ''}
-      <button class="btn btn-sm btn-primary" data-action="rescore" data-id="${c.id}">${c.enrichedAt ? 'Re-score' : 'Score now'}</button>
+    ${drawerClose()}
+    <div class="drawer-head">
+      <span class="score-lg">${scoreBadge(c.enrichedAt ? c.score : null, c.minScore)}</span>
+      <div class="grow">
+        <div class="name-line"><h1>${c.name}</h1>${companyBadges({ ...c, hasLinkedin: false })}</div>
+        <div class="sub-line">${[place, c.domain].filter(Boolean).join(' · ') || '—'}</div>
+      </div>
     </div>
-    ${c.enrichError ? html`<p class="small" style="color:var(--mid)">${c.enrichError}</p>` : ''}
+    <div class="actions top">
+      <button class="btn btn-sm btn-primary" data-action="rescore" data-id="${c.id}">${icon('refresh')}${c.enrichedAt ? 'Re-score' : 'Score now'}</button>
+      ${c.website ? html`<a class="btn btn-sm" href="${c.website}" target="_blank" rel="noopener">${icon('globe')}Website</a>` : ''}
+      ${c.jobsUrl ? html`<a class="btn btn-sm" href="${c.jobsUrl}" target="_blank" rel="noopener" title="Their jobs or careers page">${icon('briefcase')}Apply</a>` : ''}
+      ${mapLink ? html`<a class="btn btn-sm" href="${mapLink}" target="_blank" rel="noopener">${icon('map')}Map</a>` : ''}
+    </div>
+    ${c.enrichError ? html`<div class="banner banner-warn">${icon('alert')}<div>${c.enrichError}</div></div>` : ''}
 
-    <h3>Why this score</h3>
-    ${breakdownList(c)}
-    ${fitNote(c)}
+    <section class="section">
+      <h3 class="section-title">Why this score</h3>
+      ${breakdownList(c)}
+      ${fitNote(c)}
+    </section>
 
-    <h3>Contacts</h3>
-    ${c.leads.length === 0
-      ? html`<p class="muted">No contacts yet${c.enrichedAt ? '' : ' (score the company to find some)'}.</p>`
-      : html`<table><thead><tr><th>Email</th><th>Confidence</th><th>Status</th><th>Found via</th></tr></thead><tbody>
-          ${c.leads.map((l) => html`<tr><td>${l.email}${l.name ? html`<div class="muted small">${l.name}${l.role ? ` · ${l.role}` : ''}</div>` : ''}</td><td>${confidencePill(l.confidence)}</td><td>${statusPill(l.status)}</td><td class="small muted">${l.emailSource.toLowerCase().replace('_', ' ')}</td></tr>`)}
-        </tbody></table>`}
+    <section class="section">
+      <h3 class="section-title">Contacts</h3>
+      ${c.leads.length === 0
+        ? html`<p class="muted">No contacts yet${c.enrichedAt ? '' : ' (score the company to find some)'}.</p>`
+        : html`<div class="bordered"><table class="mini-table"><thead><tr><th>Email</th><th>Confidence</th><th>Status</th><th>Found via</th></tr></thead><tbody>
+            ${c.leads.map((l) => html`<tr><td>${l.email}${l.name ? html`<div class="muted small">${l.name}${l.role ? ` · ${l.role}` : ''}</div>` : ''}</td><td>${confidencePill(l.confidence)}</td><td>${statusPill(l.status)}</td><td class="small muted">${l.emailSource.toLowerCase().replace('_', ' ')}</td></tr>`)}
+          </tbody></table></div>`}
+    </section>
 
-    <h3>LinkedIn</h3>
-    ${linkedinBlock(c.id, c.linkedin)}
+    <section class="section">
+      <h3 class="section-title">LinkedIn</h3>
+      ${linkedinBlock(c.id, c.linkedin)}
+    </section>
 
-    <h3>Details</h3>
-    <dl class="kv">
-      <dt>Website</dt><dd>${c.website ?? '—'}</dd>
-      <dt>Phone</dt><dd>${c.phone ?? '—'}</dd>
-      <dt>Address</dt><dd>${c.address ?? '—'}</dd>
-      <dt>Careers page</dt><dd>${c.jobsUrl ? html`<a href="${c.jobsUrl}" target="_blank" rel="noopener">${c.jobsUrl}</a>` : c.hasCareersPage ? 'Yes' : 'Not found'}${c.mentionsInternship ? ' · mentions interns/freshers' : ''}</dd>
-      <dt>Tech</dt><dd><div class="chips">${c.techStack.length ? c.techStack.map((t) => html`<span class="chip">${t}</span>`) : '—'}</div></dd>
-      <dt>Listing emails</dt><dd>${c.discoveredEmails.length ? c.discoveredEmails.join(', ') : '—'}</dd>
-      <dt>Found via</dt><dd>${c.source.toLowerCase()}</dd>
-      <dt>Discovered</dt><dd>${fmt.date(c.discoveredAt)}</dd>
-      <dt>Scored</dt><dd>${fmt.date(c.enrichedAt)}</dd>
-    </dl>
-    ${c.description ? html`<h3>Description</h3><p>${c.description}</p>` : ''}
-    ${c.homepageText ? html`<h3>Homepage text</h3><div class="excerpt">${c.homepageText}</div>` : ''}`;
+    <section class="section">
+      <h3 class="section-title">Details</h3>
+      <dl class="kv">
+        <dt>Website</dt><dd>${c.website ? html`<a href="${c.website}" target="_blank" rel="noopener">${c.website}</a>` : '—'}</dd>
+        <dt>Phone</dt><dd>${c.phone ?? '—'}</dd>
+        <dt>Address</dt><dd>${c.address ?? '—'}</dd>
+        <dt>Careers page</dt><dd>${c.jobsUrl ? html`<a href="${c.jobsUrl}" target="_blank" rel="noopener">${c.jobsUrl}</a>` : c.hasCareersPage ? 'Yes' : 'Not found'}${c.mentionsInternship ? ' · mentions interns/freshers' : ''}</dd>
+        <dt>Tech</dt><dd><div class="chips">${c.techStack.length ? c.techStack.map((t) => html`<span class="chip">${t}</span>`) : '—'}</div></dd>
+        <dt>Listing emails</dt><dd>${c.discoveredEmails.length ? c.discoveredEmails.join(', ') : '—'}</dd>
+        <dt>Found via</dt><dd>${c.source.toLowerCase()}</dd>
+        <dt>Discovered</dt><dd>${fmt.date(c.discoveredAt)}</dd>
+        <dt>Scored</dt><dd>${fmt.date(c.enrichedAt)}</dd>
+      </dl>
+    </section>
+    ${c.description ? html`<section class="section"><h3 class="section-title">Description</h3><p>${c.description}</p></section>` : ''}
+    ${c.homepageText ? html`<section class="section"><h3 class="section-title">Homepage text</h3><div class="excerpt">${c.homepageText}</div></section>` : ''}`;
 }
 
 export async function showCompany(id) {
@@ -159,27 +172,27 @@ export async function render(root, params) {
     <div class="page-header">
       <div>
         <h1>Companies</h1>
-        <p class="muted">Highest score first. Click a company to see why it scored that way and who to contact.</p>
+        <p>Highest score first. Click a company to see why it scored that way and who to contact.</p>
       </div>
     </div>
-    <div class="filters">
-      <input type="search" name="q" placeholder="Search name, domain, locality or tech (e.g. Node.js)" value="${filters.q}">
-      <select name="city">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
-      <select name="status">
-        ${option('all', 'All', filters.status)}${option('qualified', 'Qualified', filters.status)}${option('scored', 'Scored', filters.status)}
+    <div class="toolbar filters">
+      <input type="search" name="q" placeholder="Search name, domain, locality or tech" value="${filters.q}">
+      <select name="city" title="City">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
+      <select name="status" title="Status">
+        ${option('all', 'Any status', filters.status)}${option('qualified', 'Qualified', filters.status)}${option('scored', 'Scored', filters.status)}
         ${option('below', 'Below min score', filters.status)}${option('pending', 'Not scored yet', filters.status)}
       </select>
-      <select name="kind">${option('all', 'All kinds', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}</select>
-      <select name="source">${option('', 'All sources', filters.source)}${SOURCES.map((s) => option(s, s.toLowerCase(), filters.source))}</select>
-      <input type="number" name="minScore" placeholder="Min score" value="${filters.minScore}" style="width:110px">
+      <select name="kind" title="Kind of company">${option('all', 'All kinds', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}</select>
+      <select name="source" title="Found via">${option('', 'All sources', filters.source)}${SOURCES.map((s) => option(s, s.toLowerCase(), filters.source))}</select>
+      <input type="number" name="minScore" placeholder="Min score" value="${filters.minScore}" style="width:104px">
       <label><input type="checkbox" name="hasEmail" ${filters.hasEmail === 'true' ? 'checked' : ''}> Has email</label>
-      <select name="sort">${option('score', 'Sort: score', filters.sort)}${option('name', 'Sort: name', filters.sort)}${option('newest', 'Sort: newest', filters.sort)}</select>
+      <select name="sort" title="Sort">${option('score', 'Sort: score', filters.sort)}${option('name', 'Sort: name', filters.sort)}${option('newest', 'Sort: newest', filters.sort)}</select>
     </div>
     <div class="card flush">
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Score</th><th>Company</th><th>City</th><th>Contacts</th><th>Phone</th><th>Tech</th><th>Source</th></tr></thead>
-          <tbody id="company-rows"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
+          <thead><tr><th>Score</th><th>Company</th><th>City</th><th>Contacts</th><th>Tech</th><th>Source</th></tr></thead>
+          <tbody id="company-rows"><tr><td colspan="${COLUMNS}">${loading()}</td></tr></tbody>
         </table>
       </div>
       <div class="pager" id="pager"></div>
@@ -196,9 +209,9 @@ export async function render(root, params) {
       const data = await api.companies({ ...filters, hasEmail: filters.hasEmail === 'true' ? 'true' : '' });
       if (current !== requestId) return; // a newer filter change won
       tbody.innerHTML = html`${rows(data)}`.toString();
-      pagerEl.innerHTML = pager(data).toString();
+      pagerEl.innerHTML = pagerBar(data, ['company', 'companies']).toString();
     } catch (error) {
-      tbody.innerHTML = html`<tr><td colspan="7" class="empty">${error.message}</td></tr>`.toString();
+      tbody.innerHTML = html`<tr><td colspan="${COLUMNS}">${emptyState('alert', "Couldn't load companies", error.message)}</td></tr>`.toString();
     }
   };
 
@@ -227,4 +240,3 @@ export async function render(root, params) {
 
   await load();
 }
-

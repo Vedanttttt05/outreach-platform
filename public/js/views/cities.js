@@ -1,24 +1,24 @@
 import { discoverCity, scoreCity } from '../actions.js';
 import { api } from '../api.js';
-import { fmt, html, toast, withBusy } from '../ui.js';
+import { emptyState, fmt, html, icon, loading, progressBar, toast, withBusy } from '../ui.js';
 
 function cityRows(cities) {
   if (cities.length === 0) {
-    return html`<tr><td colspan="8" class="empty">No cities yet. Add one above. Try "Bengaluru", "Pune" or "Delhi".</td></tr>`;
+    return html`<tr><td colspan="8">${emptyState('mapPin', 'No cities yet', 'Add one above. Try “Bengaluru”, “Pune” or “Delhi”.')}</td></tr>`;
   }
   return cities.map(
     (c) => html`<tr>
-      <td><a href="#/companies?city=${c.id}"><strong>${c.name}</strong></a><div class="muted small">${[c.state, c.country].filter(Boolean).join(', ')}</div></td>
+      <td><a class="company-name" href="#/companies?city=${c.id}">${c.name}</a><div class="sub-line">${[c.state, c.country].filter(Boolean).join(', ')}</div></td>
       <td>${c.hasLimits ? html`<span class="pill conf-high" title="Official city limits from OpenStreetMap">official limits</span>` : html`<span class="pill" title="OSM only has a center point; companies are matched by their address">address-based</span>`}</td>
       <td><label class="switch" title="${c.active ? 'Included in discovery and scoring' : 'Skipped'}"><input type="checkbox" data-action="toggle" data-id="${c.id}" ${c.active ? 'checked' : ''}><span></span></label></td>
       <td class="num">${fmt.number(c.companies)}</td>
-      <td class="num">${fmt.number(c.enriched)}</td>
-      <td class="num">${fmt.number(c.qualified)}</td>
-      <td>${fmt.ago(c.lastDiscoveredAt)}</td>
-      <td><div class="actions">
+      <td class="num"><div class="cell-progress">${fmt.number(c.enriched)}${progressBar(c.enriched, c.companies, c.enriched >= c.companies ? 'good' : '')}</div></td>
+      <td class="num"><strong>${fmt.number(c.qualified)}</strong></td>
+      <td class="muted">${fmt.ago(c.lastDiscoveredAt)}</td>
+      <td class="actions-cell"><div class="actions">
         <button class="btn btn-sm" data-action="discover" data-city="${c.name}" ${c.active ? '' : 'disabled'}>Discover</button>
         <button class="btn btn-sm" data-action="score" data-city="${c.name}" ${c.companies - c.enriched > 0 ? '' : 'disabled'}>Score</button>
-        ${c.companies === 0 ? html`<button class="btn btn-sm btn-danger" data-action="remove" data-id="${c.id}" data-name="${c.name}">Remove</button>` : ''}
+        ${c.companies === 0 ? html`<button class="btn btn-sm btn-ghost btn-danger" data-action="remove" data-id="${c.id}" data-name="${c.name}">Remove</button>` : ''}
       </div></td>
     </tr>`,
   );
@@ -29,15 +29,15 @@ export async function render(root) {
     <div class="page-header">
       <div>
         <h1>Cities</h1>
-        <p class="muted">Discovery searches around each active city. Satellite towns count as part of their city (Pimpri-Chinchwad for Pune, Secunderabad for Hyderabad...).</p>
+        <p>Discovery searches around each active city. Satellite towns count as part of their city (Pimpri-Chinchwad for Pune, Secunderabad for Hyderabad...).</p>
       </div>
     </div>
 
     <div class="card">
-      <h2>Add a city</h2>
+      <div class="card-head"><div><h2>Add a city</h2><p>Looked up in OpenStreetMap, so its official limits can bound the search.</p></div></div>
       <form class="inline-form" id="lookup-form">
         <input type="text" id="city-query" placeholder="e.g. Bengaluru, or Aurangabad, Maharashtra" autocomplete="off" required>
-        <button class="btn btn-primary" type="submit">Look up</button>
+        <button class="btn btn-primary" type="submit">${icon('search')}Look up</button>
       </form>
       <div id="lookup-result"></div>
     </div>
@@ -45,8 +45,8 @@ export async function render(root) {
     <div class="card flush">
       <div class="table-wrap">
         <table>
-          <thead><tr><th>City</th><th>Area</th><th>Active</th><th class="num">Companies</th><th class="num">Scored</th><th class="num">Qualified</th><th>Last discovered</th><th></th></tr></thead>
-          <tbody id="city-rows"><tr><td colspan="8" class="empty">Loading…</td></tr></tbody>
+          <thead><tr><th>City</th><th>Area</th><th>Active</th><th class="num">Companies</th><th class="num">Scored</th><th class="num">Qualify</th><th>Last discovered</th><th></th></tr></thead>
+          <tbody id="city-rows"><tr><td colspan="8">${loading()}</td></tr></tbody>
         </table>
       </div>
     </div>`.toString();
@@ -65,15 +65,16 @@ export async function render(root) {
     withBusy(button, async () => {
       const found = await api.lookupCity(query);
       result.innerHTML = html`
-        <div class="step" style="margin-top:12px">
-          <div>
-            <div class="title">${found.name}</div>
-            <div class="muted small">${found.displayName}</div>
+        <div class="lookup-result">
+          <span class="label-icon tone-accent">${icon('mapPin')}</span>
+          <div class="grow">
+            <div class="company-name">${found.name}</div>
+            <div class="sub-line">${found.displayName}</div>
             <div class="small" style="margin-top:4px">${found.hasLimits ? 'Official city limits available' : 'No official limits in OSM; matched by address'} · ~${found.sizeKm}</div>
           </div>
           <div class="actions">
             <button class="btn" data-action="cancel-add">Not this</button>
-            <button class="btn btn-primary" data-action="confirm-add" data-query="${query}">Add ${found.name}</button>
+            <button class="btn btn-primary" data-action="confirm-add" data-query="${query}">${icon('plus')}Add ${found.name}</button>
           </div>
         </div>`.toString();
     });

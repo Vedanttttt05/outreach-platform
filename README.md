@@ -56,9 +56,10 @@ npm run ui        # then open http://localhost:3000
 
 Everything below can be done from the UI:
 
-- **Overview:** totals (including qualifying product companies), the pipeline with one-click Discover,
-  Add YC startups and Score buttons, score distribution (with Recalculate scores and AI check) and which
-  sources are enabled.
+- **Overview:** the funnel from companies found to emails sent (including qualifying product companies),
+  the pipeline steps with one-click Discover, Add YC startups and Score buttons, the score distribution
+  (with Recalculate scores and AI check), recent jobs, per-city numbers, and which sources and services
+  are on.
 - **Cities:** look up and add cities (shows whether OSM has official limits), enable or disable
   them, and discover or score a city.
 - **Companies:** ranked by score, with filters (city, status, kind: product companies or hiring now,
@@ -81,8 +82,9 @@ Everything below can be done from the UI:
   inbox), and the others wait in a queue you can remove them from. Steps follow on their own: discovery
   queues scoring of the new companies, and scoring a city queues its AI check and opening lines.
 
-The sidebar shows how many contacts wait for review, replies, and running jobs. The theme follows your
-system (light or dark); the switch at the bottom of the sidebar overrides it.
+The sidebar shows how many contacts wait for review, replies, and running jobs, with the progress of
+whatever is running. The theme follows your system (light or dark); the switch at the bottom of the
+sidebar picks light or dark instead, or goes back to following the system.
 
 The server only listens on `127.0.0.1`, so it isn't reachable from other machines. Use `UI_PORT` in
 `.env` to change the port. The CLI commands below do the same things and are handy for scripting.
