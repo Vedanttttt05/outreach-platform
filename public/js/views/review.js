@@ -107,7 +107,7 @@ function filterBar(cities, filters, minScore, status) {
     ${filters.view === 'review'
       ? html`<div class="bulk">
           ${icon('checkSquare')}
-          <span>Approve the best contact of every company scoring at least</span>
+          <span title="A company’s best contact gets the email; its other contacts are used only if that one bounces">Approve every company scoring at least</span>
           <input type="number" name="bulkMin" value="${Math.max(minScore, 7)}">
           <button class="btn btn-sm" data-action="approve-all">Approve all</button>
           ${status?.newCompaniesPerDay
@@ -365,7 +365,7 @@ export async function render(root, params) {
         const min = Number(page.querySelector('input[name="bulkMin"]').value);
         if (!Number.isInteger(min)) throw new Error('Enter a whole-number score');
         const { approved } = await api.approveAll(min, filters.city ? Number(filters.city) : undefined);
-        toast(`Approved ${fmt.number(approved)} leads at companies scoring ${min}+`, 'success');
+        toast(`Approved ${fmt.number(approved)} contacts at companies scoring ${min}+`, 'success');
         await Promise.all([load(), refreshCounts()]);
       }
       if (action === 'approve') {

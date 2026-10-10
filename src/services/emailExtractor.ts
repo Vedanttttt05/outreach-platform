@@ -178,7 +178,9 @@ export function classifyEmail(candidate: EmailCandidate, companyName = ''): Clas
   if (candidate.source === 'PATTERN_GUESS') return result('LOW', 'guess', null, null);
   const leader = LEADER_MAILBOXES[local.replace(/[._-]/g, '')];
   if (leader) return result('HIGH', 'leader', null, leader);
-  if (tokens.some((t) => HIRING_MAILBOXES.includes(t))) return result('MEDIUM', 'hiring', null, 'HR');
+  if (tokens.some((t) => HIRING_MAILBOXES.includes(t) || LONG_HIRING_WORDS.some((word) => t.includes(word)))) {
+    return result('MEDIUM', 'hiring', null, 'HR');
+  }
   // A GitHub profile, a Hunter record or your own import names the mailbox's owner. A name found next
   // to an address on a web page doesn't make a department or branch mailbox personal.
   const named = Boolean(candidate.name?.trim());
@@ -194,6 +196,8 @@ const OWNER_SOURCES: ReadonlySet<EmailSource> = new Set(['GITHUB_PROFILE', 'HUNT
 
 /** Mailbox words long enough to spot inside a run-together local part ("uksales", "businessusa"). */
 const LONG_GENERIC_WORDS = GENERIC_MAILBOXES.filter((word) => word.length >= 5);
+/** Hiring words to spot the same way ("hiringsupportindia", "careersblr"); not "intern" ("international"). */
+const LONG_HIRING_WORDS = HIRING_MAILBOXES.filter((word) => word.length >= 6 && !word.startsWith('intern'));
 
 /**
  * "sales.kr@", "support.india@", "reachus@", "mumbai@", "ukpeoplesupport@": a department, branch or

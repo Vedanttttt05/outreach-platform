@@ -119,8 +119,10 @@ describe('classifyEmail', () => {
     ['partnership@acme.in', 'LOW', 'generic', null],
     ['uksales@acme.in', 'LOW', 'generic', null],
     ['businessusa@acme.in', 'LOW', 'generic', null],
-    ['ukpeoplesupport@acme.in', 'LOW', 'generic', null],
+    ['ukpeoplesupport@acme.in', 'MEDIUM', 'hiring', null], // a people (HR) team
     ['humanresources@acme.in', 'MEDIUM', 'hiring', null],
+    ['hiringsupportindia@acme.in', 'MEDIUM', 'hiring', null],
+    ['international@acme.in', 'LOW', 'generic', null],
     ['carrers@acme.in', 'MEDIUM', 'hiring', null],
     ['chairman@acme.in', 'HIGH', 'leader', null],
     ['pradeep@acme.in', 'HIGH', 'person', 'Pradeep'],

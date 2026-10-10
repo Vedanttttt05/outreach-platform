@@ -141,13 +141,13 @@ export async function approveLeads(ids: readonly number[]): Promise<number> {
 }
 
 /**
- * Approves the best queued contact (with an opening line) of every company scoring at least
- * `minScore`. Only one contact per company is emailed, so the others stay in the queue.
+ * Approves every queued contact with an opening line at companies scoring at least `minScore`. Only a
+ * company's best contact is emailed; the others wait, and are used only if that one bounces.
  */
 export async function approveAll(minScore: number, city?: number): Promise<number> {
   const where: Prisma.LeadWhereInput = { AND: [leadWhere({ view: 'review', city, minScore }), HAS_LINE] };
-  const groups = rankByCompany(await prisma.lead.findMany({ where, select: RANKED_LEAD_SELECT }));
-  return approveLeads(groups.map((group) => group.best.id));
+  const { count } = await prisma.lead.updateMany({ where, data: { status: 'READY', reviewedAt: new Date() } });
+  return count;
 }
 
 /**
