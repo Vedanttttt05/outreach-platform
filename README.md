@@ -1,5 +1,7 @@
 # cold-email
 
+[![CI](https://github.com/Vedanttttt05/cold-email/actions/workflows/ci.yml/badge.svg)](https://github.com/Vedanttttt05/cold-email/actions/workflows/ci.yml)
+
 A self-hosted cold-email pipeline for backend internship outreach:
 
 ```
@@ -12,6 +14,8 @@ Built with Node.js, TypeScript, PostgreSQL and Prisma, with a local web UI. It d
 Google APIs, Google Maps scraping, LinkedIn scraping and cloud LLMs. Discovery uses OpenStreetMap and
 Overture Maps open data (plus optional free-tier APIs), and the AI parts run on a local
 [Ollama](https://ollama.com) model.
+
+How it works end to end (stages, data model, jobs, safeguards): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 > **Status:** under active development. Done so far: cities, company discovery, enrichment & scoring
 > (with an optional AI check), opening lines, project matching, review, sending with follow-ups and
@@ -68,10 +72,12 @@ Everything below can be done from the UI:
   it did, the AI check's verdict, its contacts and LinkedIn links, phone, address and homepage excerpt,
   or to re-score it. Product companies and companies hiring now carry a badge, and an **Apply** link
   opens their jobs or careers page.
-- **Review:** write opening lines (Ollama or rule-based), edit them and the greeting, see which of your
+- **Review:** one card per company, in the order the emails will go out. Write opening lines (Ollama or
+  rule-based), edit them and the greeting, switch to the company's other contact, see which of your
   projects each email mentions, preview the full email (or send it to yourself as a test), and approve
-  or reject each lead. Each card shows the start of the email as it will go out. Approved and rejected
-  leads have their own tabs; a filter shows only product companies or companies hiring now.
+  or reject it. Each card shows the start of the email as it will go out, and **Mark applied** next to
+  the Apply link records that you also applied on their jobs page. Approved and rejected leads have
+  their own tabs; filters show only product companies or companies hiring now.
 - **LinkedIn:** companies that fit, with their LinkedIn page, people linked from their website, searches
   for HR and founders at the company, a ready connection note, and a "contacted" mark.
 - **Outreach:** send approved emails and due follow-ups, check the inbox, and see who is waiting,
@@ -80,7 +86,9 @@ Everything below can be done from the UI:
   with a live progress bar and activity log. Start as many as you like: jobs that use different things
   run at the same time (web: discovery and scoring; AI: AI checks and opening lines; mail: sending and the
   inbox), and the others wait in a queue you can remove them from. Steps follow on their own: discovery
-  queues scoring of the new companies, and scoring a city queues its AI check and opening lines.
+  queues scoring of the new companies, and scoring a city queues its AI check and opening lines. Jobs that
+  were running or queued when the UI stopped are offered to resume after the restart; most pick up where
+  they stopped.
 
 The sidebar shows how many contacts wait for review, replies, and running jobs, with the progress of
 whatever is running. The theme follows your system (light or dark); the switch at the bottom of the
@@ -300,7 +308,10 @@ the description and homepage of every company near or above `MIN_SCORE` and answ
 business it is and whether it writes server-side code. Software companies with backend work gain 1
 point; training institutes, staffing agencies, hardware/networking/CCTV shops, marketing agencies and
 other businesses lose 4. An answer that contradicts itself ("a marketing agency" that "writes
-server-side code") counts as unclear and changes nothing. The verdict and its one-line reason show in
+server-side code") counts as unclear and changes nothing. A company only counts as selling its own
+product when the model names the product, the company's own site mentions that name, and the model's
+reason doesn't describe client work ("custom software for clients"); small models call most software
+companies "product" companies otherwise. The verdict and its one-line reason show in
 the company's details; it's stored with a hash of the site text, so re-scoring an unchanged site doesn't
 ask again, and `--recalculate` re-applies stored verdicts when these rules change. Companies scored before
 Ollama was running are caught up with `npm run fitcheck` (or **AI check** on the Overview page). The
@@ -378,16 +389,22 @@ the email is your template, which keeps every email factual.
 Nothing is sent without your approval. Use the **Review** page of the UI, or `npm run review` in a
 terminal (`--city`, `--min-score`):
 
-- Leads are listed best company first, with the company, city, website, score, keywords found, the
-  contact (email, name, where it was found, confidence), and the start of the email as it will be
-  sent: the greeting, your introduction, the opening line, and the sentences about the project that
-  fits this company best (and why it was picked).
+- One card per company, in the order the emails will go out: best score first; at the same score,
+  companies hiring now, then companies with a product of their own, then the most direct contact (a
+  named person or founder, then HR, then generic or guessed addresses). Each card has the company, city,
+  website, score, keywords found, the contact (email, name, where it was found, confidence; switch to
+  the company's other contact from the same card), and the start of the email as it will be sent: the
+  greeting, your introduction, the opening line, and the sentences about the project that fits this
+  company best (and why it was picked).
 - Edit the opening line, or the name used in "Hi <name>," (empty means "Hi there,"). Edits save when
   you leave the field.
 - **Preview** shows the full email exactly as it would be sent, plus anything in `.env` still to
   fix: sender name, GitHub URL, resume file, Gmail app password. **Send me a test** mails that exact
   email, with the resume, to your own address.
-- **Approve** (needs an opening line), **reject**, or approve every lead whose company scores at least N.
+- **Approve** (needs an opening line), **reject**, or approve every company scoring at least N. Only a
+  company's best approved contact is emailed; its other contacts are used only if that one bounces.
+- At `DAILY_LIMIT` 25, follow-ups included, about 8 new companies a day can be emailed once follow-ups
+  start, so the order above decides who hears from you first.
 
 Your decisions stick: re-scoring a company never changes a lead you approved, rejected or edited.
 With `AUTO_APPROVE_MIN_SCORE` set, leads with a HIGH-confidence contact at companies scoring at least
@@ -519,6 +536,8 @@ Rules that always apply:
 - At most `DAILY_LIMIT` emails a day (first emails and follow-ups together, counted in `TIMEZONE`), with a
   random `MIN_DELAY_SEC`–`MAX_DELAY_SEC` pause between them. Gmail allows far more; staying low keeps the
   account healthy and gives you time to answer replies.
+- A new sender warms up (`SEND_WARMUP=true`, the default): 10 emails a day in the first week of real
+  sending and 18 in the second, then `DAILY_LIMIT`. Jumping straight to full volume looks like spam.
 - Real emails only go out in working hours: `SEND_HOURS` (default `10-17`) in `TIMEZONE`, Monday to
   Friday unless `SEND_WEEKENDS=true`. An email that lands at 3 a.m. or on a Sunday sits under the next
   morning's mail. Outside the window a run only checks the inbox and says when the window opens; a run
@@ -541,8 +560,8 @@ with a list of what is wrong. See [`.env.example`](.env.example) for every optio
 stay empty; those sources are skipped and logged.
 
 Sending: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `SENDER_NAME`, `RESUME_PATH`, `GITHUB_PROFILE_URL`,
-`DAILY_LIMIT` (25), `MIN_DELAY_SEC`/`MAX_DELAY_SEC` (120/300), `FOLLOWUP_1_DAYS`/`FOLLOWUP_2_DAYS` (4/7),
-`DRY_RUN` (true) and `TIMEZONE` (Asia/Kolkata).
+`DAILY_LIMIT` (25), `SEND_WARMUP` (true), `MIN_DELAY_SEC`/`MAX_DELAY_SEC` (120/300), `FOLLOWUP_1_DAYS`/`FOLLOWUP_2_DAYS` (4/7),
+`SEND_HOURS` (10-17), `SEND_WEEKENDS` (false), `DRY_RUN` (true) and `TIMEZONE` (Asia/Kolkata).
 
 Targeting rules live in [`src/config/keywords.ts`](src/config/keywords.ts): the company-name
 keywords, OSM tags, API categories and queries, exclusion lists and city aliases. Website host rules
@@ -573,18 +592,20 @@ src/
   config/                env validation, targeting keywords, website host rules, opening-line and
                          project-line rules, AI fit check prompt, sending/inbox rules
   db/                    Prisma client (driver adapter: pg)
-  sources/               discovery sources: overpass, overture, geoapify, foursquare, mca, github
+  sources/               discovery sources: overpass, overture, geoapify, foursquare, yc, mca, github
   services/              geocoder, cities, city membership, companies (dedupe/merge), crawler,
                          email extraction & classification, LinkedIn links, scorer, AI fit check,
                          rescoring, website resolver, enrichment, Hunter/GitHub contacts, quota,
                          Ollama client, personalizer, projects, templates, email composer, review,
-                         mailer (Gmail SMTP / dry run), inbox (IMAP), outreach (sending runs)
+                         send order (priority), mailer (Gmail SMTP / dry run), inbox (IMAP),
+                         outreach (sending runs, warm-up, reply stats)
   jobs/                  discover, enrich, fitcheck, personalize, send, inbox
   server/                web UI API (Fastify) and background job runner
   cli/                   interactive commands (city.ts, review.ts)
   utils/                 logger, HTTP, retry/backoff, rate limiter, normalization, city matching,
                          DNS checks, time zones, lifecycle
 templates/               email templates (initial, followup1, followup2), LinkedIn note, projects.json
+docs/                    ARCHITECTURE.md: how the whole pipeline works
 public/                  web UI (plain HTML/CSS/JS modules, no build step)
 tests/                   vitest unit tests
 ```

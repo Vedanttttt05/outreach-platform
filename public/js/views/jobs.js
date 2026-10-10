@@ -89,7 +89,7 @@ function interruptedSection(interrupted) {
       ${icon('refresh')}
       <div>
         <strong>${interrupted.length === 1 ? 'A job was' : `${interrupted.length} jobs were`} stopped when the UI last restarted.</strong>
-        Resuming starts ${interrupted.length === 1 ? 'it' : 'them'} again; ${interrupted.length === 1 ? 'it skips' : 'they skip'} whatever was already done.
+        Resuming starts ${interrupted.length === 1 ? 'it' : 'them'} again, and most jobs pick up where they stopped.
         <ul>${interrupted.map((job) => html`<li>${job.label}</li>`)}</ul>
       </div>
       <div class="actions">
