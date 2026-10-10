@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { errorMessage } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -59,6 +61,47 @@ interface Entry {
   lanes: readonly JobLane[];
   controller: AbortController;
   run: (ctx: JobContext) => Promise<unknown>;
+  spec: JobSpec | null;
+}
+
+/** What it takes to start a job again: the request that started it. */
+export interface JobSpec {
+  type: JobType;
+  label: string;
+  body: Record<string, unknown>;
+}
+
+/** Where unfinished jobs are written down, so that after a restart they can be resumed. */
+export interface JobStore {
+  load(): JobSpec[];
+  save(specs: readonly JobSpec[]): void;
+}
+
+const isSpec = (value: unknown): value is JobSpec =>
+  typeof value === 'object' && value !== null && typeof (value as JobSpec).type === 'string' && typeof (value as JobSpec).label === 'string' &&
+  typeof (value as JobSpec).body === 'object' && (value as JobSpec).body !== null;
+
+/** A JSON file of unfinished jobs (data/ is local and not committed). */
+export function fileJobStore(file: string): JobStore {
+  return {
+    load() {
+      try {
+        const data = JSON.parse(readFileSync(file, 'utf8')) as { unfinished?: unknown };
+        return Array.isArray(data.unfinished) ? data.unfinished.filter(isSpec) : [];
+      } catch {
+        return []; // no file yet, or unreadable: nothing to resume
+      }
+    },
+    save(specs) {
+      try {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, `${JSON.stringify({ unfinished: specs }, null, 2)}
+`);
+      } catch (error) {
+        log.warn({ reason: errorMessage(error) }, 'Could not write down the unfinished jobs');
+      }
+    },
+  };
 }
 
 const now = () => new Date().toISOString();
@@ -76,13 +119,21 @@ export class JobRunner {
   private queue: Entry[] = [];
   private running: Entry[] = [];
   private history: Job[] = [];
+  /** Jobs that were running or queued when the server last stopped: offered to resume. */
+  private interrupted: JobSpec[];
+  private stopping = false;
+
+  constructor(private readonly store: JobStore | null = null) {
+    this.interrupted = store?.load() ?? [];
+  }
 
   /**
    * Queues a job, which starts at once when its lanes are free. Starting a job that is already waiting
    * (same type and label) returns that one instead of adding a copy. A running one doesn't count: it
-   * picked its companies when it started, so the new one still has work to do.
+   * picked its companies when it started, so the new one still has work to do. `body` is the request
+   * that starts it again after a restart.
    */
-  start(type: JobType, label: string, run: (ctx: JobContext) => Promise<unknown>): Job {
+  start(type: JobType, label: string, run: (ctx: JobContext) => Promise<unknown>, body?: Record<string, unknown>): Job {
     const same = this.queue.find((entry) => entry.job.type === type && entry.job.label === label);
     if (same) return same.job;
     const job: Job = {
@@ -98,8 +149,9 @@ export class JobRunner {
       result: null,
       error: null,
     };
-    this.queue.push({ job, lanes: JOB_LANES[type], controller: new AbortController(), run });
+    this.queue.push({ job, lanes: JOB_LANES[type], controller: new AbortController(), run, spec: body ? { type, label, body } : null });
     this.pump();
+    this.persist();
     if (job.status === 'queued') addEvent(job, `Queued behind: ${this.waitingFor(job.id).join(', ')}`);
     return job;
   }
@@ -159,7 +211,28 @@ export class JobRunner {
         this.running.splice(this.running.indexOf(entry), 1);
         this.remember(job);
         this.pump();
+        this.persist();
       });
+  }
+
+  /** Writes down what's unfinished: interrupted jobs not dealt with yet, then running and queued ones. */
+  private persist(): void {
+    if (!this.store || this.stopping) return;
+    const unfinished = [...this.running, ...this.queue].flatMap((entry) => (entry.spec ? [entry.spec] : []));
+    this.store.save([...this.interrupted, ...unfinished]);
+  }
+
+  /** The jobs the last restart stopped, to resume or dismiss. */
+  interruptedJobs(): readonly JobSpec[] {
+    return this.interrupted;
+  }
+
+  /** Hands over the interrupted jobs (to start again) and forgets them. */
+  takeInterrupted(): JobSpec[] {
+    const specs = this.interrupted;
+    this.interrupted = [];
+    this.persist();
+    return specs;
   }
 
   private remember(job: Job): void {
@@ -177,6 +250,7 @@ export class JobRunner {
       addEvent(queued.job, 'Removed from the queue', 'warn');
       this.remember(queued.job);
       this.pump();
+      this.persist();
       return true;
     }
     const running = this.running.find((entry) => entry.job.id === id);
@@ -190,16 +264,18 @@ export class JobRunner {
     return [...this.running, ...this.queue].find((entry) => entry.job.id === id)?.job ?? this.history.find((job) => job.id === id);
   }
 
-  list(): { running: Job[]; queued: Job[]; history: Job[] } {
+  list(): { running: Job[]; queued: Job[]; history: Job[]; interrupted: Array<Pick<JobSpec, 'type' | 'label'>> } {
     return {
       running: this.running.map((entry) => entry.job),
       queued: this.queue.map((entry) => entry.job),
       history: this.history,
+      interrupted: this.interrupted.map(({ type, label }) => ({ type, label })),
     };
   }
 
-  /** Stops everything (used on shutdown). */
+  /** Stops everything (used on shutdown). What was running or queued stays written down, to resume. */
   abortAll(): void {
+    this.stopping = true;
     for (const entry of this.queue) entry.job.status = 'cancelled';
     this.queue = [];
     for (const entry of this.running) entry.controller.abort();

@@ -3,6 +3,7 @@ import { prisma, type LeadStatus, type Prisma } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, resumeFile, resumeName, sendingSetupIssues } from './composer.js';
 import { PRODUCT_COMPANY_WHERE } from './fitCheck.js';
+import { rankByCompany, RANKED_LEAD_SELECT, type CompanyGroup, type RankedLead } from './priority.js';
 
 /** Statuses a person can move a lead between before it's contacted. */
 const REVIEWABLE: readonly LeadStatus[] = ['NEW', 'READY', 'REJECTED'];
@@ -71,11 +72,22 @@ export const LEAD_COMPANY_SELECT = {
   techStack: true,
   description: true,
   productCompany: true,
+  productName: true,
   fitCheck: true,
   jobsUrl: true,
   hiring: true,
+  appliedAt: true,
   city: { select: { name: true } },
 } satisfies Prisma.CompanySelect;
+
+/**
+ * The review queue as the emails will go out: one entry per company (its best contact, plus the
+ * others to switch to), best company first. See services/priority.ts.
+ */
+export async function reviewGroups(filters: LeadFilters): Promise<Array<CompanyGroup<RankedLead>>> {
+  const leads = await prisma.lead.findMany({ where: leadWhere(filters), select: RANKED_LEAD_SELECT });
+  return rankByCompany(leads);
+}
 
 async function getReviewableLead(id: number) {
   const lead = await prisma.lead.findUnique({ where: { id } });
@@ -128,11 +140,14 @@ export async function approveLeads(ids: readonly number[]): Promise<number> {
   return count;
 }
 
-/** Approves every queued lead with an opening line whose company scores at least `minScore`. */
+/**
+ * Approves the best queued contact (with an opening line) of every company scoring at least
+ * `minScore`. Only one contact per company is emailed, so the others stay in the queue.
+ */
 export async function approveAll(minScore: number, city?: number): Promise<number> {
   const where: Prisma.LeadWhereInput = { AND: [leadWhere({ view: 'review', city, minScore }), HAS_LINE] };
-  const { count } = await prisma.lead.updateMany({ where, data: { status: 'READY', reviewedAt: new Date() } });
-  return count;
+  const groups = rankByCompany(await prisma.lead.findMany({ where, select: RANKED_LEAD_SELECT }));
+  return approveLeads(groups.map((group) => group.best.id));
 }
 
 /**
@@ -176,14 +191,21 @@ export async function previewEmail(id: number): Promise<EmailPreview> {
   };
 }
 
+/** Companies with a contact in the queue: one email each (contacts without a company count alone). */
+export async function companiesToReview(city?: number): Promise<number> {
+  const groups = await prisma.lead.groupBy({ by: ['companyId'], where: leadWhere({ view: 'review', city }), _count: true });
+  return groups.reduce((sum, group) => sum + (group.companyId === null ? group._count : 1), 0);
+}
+
 export async function reviewCounts(city?: number) {
   const count = (where: Prisma.LeadWhereInput) => prisma.lead.count({ where });
-  const [toReview, withoutLine, ruleBased, ready, rejected] = await Promise.all([
+  const [toReview, contacts, withoutLine, ruleBased, ready, rejected] = await Promise.all([
+    companiesToReview(city),
     count(leadWhere({ view: 'review', city })),
     count({ AND: [leadWhere({ view: 'review', city }), { personalizedLine: null }] }),
     count({ AND: [leadWhere({ view: 'review', city }), { lineSource: 'FALLBACK' }] }),
     count(leadWhere({ view: 'ready', city })),
     count(leadWhere({ view: 'rejected', city })),
   ]);
-  return { toReview, withoutLine, ruleBased, ready, rejected };
+  return { toReview, contacts, withoutLine, ruleBased, ready, rejected };
 }

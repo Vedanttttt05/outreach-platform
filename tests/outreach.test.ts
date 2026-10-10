@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifySmtpError, describeEmail, MailAccountError, RecipientRejectedError } from '../src/services/mailer.js';
-import { buildEmail, followupDue, nextFollowupAt, outsideSendWindow, type OutreachLead } from '../src/services/outreach.js';
+import { buildEmail, dailyLimitFor, followupDue, nextFollowupAt, outsideSendWindow, type OutreachLead } from '../src/services/outreach.js';
 import { describeSendWindow, formatLocal, inSendWindow, nextSendWindow, startOfDay, type SendWindow } from '../src/utils/time.js';
 
 const day = (iso: string) => new Date(iso);
@@ -20,6 +20,30 @@ describe('follow-up schedule (FOLLOWUP_1_DAYS=4, FOLLOWUP_2_DAYS=7)', () => {
       expect(nextFollowupAt({ status, lastContactedAt: sent })).toBeNull();
       expect(followupDue({ status, lastContactedAt: sent }, day('2027-01-01T00:00:00Z'))).toBeNull();
     }
+  });
+});
+
+describe('dailyLimitFor (warm-up 10, then 18, then DAILY_LIMIT)', () => {
+  const first = day('2026-10-12T05:00:00Z');
+
+  it('starts at 10 a day, before and during the first week of sending', () => {
+    expect(dailyLimitFor(null, first, { dailyLimit: 25, warmup: true })).toMatchObject({ limit: 10 });
+    expect(dailyLimitFor(null, first, { dailyLimit: 25, warmup: true }).warmup).toContain('10, then 18');
+    expect(dailyLimitFor(first, day('2026-10-18T05:00:00Z'), { dailyLimit: 25, warmup: true })).toMatchObject({ limit: 10 });
+  });
+
+  it('allows 18 in the second week and DAILY_LIMIT after', () => {
+    const second = dailyLimitFor(first, day('2026-10-19T06:00:00Z'), { dailyLimit: 25, warmup: true });
+    expect(second.limit).toBe(18);
+    expect(second.warmup).toContain('week 2');
+    expect(second.warmup).toContain('26 Oct');
+    expect(dailyLimitFor(first, day('2026-10-26T06:00:00Z'), { dailyLimit: 25, warmup: true })).toEqual({ limit: 25, warmup: null });
+  });
+
+  it('never goes above DAILY_LIMIT, and can be switched off', () => {
+    expect(dailyLimitFor(null, first, { dailyLimit: 5, warmup: true })).toEqual({ limit: 5, warmup: null });
+    expect(dailyLimitFor(first, day('2026-10-20T06:00:00Z'), { dailyLimit: 15, warmup: true })).toEqual({ limit: 15, warmup: null });
+    expect(dailyLimitFor(null, first, { dailyLimit: 25, warmup: false })).toEqual({ limit: 25, warmup: null });
   });
 });
 

@@ -83,6 +83,23 @@ export function repriceBreakdown(breakdown: readonly ScoreItem[]): ScoreItem[] {
 }
 
 /** Rules that don't apply to product companies: their marketing site isn't their product. */
+/**
+ * The breakdown with its contact items (named email / only generic emails) matching these contact
+ * confidences, for when stored contacts are graded again. Items that stay keep their place, so an
+ * unchanged breakdown compares equal.
+ */
+export function withContactItems(breakdown: readonly ScoreItem[], emailConfidences: readonly Confidence[]): ScoreItem[] {
+  const wanted = new Set<ScoreRule>();
+  if (emailConfidences.includes('HIGH')) wanted.add('namedEmail');
+  if (emailConfidences.length > 0 && emailConfidences.every((c) => c === 'LOW')) wanted.add('onlyGenericEmails');
+  const kept = breakdown.filter((item) => {
+    const rule = ruleOf(item);
+    return (rule !== 'namedEmail' && rule !== 'onlyGenericEmails') || wanted.has(rule);
+  });
+  const present = new Set(kept.map(ruleOf));
+  return [...kept, ...[...wanted].filter((rule) => !present.has(rule)).map((rule) => scoreItem(rule))];
+}
+
 const NOT_FOR_PRODUCTS: readonly ScoreRule[] = ['cmsOnly', 'marketingOnly'];
 
 /**

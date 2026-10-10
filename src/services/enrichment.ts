@@ -16,7 +16,7 @@ import {
   type EmailCandidate,
   type PageKind,
 } from './emailExtractor.js';
-import { withFitVerdict, type FitChecker, type FitVerdict } from './fitCheck.js';
+import { verdictColumns, withFitVerdict, type FitChecker, type FitVerdict } from './fitCheck.js';
 import { collectPeople, pickCompanyPage } from './linkedin.js';
 import { untouchedLeads } from './rescore.js';
 import { scoreCompany, scoreTotals, type ScoreResult } from './scorer.js';
@@ -271,7 +271,7 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
       score,
       fitScore,
       scoreBreakdown: breakdown as unknown as Prisma.InputJsonValue,
-      ...(fitCheck ? { fitCheck: fitCheck as unknown as Prisma.InputJsonValue } : {}),
+      ...(fitCheck ? { fitCheck: fitCheck as unknown as Prisma.InputJsonValue, ...verdictColumns(fitCheck) } : {}),
       linkedinUrl,
       // Where to apply: a source's jobs page, else the careers page found on the site.
       jobsUrl: company.jobsUrl ?? pages.find((p) => p.kind === 'careers')?.url ?? null,

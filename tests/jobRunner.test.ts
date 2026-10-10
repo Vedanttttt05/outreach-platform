@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JobRunner, type JobContext } from '../src/server/jobRunner.js';
+import { JobRunner, type JobContext, type JobSpec } from '../src/server/jobRunner.js';
 
 /** A job that runs until `finish()` is called. */
 function gate() {
@@ -59,5 +59,47 @@ describe('JobRunner', () => {
     expect(runner.cancel(first.id)).toBe(true);
     expect(first.status).toBe('cancelled');
     expect(statuses(runner).queued).toEqual(['Score · Pune']);
+  });
+});
+
+describe('JobRunner across restarts', () => {
+  /** An in-memory JobStore that keeps what was last saved. */
+  const memoryStore = (initial: JobSpec[] = []) => {
+    let saved = initial;
+    return { load: () => saved, save: (specs: readonly JobSpec[]) => (saved = [...specs]), get saved() { return saved; } };
+  };
+
+  it('writes down running and queued jobs, and forgets them when they finish', async () => {
+    const store = memoryStore();
+    const runner = new JobRunner(store);
+    const score = gate();
+    runner.start('enrich', 'Score · Pune', score.run, { type: 'enrich', city: 'Pune' });
+    runner.start('enrich', 'Score · Delhi', gate().run, { type: 'enrich', city: 'Delhi' });
+    expect(store.saved.map((spec) => spec.label)).toEqual(['Score · Pune', 'Score · Delhi']);
+
+    score.finish();
+    await tick();
+    expect(store.saved.map((spec) => spec.label)).toEqual(['Score · Delhi']);
+  });
+
+  it('keeps them through a shutdown and offers them after the restart', () => {
+    const store = memoryStore();
+    const before = new JobRunner(store);
+    before.start('enrich', 'Score · Pune', gate().run, { type: 'enrich', city: 'Pune' });
+    before.start('personalize', 'Opening lines', gate().run, { type: 'personalize' });
+    before.abortAll();
+
+    const after = new JobRunner(store);
+    expect(after.list().interrupted).toEqual([
+      { type: 'enrich', label: 'Score · Pune' },
+      { type: 'personalize', label: 'Opening lines' },
+    ]);
+    // Still offered if the server restarts again before you decide, along with what runs by then.
+    after.start('inbox', 'Check inbox', gate().run, { type: 'inbox' });
+    expect(new JobRunner(store).list().interrupted.map((job) => job.label)).toEqual(['Score · Pune', 'Opening lines', 'Check inbox']);
+
+    expect(after.takeInterrupted().map((spec) => spec.body)).toEqual([{ type: 'enrich', city: 'Pune' }, { type: 'personalize' }]);
+    expect(after.list().interrupted).toEqual([]);
+    expect(store.saved.map((spec) => spec.label)).toEqual(['Check inbox']);
   });
 });

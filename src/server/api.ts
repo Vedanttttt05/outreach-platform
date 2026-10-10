@@ -33,18 +33,20 @@ import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
 import { checkInbox, type InboxSummary } from '../services/inbox.js';
 import { linkedinSearchLinks, parseStoredPeople } from '../services/linkedin.js';
 import { ollamaStatus } from '../services/ollama.js';
-import { nextFollowupAt, outreachStatus, runOutreach, sendTestEmail, type OutreachSummary } from '../services/outreach.js';
+import { nextFollowupAt, outreachResults, outreachStatus, runOutreach, sendTestEmail, type OutreachSummary } from '../services/outreach.js';
 import { loadProjects } from '../services/projects.js';
 import { quotaUsed } from '../services/quota.js';
 import type { RecalculateSummary } from '../services/rescore.js';
 import {
   approveAll,
+  companiesToReview,
   editLead,
   LEAD_COMPANY_SELECT,
   LEAD_ORDER,
   leadWhere,
   previewEmail,
   reviewCounts,
+  reviewGroups,
   setLeadStatus,
 } from '../services/review.js';
 import { loadTemplate } from '../services/template.js';
@@ -69,7 +71,7 @@ const companyQuery = z.object({
   status: z.enum(['all', 'pending', 'scored', 'qualified', 'below']).default('all'),
   minScore: z.coerce.number().int().optional(),
   hasEmail: z.stringbool().optional(),
-  kind: z.enum(['all', 'product', 'hiring']).default('all'),
+  kind: z.enum(['all', 'product', 'hiring', 'applied']).default('all'),
   sort: z.enum(['score', 'name', 'newest']).default('score'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
@@ -253,6 +255,7 @@ function companyWhere(q: z.infer<typeof companyQuery>): Prisma.CompanyWhereInput
   if (q.hasEmail) and.push({ OR: [{ discoveredEmails: { isEmpty: false } }, { leads: { some: {} } }] });
   if (q.kind === 'product') and.push(PRODUCT_COMPANY_WHERE);
   if (q.kind === 'hiring') and.push({ hiring: true });
+  if (q.kind === 'applied') and.push({ appliedAt: { not: null } });
   return { AND: and };
 }
 
@@ -277,14 +280,14 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
   // The numbers on the sidebar: contacts waiting for review, and replies.
   app.get('/api/nav', async () => {
     const [review, replied] = await Promise.all([
-      prisma.lead.count({ where: leadWhere({ view: 'review' }) }),
+      companiesToReview(),
       prisma.lead.count({ where: { status: 'REPLIED' } }),
     ]);
     return { review, replied };
   });
 
   app.get('/api/overview', async () => {
-    const [cities, leadsByStatus, scores, hunterUsed, review, ollama, productCompanies, unreachable] = await Promise.all([
+    const [cities, leadsByStatus, scores, hunterUsed, review, ollama, productCompanies, unreachable, applied] = await Promise.all([
       cityStats(),
       prisma.lead.groupBy({ by: ['status'], _count: true }),
       prisma.$queryRaw<Array<{ score: number; count: number }>>`
@@ -294,6 +297,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
       ollamaStatus(),
       prisma.company.count({ where: { ...PRODUCT_COMPANY_WHERE, score: { gte: env.MIN_SCORE } } }),
       prisma.company.count({ where: RETRY_UNREACHABLE_WHERE }),
+      prisma.company.count({ where: { appliedAt: { not: null } } }),
     ]);
     const sum = (key: 'companies' | 'enriched' | 'qualified' | 'leads') => cities.reduce((s, c) => s + c[key], 0);
     return {
@@ -322,6 +326,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         leads: sum('leads'),
         productCompanies,
         unreachable,
+        applied,
       },
       leadsByStatus: Object.fromEntries(leadsByStatus.map((row) => [row.status, row._count])),
       review,
@@ -423,8 +428,11 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         listingEmails: c.discoveredEmails,
         hasLinkedin: c.linkedinUrl !== null || c.linkedinPeople !== null,
         product: isProductCompany(c),
+        yc: c.productCompany,
+        productName: c.productName,
         hiring: c.hiring,
         jobsUrl: c.jobsUrl,
+        appliedAt: c.appliedAt,
       })),
     };
   });
@@ -449,6 +457,17 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         throw new NotFoundError('Company not found');
       });
     return { contactedAt: company.linkedinContactedAt };
+  });
+
+  app.patch('/api/companies/:id/applied', async (request) => {
+    const { id } = idParam.parse(request.params);
+    const { applied } = z.object({ applied: z.boolean() }).parse(request.body);
+    const company = await prisma.company
+      .update({ where: { id }, data: { appliedAt: applied ? new Date() : null }, select: { appliedAt: true } })
+      .catch(() => {
+        throw new NotFoundError('Company not found');
+      });
+    return { appliedAt: company.appliedAt };
   });
 
   // ─── LinkedIn ─────────────────────────────────────────────────────────────
@@ -521,43 +540,55 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
       minScore: env.MIN_SCORE,
       autoApproveMinScore: env.AUTO_APPROVE_MIN_SCORE ?? null,
       dryRun: env.DRY_RUN,
+      // Follow-ups share the daily limit: each company takes up to 3 emails (the first and 2 follow-ups).
+      dailyLimit: env.DAILY_LIMIT,
+      newCompaniesPerDay: Math.max(1, Math.round(env.DAILY_LIMIT / 3)),
     };
   });
 
   app.get('/api/leads', async (request) => {
     const q = leadQuery.parse(request.query);
     const where = leadWhere(q);
-    const [total, rows, projects, template] = await Promise.all([
-      prisma.lead.count({ where }),
-      prisma.lead.findMany({
-        where,
-        orderBy: LEAD_ORDER,
-        skip: (q.page - 1) * q.pageSize,
-        take: q.pageSize,
-        include: { company: { select: { ...LEAD_COMPANY_SELECT, homepageText: true } } },
-      }),
+    const include = { company: { select: { ...LEAD_COMPANY_SELECT, homepageText: true } } } satisfies Prisma.LeadInclude;
+    const [projects, template] = await Promise.all([
       // A broken projects.json or template shows up in the email preview; the list still loads.
       loadProjects().catch(() => null),
       loadTemplate('initial').catch(() => null),
     ]);
-    return {
-      total,
-      page: q.page,
-      pageSize: q.pageSize,
-      minScore: env.MIN_SCORE,
-      items: rows.map(({ company, ...lead }) => {
-        const match = projects ? projectFor(company, projects) : null;
-        const { homepageText: _text, fitCheck: _verdict, ...companyFields } = company ?? { homepageText: null, fitCheck: null };
-        return {
-          ...lead,
-          greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK,
-          company: company && { ...companyFields, city: company.city?.name ?? null, product: isProductCompany(company) },
-          project: match && { name: match.project.name, because: match.sharedTech.length ? match.sharedTech : match.topics },
-          // The email around the opening line, so the card reads like the email it edits.
-          context: template ? lineContext(template, { lead, company }, projects) : null,
-        };
-      }),
+    type LeadRow = Prisma.LeadGetPayload<{ include: typeof include }>;
+    const view = ({ company, ...lead }: LeadRow) => {
+      const match = projects ? projectFor(company, projects) : null;
+      const { homepageText: _text, fitCheck: _verdict, ...companyFields } = company ?? { homepageText: null, fitCheck: null };
+      return {
+        ...lead,
+        greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK,
+        company: company && { ...companyFields, city: company.city?.name ?? null, product: isProductCompany(company) },
+        project: match && { name: match.project.name, because: match.sharedTech.length ? match.sharedTech : match.topics },
+        // The email around the opening line, so the card reads like the email it edits.
+        context: template ? lineContext(template, { lead, company }, projects) : null,
+      };
     };
+
+    if (q.view === 'review') {
+      // One card per company, in the order the emails will go out; its other contacts ride along to switch to.
+      const groups = await reviewGroups(q);
+      const page = groups.slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
+      const ids = page.flatMap((group) => [group.best.id, ...group.others.map((lead) => lead.id)]);
+      const rows = new Map((await prisma.lead.findMany({ where: { id: { in: ids } }, include })).map((row) => [row.id, row]));
+      const items = page.flatMap((group) => {
+        const best = rows.get(group.best.id);
+        if (!best) return [];
+        const alternates = group.others.map((lead) => rows.get(lead.id)).filter((row): row is LeadRow => row !== undefined);
+        return [{ ...view(best), alternates: alternates.map(view) }];
+      });
+      return { total: groups.length, page: q.page, pageSize: q.pageSize, minScore: env.MIN_SCORE, perCompany: true, items };
+    }
+
+    const [total, rows] = await Promise.all([
+      prisma.lead.count({ where }),
+      prisma.lead.findMany({ where, orderBy: LEAD_ORDER, skip: (q.page - 1) * q.pageSize, take: q.pageSize, include }),
+    ]);
+    return { total, page: q.page, pageSize: q.pageSize, minScore: env.MIN_SCORE, items: rows.map(view) };
   });
 
   app.patch('/api/leads/:id', async (request) => {
@@ -633,6 +664,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     };
   });
 
+  app.get('/api/outreach/results', async () => outreachResults());
+
   app.get('/api/outreach/events', async () =>
     prisma.inboxEvent.findMany({
       orderBy: { receivedAt: 'desc' },
@@ -693,7 +726,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         if (next.length > 0) ctx.log(`Queued next: ${next.map((job) => job.label).join(', then ')}`);
       }
       return results;
-    });
+    }, { type: 'discover', ...params });
   };
 
   const startScore = (params: { city?: string; limit?: number; force?: boolean; minFit?: number; companyId?: number; retryUnreachable?: boolean }) => {
@@ -740,7 +773,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         if (ollama.problem) ctx.log(`No AI check: ${ollama.problem}.`, 'warn');
       }
       return summary;
-    });
+    }, { type: 'enrich', ...params });
   };
 
   const startFitcheck = (params: { city?: string; limit?: number; force?: boolean }) => {
@@ -759,7 +792,10 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
             ctx.progress(event.done, event.total);
             const change = event.before === event.after ? `${event.after}` : `${event.before} → ${event.after}`;
             const good = SOFTWARE_KINDS.includes(event.verdict.kind);
-            ctx.log(`[${change}] ${event.company}: ${kindLabel(event.verdict)}. ${event.verdict.reason}`, good ? 'info' : 'warn');
+            const product = event.verdict.product ? ` (${event.verdict.product})` : '';
+            ctx.log(`[${change}] ${event.company}: ${kindLabel(event.verdict)}${product}. ${event.verdict.reason}`, good ? 'info' : 'warn');
+          } else if (event.type === 'waiting') {
+            ctx.log(`Ollama stopped answering (${event.reason}); waiting up to 5 minutes for it...`, 'warn');
           } else {
             ctx.progress(event.done, event.total);
             ctx.log(`${event.company}: ${event.reason}`, 'error');
@@ -767,7 +803,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         },
       });
       return summary;
-    });
+    }, { type: 'fitcheck', ...params });
   };
 
   const startPersonalize = (params: { city?: string; limit?: number; redoFallback?: boolean }) => {
@@ -787,6 +823,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
             ctx.progress(event.done, event.total);
             const how = event.result.source === 'OLLAMA' ? '' : ' (rule-based)';
             ctx.log(`${event.company}${how}: ${event.result.line}`, event.result.error ? 'warn' : 'info');
+          } else if (event.type === 'waiting') {
+            ctx.log(`Ollama stopped answering (${event.reason}); waiting up to 5 minutes for it...`, 'warn');
           } else {
             ctx.progress(event.done, event.total);
             ctx.log(`${event.company}: ${event.reason}`, 'error');
@@ -794,7 +832,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         },
       });
       return summary;
-    });
+    }, { type: 'personalize', ...params });
   };
 
   const startSend = (params: { limit?: number; followupsOnly?: boolean }) => {
@@ -814,49 +852,75 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
       });
       if (summary.dryRun && summary.sent > 0) ctx.log('Dry run: the emails are in logs/dry-run.log. Set DRY_RUN=false in .env and restart the UI to send for real.');
       return summary;
-    });
+    }, { type: 'send', ...params });
   };
 
   const startInbox = () =>
-    jobs.start('inbox', 'Check inbox', async (ctx) => {
-      ctx.log('Reading Gmail for replies and bounces...');
-      const summary: InboxSummary = await checkInbox({ signal: ctx.signal });
-      ctx.log(
-        summary.mailbox
-          ? `${summary.scanned} messages in ${summary.mailbox}: ${summary.replies} replies, ${summary.optOuts} opt-outs, ${summary.bounces} bounces, ${summary.autoReplies} automatic replies.`
-          : 'No sent emails are waiting for an answer.',
-      );
-      return summary;
-    });
+    jobs.start(
+      'inbox',
+      'Check inbox',
+      async (ctx) => {
+        ctx.log('Reading Gmail for replies and bounces...');
+        const summary: InboxSummary = await checkInbox({ signal: ctx.signal });
+        ctx.log(
+          summary.mailbox
+            ? `${summary.scanned} messages in ${summary.mailbox}: ${summary.replies} replies, ${summary.optOuts} opt-outs, ${summary.bounces} bounces, ${summary.autoReplies} automatic replies.`
+            : 'No sent emails are waiting for an answer.',
+        );
+        return summary;
+      },
+      { type: 'inbox' },
+    );
 
   const startRecalculate = (params: { city?: string }) =>
-    jobs.start('recalculate', `Recalculate scores · ${params.city ?? 'all cities'}`, async (ctx) => {
-      ctx.log('Applying the current SCORE_POINTS and MIN_SCORE to stored breakdowns (no sites are read)...');
-      const summary: RecalculateSummary = await recalculate(params.city);
-      ctx.progress(summary.checked, summary.checked);
-      ctx.log(
-        `${summary.checked} companies, ${summary.changed} changed. Qualified: ${summary.qualifiedBefore} before, ${summary.qualifiedAfter} now. ` +
-          `${summary.leadsQueued} contacts moved into review, ${summary.leadsRejected} out of it.`,
-      );
-      return summary;
-    });
+    jobs.start(
+      'recalculate',
+      `Recalculate scores · ${params.city ?? 'all cities'}`,
+      async (ctx) => {
+        ctx.log('Applying the current SCORE_POINTS and MIN_SCORE to stored breakdowns (no sites are read)...');
+        const summary: RecalculateSummary = await recalculate(params.city);
+        ctx.progress(summary.checked, summary.checked);
+        ctx.log(
+          `${summary.checked} companies, ${summary.changed} changed. Qualified: ${summary.qualifiedBefore} before, ${summary.qualifiedAfter} now. ` +
+            `${summary.leadsQueued} contacts moved into review, ${summary.leadsRejected} out of it.` +
+            (summary.contactsRegraded ? ` ${summary.contactsRegraded} contacts graded again (department or branch mailboxes read as people).` : ''),
+        );
+        return summary;
+      },
+      { type: 'recalculate', ...params },
+    );
+
+  const startFromBody = (body: z.infer<typeof jobBody>) =>
+    body.type === 'discover'
+      ? startDiscover(body)
+      : body.type === 'send'
+        ? startSend(body)
+        : body.type === 'inbox'
+          ? startInbox()
+          : body.type === 'recalculate'
+            ? startRecalculate(body)
+            : body.type === 'fitcheck'
+              ? startFitcheck(body)
+              : body.type === 'personalize'
+                ? startPersonalize(body)
+                : startScore(body);
 
   app.post('/api/jobs', async (request, reply) => {
-    const body = jobBody.parse(request.body);
-    const job =
-      body.type === 'discover'
-        ? startDiscover(body)
-        : body.type === 'send'
-          ? startSend(body)
-          : body.type === 'inbox'
-            ? startInbox()
-            : body.type === 'recalculate'
-              ? startRecalculate(body)
-              : body.type === 'fitcheck'
-                ? startFitcheck(body)
-                : body.type === 'personalize'
-                  ? startPersonalize(body)
-                  : startScore(body);
+    const job = startFromBody(jobBody.parse(request.body));
     return reply.status(202).send({ ...job, waitingFor: jobs.waitingFor(job.id) });
+  });
+
+  // Jobs the last restart stopped: start them again (they pick up where they were), or forget them.
+  app.post('/api/jobs/interrupted/resume', async () => {
+    const resumed = jobs.takeInterrupted().flatMap((spec) => {
+      const body = jobBody.safeParse(spec.body);
+      return body.success ? [startFromBody(body.data).label] : [];
+    });
+    return { resumed };
+  });
+
+  app.post('/api/jobs/interrupted/dismiss', async () => {
+    jobs.takeInterrupted();
+    return { ok: true };
   });
 }

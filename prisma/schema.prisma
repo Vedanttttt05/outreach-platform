@@ -136,6 +136,11 @@ model Company {
   linkedinContactedAt DateTime?
   /// Builds its own product (a YC startup, for example): worth points, and filterable in the UI.
   productCompany      Boolean       @default(false)
+  /// The product the AI check found the company selling, named on its own site. Null when it builds
+  /// software for clients, or before the check: a product company in the UI either way with productCompany.
+  productName         String?
+  /// When you marked that you applied on the company's jobs or careers page (from the UI).
+  appliedAt           DateTime?
   /// Where to apply: the company's jobs or careers page.
   jobsUrl             String?
   /// Hiring right now, when a source says so (YC).

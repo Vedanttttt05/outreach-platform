@@ -29,7 +29,7 @@ export function describeOutreachEvent(event: OutreachEvent): { message: string; 
           `${event.dryRun ? 'DRY RUN (writing to logs/dry-run.log, nothing is sent). ' : ''}` +
           `${event.followups} follow-ups due, ${event.initial} first emails ready` +
           `${event.waiting ? ` (${event.waiting} more wait: their company already has a conversation going)` : ''}. ` +
-          `Sending ${event.total} now (${event.leftToday} of DAILY_LIMIT left today).`,
+          `Sending ${event.total} now (${event.leftToday} of today's limit left).`,
         level: 'info',
       };
     case 'email':

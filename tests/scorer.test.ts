@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { repriceBreakdown, scoreCompany, scoreTotals, type ScoreItem } from '../src/services/scorer.js';
+import { repriceBreakdown, scoreCompany, scoreItem, scoreTotals, withContactItems, type ScoreItem } from '../src/services/scorer.js';
+import { regradeContact } from '../src/services/rescore.js';
+
+describe('withContactItems', () => {
+  const base = [scoreItem('backendTech', 'Node.js'), scoreItem('namedEmail'), scoreItem('internshipsMentioned', 'interns')];
+
+  it('keeps the breakdown as it is when the contacts grade the same', () => {
+    expect(withContactItems(base, ['HIGH', 'LOW'])).toEqual(base);
+  });
+
+  it('swaps the named-email point for the generic-email one when the named contact turns out generic', () => {
+    const after = withContactItems(base, ['LOW', 'LOW']);
+    expect(after.map((item) => item.key)).toEqual(['backendTech', 'internshipsMentioned', 'onlyGenericEmails']);
+    expect(scoreTotals(after).score).toBe(scoreTotals(base).score - 2 - 1);
+    expect(withContactItems(base, ['MEDIUM']).map((item) => item.key)).toEqual(['backendTech', 'internshipsMentioned']);
+  });
+});
+
+describe('regradeContact', () => {
+  const contact = (email: string, name: string | null, confidence: 'HIGH' | 'MEDIUM' | 'LOW' = 'HIGH') =>
+    ({ email, name, role: null, emailSource: 'SCRAPED_SITE', confidence }) as const;
+
+  it('drops a name read off a department mailbox, and keeps real ones', () => {
+    expect(regradeContact(contact('reachus@acme.in', 'Reachus'), 'Acme')).toEqual({ confidence: 'LOW', name: null });
+    expect(regradeContact(contact('mumbai@acme.in', 'Mumbai'), 'Acme')).toEqual({ confidence: 'LOW', name: null });
+    expect(regradeContact(contact('info@acme.in', 'Ravi Kumar'), 'Acme')).toEqual({ confidence: 'LOW', name: 'Ravi Kumar' });
+    expect(regradeContact(contact('rahul.sharma@acme.in', 'Rahul Sharma'), 'Acme')).toEqual({ confidence: 'HIGH', name: 'Rahul Sharma' });
+  });
+});
 
 const score = (text: string, careersText = '', emailConfidences: Array<'HIGH' | 'MEDIUM' | 'LOW'> = ['MEDIUM']) =>
   scoreCompany({ text, careersText, emailConfidences });

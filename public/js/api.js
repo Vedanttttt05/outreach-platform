@@ -26,6 +26,7 @@ export const api = {
   company: (id) => request('GET', `/api/companies/${id}`),
   linkedin: (params) => request('GET', `/api/linkedin${query(params)}`),
   setLinkedinContacted: (id, contacted) => request('PATCH', `/api/companies/${id}/linkedin`, { contacted }),
+  setApplied: (id, applied) => request('PATCH', `/api/companies/${id}/applied`, { applied }),
   reviewStatus: (city) => request('GET', `/api/review/status${query({ city })}`),
   leads: (params) => request('GET', `/api/leads${query(params)}`),
   updateLead: (id, patch) => request('PATCH', `/api/leads/${id}`, patch),
@@ -35,12 +36,20 @@ export const api = {
   outreachStatus: () => request('GET', '/api/outreach/status'),
   outreachLeads: (params) => request('GET', `/api/outreach/leads${query(params)}`),
   outreachEvents: () => request('GET', '/api/outreach/events'),
-  // { running, queued, history }; a server started before the job queue sent { current, history }.
+  outreachResults: () => request('GET', '/api/outreach/results'),
+  // { running, queued, history, interrupted }; older servers sent less (or { current, history }).
   jobs: async () => {
     const data = await request('GET', '/api/jobs');
-    return { running: data.running ?? (data.current ? [data.current] : []), queued: data.queued ?? [], history: data.history ?? [] };
+    return {
+      running: data.running ?? (data.current ? [data.current] : []),
+      queued: data.queued ?? [],
+      history: data.history ?? [],
+      interrupted: data.interrupted ?? [],
+    };
   },
   job: (id) => request('GET', `/api/jobs/${id}`),
   startJob: (body) => request('POST', '/api/jobs', body),
   cancelJob: (id) => request('POST', `/api/jobs/${id}/cancel`),
+  resumeInterrupted: () => request('POST', '/api/jobs/interrupted/resume'),
+  dismissInterrupted: () => request('POST', '/api/jobs/interrupted/dismiss'),
 };

@@ -1,7 +1,7 @@
 import { writeLines } from '../actions.js';
 import { api } from '../api.js';
 import { closeDrawer, confidencePill, drawerClose, emptyState, fmt, html, icon, loading, openDrawer, pagerBar, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
-import { companyBadges, showCompany } from './companies.js';
+import { appliedControl, companyBadges, showCompany, toggleApplied } from './companies.js';
 
 const DEFAULTS = { view: 'review', city: '', minScore: '', q: '', lineSource: '', kind: 'all', page: '1' };
 const TABS = [
@@ -79,13 +79,16 @@ function header(status) {
 }
 
 function tabs(status, filters) {
+  const { contacts, toReview } = status.counts;
+  const title = (tab) =>
+    tab.id === 'review' && contacts !== undefined ? `${fmt.number(toReview)} companies to email (${fmt.number(contacts)} contacts: one gets the email)` : '';
   return html`<div class="tabs">${TABS.map(
-    (tab) => html`<button class="tab ${filters.view === tab.id ? 'active' : ''}" data-view="${tab.id}">
+    (tab) => html`<button class="tab ${filters.view === tab.id ? 'active' : ''}" data-view="${tab.id}" title="${title(tab)}">
       ${tab.label} <span class="count">${fmt.number(status.counts[tab.count])}</span></button>`,
   )}</div>`;
 }
 
-function filterBar(cities, filters, minScore) {
+function filterBar(cities, filters, minScore, status) {
   const option = (value, label, current) => html`<option value="${value}" ${String(current) === String(value) ? 'selected' : ''}>${label}</option>`;
   return html`
     <div class="toolbar">
@@ -104,9 +107,12 @@ function filterBar(cities, filters, minScore) {
     ${filters.view === 'review'
       ? html`<div class="bulk">
           ${icon('checkSquare')}
-          <span>Approve every lead with an opening line at companies scoring at least</span>
+          <span>Approve the best contact of every company scoring at least</span>
           <input type="number" name="bulkMin" value="${Math.max(minScore, 7)}">
           <button class="btn btn-sm" data-action="approve-all">Approve all</button>
+          ${status?.newCompaniesPerDay
+            ? html`<span class="muted small bulk-note" title="Follow-ups count toward DAILY_LIMIT: each company gets up to 3 emails">Emails go out best first, about ${status.newCompaniesPerDay} new companies a day once follow-ups start. ${fmt.number(status.counts.ready)} approved so far.</span>`
+            : ''}
         </div>`
       : ''}`;
 }
@@ -126,7 +132,11 @@ function leadCard(lead, view, minScore) {
           <div class="sub-line">${place || '—'}${c.website ? html` · <a href="${c.website}" target="_blank" rel="noopener">${c.domain ?? 'website'} ↗</a>` : ''}</div>
         </div>
         <div class="lead-to">
-          <div class="to">${icon('mail')}<strong>${lead.email}</strong></div>
+          ${lead.alternates?.length
+            ? html`<select class="contact-select" name="contact" title="Who gets the email: one contact per company">
+                ${[lead, ...lead.alternates].map((l) => html`<option value="${l.id}" ${l.id === lead.id ? 'selected' : ''}>${l.email} (${String(l.confidence).toLowerCase()})</option>`)}
+              </select>`
+            : html`<div class="to">${icon('mail')}<strong>${lead.email}</strong></div>`}
           <div class="meta">${who ? html`<span>${who}</span><span>·</span>` : ''}${confidencePill(lead.confidence)}<span>via ${EMAIL_SOURCES[lead.emailSource] ?? lead.emailSource}</span></div>
         </div>
       </header>
@@ -151,6 +161,7 @@ function leadCard(lead, view, minScore) {
           ${view === 'rejected' ? html`<button class="btn btn-sm" data-action="restore">${icon('reply')}Restore</button>` : ''}
           <button class="btn btn-sm" data-action="preview">${icon('eye')}Preview</button>
           ${c.jobsUrl ? html`<a class="btn btn-sm" href="${c.jobsUrl}" target="_blank" rel="noopener" title="Apply on their jobs or careers page too">${icon('briefcase')}Apply</a>` : ''}
+          ${c.jobsUrl && c.id ? appliedControl(c) : ''}
           ${view !== 'rejected' ? html`<button class="btn btn-sm btn-ghost btn-danger" data-action="reject">${icon('x')}Reject</button>` : ''}
         </div>
         <div class="line-meta">
@@ -204,7 +215,7 @@ export async function render(root, params) {
       <div id="review-header">${header(status)}</div>
       ${banners(status)}
       <div id="review-tabs">${tabs(status, filters)}</div>
-      <div id="review-filters">${filterBar(cities, filters, minScore)}</div>
+      <div id="review-filters">${filterBar(cities, filters, minScore, status)}</div>
       <div class="lead-list" id="lead-list"><div class="card">${loading()}</div></div>
       <div class="pager card" id="lead-pager"></div>
     </div>`.toString();
@@ -214,6 +225,8 @@ export async function render(root, params) {
   const list = page.querySelector('#lead-list');
   const pagerEl = page.querySelector('#lead-pager');
   let requestId = 0;
+  /** The leads on this page and their companies' other contacts, to switch between. */
+  let leadsById = new Map();
 
   const refreshCounts = async () => {
     const fresh = await api.reviewStatus(filters.city || undefined);
@@ -227,10 +240,11 @@ export async function render(root, params) {
     try {
       const data = await api.leads(filters);
       if (current !== requestId) return;
+      leadsById = new Map(data.items.flatMap((lead) => [lead, ...(lead.alternates ?? [])]).map((lead) => [lead.id, lead]));
       list.innerHTML = data.items.length
         ? html`${data.items.map((lead) => leadCard(lead, filters.view, minScore))}`.toString()
         : html`<div class="card">${emptyState(...EMPTY[filters.view])}</div>`.toString();
-      pagerEl.innerHTML = pagerBar(data, ['email', 'emails']).toString();
+      pagerEl.innerHTML = pagerBar(data, data.perCompany ? ['company', 'companies'] : ['email', 'emails']).toString();
       pagerEl.hidden = data.total <= data.pageSize;
     } catch (error) {
       list.innerHTML = html`<div class="card">${emptyState('alert', "Couldn't load emails", error.message)}</div>`.toString();
@@ -268,7 +282,29 @@ export async function render(root, params) {
     refreshCounts().catch(() => {});
   };
 
+  const switchContact = async (select) => {
+    const card = select.closest('.lead-card');
+    const current = leadsById.get(Number(card.dataset.id));
+    const chosen = leadsById.get(Number(select.value));
+    if (!current || !chosen || current === chosen) return;
+    await saveEdits(card);
+    const line = card.querySelector('textarea[name="line"]').value.trim();
+    current.personalizedLine = line || null;
+    if (line && line !== (chosen.personalizedLine ?? '')) {
+      const updated = await api.updateLead(chosen.id, { personalizedLine: line });
+      chosen.personalizedLine = updated.personalizedLine;
+      chosen.lineSource = updated.lineSource;
+    }
+    chosen.alternates = [current, ...(current.alternates ?? [])].filter((lead) => lead.id !== chosen.id);
+    current.alternates = undefined;
+    card.outerHTML = leadCard(chosen, filters.view, minScore).toString();
+  };
+
   page.oninput = (event) => {
+    if (event.target.matches('select[name="contact"]')) {
+      withBusy(null, () => switchContact(event.target));
+      return;
+    }
     const { name, value, type, checked } = event.target;
     if (event.target.matches('textarea[name="line"]')) {
       const card = event.target.closest('.lead-card');
@@ -300,7 +336,7 @@ export async function render(root, params) {
       filters.view = tab.dataset.view;
       filters.page = '1';
       page.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
-      page.querySelector('#review-filters').innerHTML = filterBar(cities, filters, minScore).toString();
+      page.querySelector('#review-filters').innerHTML = filterBar(cities, filters, minScore, status).toString();
       load();
       return;
     }
@@ -322,6 +358,7 @@ export async function render(root, params) {
       return;
     }
     withBusy(target, async () => {
+      if (action === 'applied') await toggleApplied(target);
       if (action === 'write') await writeLines({ city: cityName() });
       if (action === 'redo') await writeLines({ city: cityName(), redoFallback: true });
       if (action === 'approve-all') {

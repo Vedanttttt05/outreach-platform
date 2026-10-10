@@ -1,5 +1,5 @@
 import { env, requireMailConfig } from '../config/env.js';
-import { BOUNCE_GUARD } from '../config/sending.js';
+import { BOUNCE_GUARD, WARMUP_DAILY_LIMITS } from '../config/sending.js';
 import { prisma, type EmailType, type Lead, type LeadStatus, type Prisma } from '../db/client.js';
 import { randomDelayMs, sleep } from '../utils/delay.js';
 import { mailDeliverability } from '../utils/dns.js';
@@ -8,6 +8,7 @@ import { createLogger } from '../utils/logger.js';
 import { addDays, describeSendWindow, formatLocal, inSendWindow, nextSendWindow, startOfDay, type SendWindow } from '../utils/time.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, resumeAttachment, sendingSetupIssues } from './composer.js';
 import { isFreeEmail } from './emailExtractor.js';
+import { isProductCompany } from './fitCheck.js';
 import { AWAITING_REPLY, checkInbox, type InboxSummary } from './inbox.js';
 import {
   createDryRunMailer,
@@ -18,6 +19,7 @@ import {
   type Mailer,
   type OutgoingEmail,
 } from './mailer.js';
+import { rankByCompany, RANKED_LEAD_SELECT } from './priority.js';
 import type { TemplateName } from './template.js';
 
 const log = createLogger('outreach');
@@ -63,6 +65,44 @@ export function sentToday(now = new Date()): Promise<number> {
   return prisma.emailLog.count({ where: { sentAt: { gte: startOfDay(now, env.TIMEZONE) } } });
 }
 
+export interface DailyLimit {
+  limit: number;
+  /** What the warm-up allows and until when, while it holds the limit below DAILY_LIMIT. */
+  warmup: string | null;
+}
+
+const DAY_MS = 86_400_000;
+const shortDate = (date: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: env.TIMEZONE, day: 'numeric', month: 'short' }).format(date);
+
+/**
+ * Emails allowed on `now`'s day. With SEND_WARMUP, the first weeks of real sending allow fewer than
+ * DAILY_LIMIT (WARMUP_DAILY_LIMITS), counted from the first email sent: a new sender that starts
+ * at full volume looks like spam to Gmail.
+ */
+export function dailyLimitFor(
+  firstSentAt: Date | null,
+  now = new Date(),
+  { dailyLimit = env.DAILY_LIMIT, warmup = env.SEND_WARMUP }: { dailyLimit?: number; warmup?: boolean } = {},
+): DailyLimit {
+  if (!warmup) return { limit: dailyLimit, warmup: null };
+  const week = firstSentAt ? Math.floor((now.getTime() - firstSentAt.getTime()) / (7 * DAY_MS)) : 0;
+  const cap = WARMUP_DAILY_LIMITS[week];
+  if (cap === undefined || cap >= dailyLimit) return { limit: dailyLimit, warmup: null };
+  const steps = WARMUP_DAILY_LIMITS.filter((limit) => limit < dailyLimit).join(', then ');
+  return {
+    limit: cap,
+    warmup: firstSentAt
+      ? `Warm-up: ${cap} emails a day in week ${week + 1} of sending; DAILY_LIMIT=${dailyLimit} from ${shortDate(new Date(firstSentAt.getTime() + WARMUP_DAILY_LIMITS.length * 7 * DAY_MS))}.`
+      : `Warm-up: the first weeks of sending allow ${steps} emails a day, then DAILY_LIMIT=${dailyLimit}.`,
+  };
+}
+
+/** Today's limit, warm-up included. */
+export async function todaysLimit(now = new Date()): Promise<DailyLimit> {
+  const first = await prisma.emailLog.findFirst({ orderBy: { sentAt: 'asc' }, select: { sentAt: true } });
+  return dailyLimitFor(first?.sentAt ?? null, now);
+}
+
 /** Why sending should pause because of bounces, or null when the bounce rate is fine. */
 export async function bounceRateProblem(now = new Date()): Promise<string | null> {
   const since = addDays(now, -BOUNCE_GUARD.days);
@@ -95,33 +135,25 @@ export async function dueFollowups(now = new Date()): Promise<OutreachLead[]> {
 }
 
 /**
- * Approved leads to email, best company first, one per company: the best contact of each company
- * we aren't already talking to. `waiting` counts the other approved contacts held back.
+ * Approved leads to email, one per company: the best contact of each company we aren't already
+ * talking to, best company first (services/priority.ts). `waiting` counts the approved contacts held back.
  */
 export async function initialQueue(): Promise<{ queue: OutreachLead[]; waiting: number }> {
-  const ready = await prisma.lead.findMany({
-    where: { status: 'READY' },
-    orderBy: [{ company: { score: 'desc' } }, { companyId: 'asc' }, { confidence: 'asc' }, { id: 'asc' }],
-    include: OUTREACH_LEAD_INCLUDE,
-  });
+  const ready = await prisma.lead.findMany({ where: { status: 'READY' }, select: RANKED_LEAD_SELECT });
   const companyIds = [...new Set(ready.map((l) => l.companyId).filter((id): id is number => id !== null))];
   const inTouch = new Set(
     (await prisma.lead.findMany({ where: { companyId: { in: companyIds }, status: { in: [...IN_TOUCH] } }, select: { companyId: true } })).map(
       (l) => l.companyId,
     ),
   );
-  const picked = new Set<number>();
-  const queue: OutreachLead[] = [];
-  let waiting = 0;
-  for (const lead of ready) {
-    if (lead.companyId !== null && (inTouch.has(lead.companyId) || picked.has(lead.companyId))) {
-      waiting++;
-      continue;
-    }
-    if (lead.companyId !== null) picked.add(lead.companyId);
-    queue.push(lead);
-  }
-  return { queue, waiting };
+  const picked = rankByCompany(ready)
+    .map((group) => group.best)
+    .filter((lead) => lead.companyId === null || !inTouch.has(lead.companyId));
+  const leads = new Map(
+    (await prisma.lead.findMany({ where: { id: { in: picked.map((l) => l.id) } }, include: OUTREACH_LEAD_INCLUDE })).map((l) => [l.id, l]),
+  );
+  const queue = picked.map((l) => leads.get(l.id)).filter((lead): lead is OutreachLead => lead !== undefined);
+  return { queue, waiting: ready.length - queue.length };
 }
 
 // ─── Sending one email ──────────────────────────────────────────────────────
@@ -341,7 +373,10 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
     return finish();
   }
 
-  const leftToday = Math.max(0, env.DAILY_LIMIT - (await sentToday()));
+  const { limit: dailyLimit, warmup } = await todaysLimit();
+  summary.dailyLimit = dailyLimit;
+  const limitReached = `Today's limit is reached (${dailyLimit}${warmup ? ' during the warm-up' : ''}). The rest goes out tomorrow.`;
+  const leftToday = Math.max(0, dailyLimit - (await sentToday()));
   const budget = Math.min(leftToday, options.limit ?? Number.POSITIVE_INFINITY);
   const followups = options.followups !== false && (inboxChecked || dryRun) ? await dueFollowups() : [];
   const { queue, waiting } = options.initial !== false ? await initialQueue() : { queue: [], waiting: 0 };
@@ -352,7 +387,7 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
   ].slice(0, budget);
   emit({ type: 'plan', dryRun, followups: followups.length, initial: queue.length, waiting, leftToday, total: plan.length });
   if (budget <= 0) {
-    stop(`The daily limit is reached (DAILY_LIMIT=${env.DAILY_LIMIT}). The rest goes out tomorrow.`);
+    stop(limitReached);
     return finish();
   }
   if (plan.length === 0) return finish();
@@ -364,8 +399,8 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
   try {
     for (const [index, [lead, type]] of plan.entries()) {
       if (options.signal?.aborted) break;
-      if (!dryRun && (await sentToday()) >= env.DAILY_LIMIT) {
-        stop(`The daily limit is reached (DAILY_LIMIT=${env.DAILY_LIMIT}).`);
+      if (!dryRun && (await sentToday()) >= dailyLimit) {
+        stop(limitReached);
         break;
       }
       const closedNow = checkWindow ? outsideSendWindow() : null;
@@ -419,8 +454,9 @@ const EXAMPLE_GMAIL_USER = 'you@gmail.com';
 
 /** Everything the Outreach page shows above the lists. */
 export async function outreachStatus() {
-  const [today, setupIssues, queue, followups, byStatus, bounceProblem] = await Promise.all([
+  const [today, limit, setupIssues, queue, followups, byStatus, bounceProblem] = await Promise.all([
     sentToday(),
+    todaysLimit(),
     sendingSetupIssues(),
     initialQueue(),
     dueFollowups(),
@@ -431,7 +467,8 @@ export async function outreachStatus() {
     dryRun: env.DRY_RUN,
     mailConfigured: Boolean(env.GMAIL_USER && env.GMAIL_APP_PASSWORD && env.GMAIL_USER !== EXAMPLE_GMAIL_USER),
     sender: env.GMAIL_USER ?? null,
-    dailyLimit: env.DAILY_LIMIT,
+    dailyLimit: limit.limit,
+    warmup: limit.warmup,
     sentToday: today,
     delaySec: [env.MIN_DELAY_SEC, env.MAX_DELAY_SEC],
     sendWindow: { label: describeSendWindow(sendWindow()), closed: outsideSendWindow() },
@@ -442,6 +479,56 @@ export async function outreachStatus() {
     counts: Object.fromEntries(byStatus.map((row) => [row.status, row._count])) as Partial<Record<LeadStatus, number>>,
     setupIssues,
     bounceProblem,
+  };
+}
+
+// ─── Results ────────────────────────────────────────────────────────────────
+
+export interface ResultRow {
+  label: string;
+  /** Contacts who got a first email. */
+  sent: number;
+  replied: number;
+  bounced: number;
+}
+
+export interface OutreachResults {
+  sent: number;
+  groups: Array<{ title: string; rows: ResultRow[] }>;
+}
+
+const scoreBand = (score: number) => (score >= 9 ? '9 or more' : score >= 7 ? '7–8' : score >= 5 ? '5–6' : 'Below 5');
+const CONTACT_LABELS = { HIGH: 'Named person or founder', MEDIUM: 'HR or careers', LOW: 'Generic or guessed' } as const;
+const LINE_LABELS: Record<string, string> = { OLLAMA: 'Written by Ollama', FALLBACK: 'Rule-based', MANUAL: 'Edited by you', CSV: 'Imported' };
+
+/**
+ * What gets replies: contacts who got a first email, and how many replied or bounced, by company score,
+ * kind of contact, kind of company and who wrote the opening line. Shows where to aim the next emails.
+ */
+export async function outreachResults(): Promise<OutreachResults> {
+  const leads = await prisma.lead.findMany({
+    where: { emailLogs: { some: { type: 'INITIAL' } } },
+    select: { status: true, confidence: true, lineSource: true, company: { select: { score: true, productCompany: true, productName: true } } },
+  });
+  const tally = (title: string, order: readonly string[], labelOf: (lead: (typeof leads)[number]) => string) => {
+    const rows = new Map(order.map((label) => [label, { label, sent: 0, replied: 0, bounced: 0 }]));
+    for (const lead of leads) {
+      const label = labelOf(lead);
+      const row = rows.get(label) ?? rows.set(label, { label, sent: 0, replied: 0, bounced: 0 }).get(label)!;
+      row.sent++;
+      if (lead.status === 'REPLIED') row.replied++;
+      if (lead.status === 'BOUNCED') row.bounced++;
+    }
+    return { title, rows: [...rows.values()].filter((row) => row.sent > 0) };
+  };
+  return {
+    sent: leads.length,
+    groups: [
+      tally('Company score', ['9 or more', '7–8', '5–6', 'Below 5'], (lead) => scoreBand(lead.company?.score ?? 0)),
+      tally('Contact', Object.values(CONTACT_LABELS), (lead) => CONTACT_LABELS[lead.confidence]),
+      tally('Company', ['Own product', 'Builds for clients'], (lead) => (lead.company && isProductCompany(lead.company) ? 'Own product' : 'Builds for clients')),
+      tally('Opening line', Object.values(LINE_LABELS), (lead) => LINE_LABELS[lead.lineSource ?? ''] ?? 'None'),
+    ],
   };
 }
 

@@ -9,6 +9,12 @@ export const GMAIL_IMAP = { host: 'imap.gmail.com', port: 993 } as const;
  */
 export const BOUNCE_GUARD = { days: 14, minBounces: 3, maxRate: 0.08 } as const;
 
+/**
+ * Emails a day in the first and second week of real sending (with SEND_WARMUP), before DAILY_LIMIT.
+ * A new sender that jumps straight to its full volume of cold email looks like spam to Gmail.
+ */
+export const WARMUP_DAILY_LIMITS = [10, 18] as const;
+
 /** How far back an inbox check reads (older mail was read by earlier checks). */
 export const INBOX_LOOKBACK_DAYS = 45;
 

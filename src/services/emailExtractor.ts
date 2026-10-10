@@ -179,13 +179,30 @@ export function classifyEmail(candidate: EmailCandidate, companyName = ''): Clas
   const leader = LEADER_MAILBOXES[local.replace(/[._-]/g, '')];
   if (leader) return result('HIGH', 'leader', null, leader);
   if (tokens.some((t) => HIRING_MAILBOXES.includes(t))) return result('MEDIUM', 'hiring', null, 'HR');
-  if (candidate.name?.trim()) return result('HIGH', 'person', null, null);
-  // "sales.kr@", "support.india@": a department mailbox, whatever follows it.
-  if (tokens.length > 0 && (isWordIn(GENERIC_WORDS, tokens[0]!) || tokens.every((t) => isWordIn(GENERIC_WORDS, t)))) {
-    return result('LOW', 'generic', null, null);
-  }
+  // A GitHub profile, a Hunter record or your own import names the mailbox's owner. A name found next
+  // to an address on a web page doesn't make a department or branch mailbox personal.
+  const named = Boolean(candidate.name?.trim());
+  if (named && OWNER_SOURCES.has(candidate.source)) return result('HIGH', 'person', null, null);
+  if (isDepartmentMailbox(tokens)) return result('LOW', 'generic', null, null);
+  if (named) return result('HIGH', 'person', null, null);
   const name = personNameFromLocal(local, companyName);
   return name ? result('HIGH', 'person', name, null) : result('LOW', 'generic', null, null);
+}
+
+/** Sources whose name is the mailbox owner's, not text found near the address. */
+const OWNER_SOURCES: ReadonlySet<EmailSource> = new Set(['GITHUB_PROFILE', 'HUNTER', 'CSV']);
+
+/** Mailbox words long enough to spot inside a run-together local part ("uksales", "businessusa"). */
+const LONG_GENERIC_WORDS = GENERIC_MAILBOXES.filter((word) => word.length >= 5);
+
+/**
+ * "sales.kr@", "support.india@", "reachus@", "mumbai@", "ukpeoplesupport@": a department, branch or
+ * invitation rather than a person, whatever follows the mailbox word.
+ */
+export function isDepartmentMailbox(tokens: readonly string[]): boolean {
+  if (tokens.length === 0) return false;
+  if (isWordIn(GENERIC_WORDS, tokens[0]!) || tokens.every((t) => isWordIn(GENERIC_WORDS, t))) return true;
+  return tokens.some((token) => LONG_GENERIC_WORDS.some((word) => token.length > word.length && token.includes(word)));
 }
 
 const CONFIDENCE_RANK: Record<Confidence, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };

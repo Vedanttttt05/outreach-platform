@@ -5,16 +5,18 @@ import { env } from '../config/env.js';
 import { onShutdown, runMain } from '../utils/lifecycle.js';
 import { logger } from '../utils/logger.js';
 import { registerApi } from './api.js';
-import { JobRunner } from './jobRunner.js';
+import { fileJobStore, JobRunner } from './jobRunner.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
+/** Jobs running or queued when the server stops, offered to resume on the next start. */
+const UNFINISHED_JOBS_FILE = fileURLToPath(new URL('../../data/jobs.json', import.meta.url));
 /** Local tool: never reachable from the network. */
 const HOST = '127.0.0.1';
 
 export async function buildServer() {
   // Errors are logged by the API's error handler with the app logger; request logs would be noise.
   const app = Fastify({ logger: false });
-  const jobs = new JobRunner();
+  const jobs = new JobRunner(fileJobStore(UNFINISHED_JOBS_FILE));
 
   await app.register(fastifyStatic, { root: PUBLIC_DIR, index: 'index.html' });
   registerApi(app, jobs);

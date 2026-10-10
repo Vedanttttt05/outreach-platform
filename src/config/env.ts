@@ -60,6 +60,8 @@ const envSchema = z
       }),
     /** Send on Saturdays and Sundays too. */
     SEND_WEEKENDS: boolWithDefault(false),
+    /** Fewer emails a day in the first two weeks of real sending (see WARMUP_DAILY_LIMITS). */
+    SEND_WARMUP: boolWithDefault(true),
     TIMEZONE: z
       .preprocess(blankToUndefined, z.string().default('Asia/Kolkata'))
       .refine(isValidTimeZone, 'must be a valid IANA time zone, e.g. Asia/Kolkata'),

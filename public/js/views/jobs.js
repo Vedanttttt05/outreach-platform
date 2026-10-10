@@ -4,13 +4,14 @@ import { emptyState, fmt, html, icon, progressBar, statusPill, toast, withBusy }
 function summary(job) {
   const r = job.result;
   if (!r) return job.error ?? '';
+  const stopped = r.stoppedBecause ? `. ${r.stoppedBecause}` : '';
   if (Array.isArray(r)) {
     const created = r.reduce((sum, row) => sum + row.created, 0);
     return `${fmt.number(created)} new companies`;
   }
   if (typeof r.byOllama === 'number') {
     return `${fmt.number(r.companies)} companies: ${fmt.number(r.byOllama)} by Ollama, ${fmt.number(r.byFallback)} rule-based` +
-      (r.autoApproved ? `, ${fmt.number(r.autoApproved)} auto-approved` : '');
+      (r.autoApproved ? `, ${fmt.number(r.autoApproved)} auto-approved` : '') + stopped;
   }
   if (typeof r.followupsSent === 'number') {
     return `${r.dryRun ? 'Dry run: ' : ''}${fmt.number(r.sent)} sent (${fmt.number(r.followupsSent)} follow-ups)` +
@@ -24,8 +25,10 @@ function summary(job) {
     return `${fmt.number(r.changed)} of ${fmt.number(r.checked)} changed; ${fmt.number(r.qualifiedAfter)} qualify (was ${fmt.number(r.qualifiedBefore)})`;
   }
   if (typeof r.notSoftware === 'number') {
-    return `${fmt.number(r.checked)} checked: ${fmt.number(r.software)} software, ${fmt.number(r.notSoftware)} not, ${fmt.number(r.unclear)} unclear` +
-      (r.failed ? `, ${fmt.number(r.failed)} failed` : '');
+    return `${fmt.number(r.checked)} checked: ${fmt.number(r.software)} software` +
+      (typeof r.products === 'number' ? ` (${fmt.number(r.products)} with their own product)` : '') +
+      `, ${fmt.number(r.notSoftware)} not, ${fmt.number(r.unclear)} unclear` +
+      (r.failed ? `, ${fmt.number(r.failed)} failed` : '') + stopped;
   }
   if (typeof r.processed === 'number') {
     return `${fmt.number(r.processed)} scored, ${fmt.number(r.qualified)} qualified, ${fmt.number(r.leadsCreated)} contacts`;
@@ -78,6 +81,24 @@ function runningSection(running) {
   return html`${running.map(runningCard)}`;
 }
 
+/** Jobs the last restart stopped: they pick up where they were when resumed. */
+function interruptedSection(interrupted) {
+  if (!interrupted?.length) return html``;
+  return html`
+    <div class="banner banner-warn">
+      ${icon('refresh')}
+      <div>
+        <strong>${interrupted.length === 1 ? 'A job was' : `${interrupted.length} jobs were`} stopped when the UI last restarted.</strong>
+        Resuming starts ${interrupted.length === 1 ? 'it' : 'them'} again; ${interrupted.length === 1 ? 'it skips' : 'they skip'} whatever was already done.
+        <ul>${interrupted.map((job) => html`<li>${job.label}</li>`)}</ul>
+      </div>
+      <div class="actions">
+        <button class="btn btn-sm btn-primary" data-action="resume">${icon('play')}Resume</button>
+        <button class="btn btn-sm" data-action="dismiss">Dismiss</button>
+      </div>
+    </div>`;
+}
+
 function queuedSection(queued) {
   if (queued.length === 0) return html``;
   return html`
@@ -112,9 +133,10 @@ function history(jobs) {
 }
 
 export async function render(root) {
-  const { running, queued, history: past } = await api.jobs();
+  const { running, queued, history: past, interrupted } = await api.jobs();
   root.innerHTML = html`
     <div class="page-header"><div><h1>Jobs</h1><p>Discovery, scoring, AI checks and sending run in the background, side by side when they can. Start as many as you like: the rest wait in the queue.</p></div></div>
+    <div id="interrupted">${interruptedSection(interrupted)}</div>
     <div id="running">${runningSection(running)}</div>
     <div id="queued">${queuedSection(queued)}</div>
     <div class="card flush">
@@ -128,19 +150,34 @@ export async function render(root) {
   for (const log of root.querySelectorAll('.log')) log.scrollTop = log.scrollHeight;
 
   root.onclick = (event) => {
-    const button = event.target.closest('button[data-action="cancel"]');
+    const button = event.target.closest('button[data-action]');
     if (!button) return;
+    const { action } = button.dataset;
     withBusy(button, async () => {
-      await api.cancelJob(button.dataset.id);
-      toast(button.textContent.trim() === 'Remove' ? 'Removed from the queue' : 'Cancelling after the current step…');
+      if (action === 'cancel') {
+        await api.cancelJob(button.dataset.id);
+        toast(button.textContent.trim() === 'Remove' ? 'Removed from the queue' : 'Cancelling after the current step…');
+      }
+      if (action === 'resume') {
+        const { resumed } = await api.resumeInterrupted();
+        toast(resumed.length ? `Resumed: ${resumed.join(', ')}` : 'Nothing to resume', 'success');
+        window.dispatchEvent(new CustomEvent('job:started'));
+        root.querySelector('#interrupted').innerHTML = '';
+      }
+      if (action === 'dismiss') {
+        await api.dismissInterrupted();
+        root.querySelector('#interrupted').innerHTML = '';
+      }
     });
   };
 }
 
 /** Live-updates the running and queued jobs without re-rendering the page (called by the app shell). */
-export function update(root, { running, queued }) {
+export function update(root, { running, queued, interrupted }) {
   const container = root.querySelector('#running');
   if (!container) return;
+  const stopped = root.querySelector('#interrupted');
+  if (stopped && !stopped.contains(document.activeElement)) stopped.innerHTML = interruptedSection(interrupted).toString();
   // Keep each log where the reader left it: pinned to the bottom unless they scrolled up.
   const pinned = new Map(
     [...root.querySelectorAll('.log')].map((log) => [log.dataset.log, log.scrollTop + log.clientHeight >= log.scrollHeight - 20]),

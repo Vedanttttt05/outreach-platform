@@ -112,6 +112,18 @@ describe('classifyEmail', () => {
     ['infoin@acme.in', 'LOW', 'generic', null],
     ['hiren@acme.in', 'HIGH', 'person', 'Hiren'],
     ['pmo@acme.in', 'LOW', 'generic', null],
+    // Read as people on real sites before: invitations, departments, branches, typos
+    ['reachus@acme.in', 'LOW', 'generic', null],
+    ['refunds@acme.in', 'LOW', 'generic', null],
+    ['mumbai@acme.in', 'LOW', 'generic', null],
+    ['partnership@acme.in', 'LOW', 'generic', null],
+    ['uksales@acme.in', 'LOW', 'generic', null],
+    ['businessusa@acme.in', 'LOW', 'generic', null],
+    ['ukpeoplesupport@acme.in', 'LOW', 'generic', null],
+    ['humanresources@acme.in', 'MEDIUM', 'hiring', null],
+    ['carrers@acme.in', 'MEDIUM', 'hiring', null],
+    ['chairman@acme.in', 'HIGH', 'leader', null],
+    ['pradeep@acme.in', 'HIGH', 'person', 'Pradeep'],
   ])('%s -> %s (%s)', (email, confidence, kind, name) => {
     const result = classify(email);
     expect([result.confidence, result.kind, result.name]).toEqual([confidence, kind, name]);
@@ -119,6 +131,9 @@ describe('classifyEmail', () => {
 
   it('trusts names from GitHub/Hunter and marks guesses LOW', () => {
     expect(classify('dev@acme.in', { source: 'GITHUB_PROFILE', name: 'Asha Rao' })).toMatchObject({ confidence: 'HIGH', name: 'Asha Rao' });
+    // A name printed next to a department mailbox on a page doesn't make it personal (the name is kept).
+    expect(classify('reachus@acme.in', { name: 'Ravi Kumar' })).toMatchObject({ confidence: 'LOW', kind: 'generic', name: 'Ravi Kumar' });
+    expect(classify('ravi@acme.in', { name: 'Ravi Kumar' })).toMatchObject({ confidence: 'HIGH', kind: 'person' });
     expect(classify('hr@acme.in', { source: 'PATTERN_GUESS' })).toMatchObject({ confidence: 'LOW', kind: 'guess' });
   });
 

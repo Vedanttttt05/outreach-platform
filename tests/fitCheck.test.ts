@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildFitPrompt,
+  confirmProduct,
   FitChecker,
   fitScoreItem,
   fitTextHash,
+  isGenericProductName,
   parseFitAnswer,
   withFitVerdict,
   type FitFacts,
@@ -27,8 +29,17 @@ const raja: FitFacts = {
   matchedKeywords: ['Node.js', 'Python', 'REST API'],
 };
 
+const instamojo: FitFacts = {
+  name: 'Instamojo Technologies Pvt. Ltd.',
+  domain: 'instamojo.com',
+  description: null,
+  homepageText: 'Start selling online with Instamojo. Create your free online store, collect payments and grow your D2C brand.',
+  matchedKeywords: ['SaaS'],
+};
+
 const verdict = (kind: FitVerdict['kind'], backendWork: boolean, reason = 'From the text.', facts = raja): FitVerdict => ({
   kind,
+  product: null,
   backendWork,
   reason,
   model: 'test',
@@ -50,9 +61,12 @@ describe('parseFitAnswer', () => {
   it('reads a JSON answer, even wrapped in text', () => {
     expect(parseFitAnswer('{"kind":"it_hardware_networking","backendWork":false,"reason":"Sells  CCTV and AMC."}')).toEqual({
       kind: 'it_hardware_networking',
+      product: null,
       backendWork: false,
       reason: 'Sells CCTV and AMC.',
     });
+    expect(parseFitAnswer('{"kind":"software_products","product":" Instamojo ","backendWork":true,"reason":"Store builder"}').product).toBe('Instamojo');
+    expect(parseFitAnswer('{"kind":"software_services","product":"","backendWork":true,"reason":"Apps"}').product).toBeNull();
     expect(parseFitAnswer('Sure: {"kind":"software_products","backendWork":true,"reason":"SaaS"} done').kind).toBe('software_products');
   });
 
@@ -62,6 +76,40 @@ describe('parseFitAnswer', () => {
       expect(() => parseFitAnswer(raw)).toThrow();
     },
   );
+});
+
+describe('confirmProduct', () => {
+  const answer = (kind: FitVerdict['kind'], product: string | null, reason = 'From the text.') => ({ kind, product, backendWork: true, reason });
+
+  it('keeps a product the site itself names', () => {
+    expect(confirmProduct(answer('software_products', 'Instamojo'), instamojo)).toMatchObject({ kind: 'software_products', product: 'Instamojo' });
+    expect(confirmProduct(answer('software_products', 'instamojo™'), instamojo).product).toBe('instamojo™');
+  });
+
+  it('calls it client work when no real product is named', () => {
+    // No name, a category instead of a name, or a name the site never mentions.
+    for (const product of [null, '', 'ERP software', 'Mobile Apps & Web Platform', 'Zentrix Cloud']) {
+      expect(confirmProduct(answer('software_products', product), instamojo)).toMatchObject({ kind: 'software_services', product: null });
+    }
+    // The model's own reason says it builds for others.
+    expect(confirmProduct(answer('software_products', 'Raja Software Labs', 'Product engineering for clients'), raja)).toMatchObject({
+      kind: 'software_services',
+      product: null,
+    });
+    expect(confirmProduct(answer('software_products', 'Instamojo', 'Develops custom software and apps'), instamojo).kind).toBe('software_services');
+  });
+
+  it('drops a product named with any other kind', () => {
+    expect(confirmProduct(answer('software_services', 'Instamojo'), instamojo)).toMatchObject({ kind: 'software_services', product: null });
+    expect(confirmProduct(answer('training_institute', 'Instamojo'), instamojo).product).toBeNull();
+  });
+
+  it('tells categories from names', () => {
+    expect(isGenericProductName('CRM & ERP Solutions')).toBe(true);
+    expect(isGenericProductName('IT services')).toBe(true);
+    expect(isGenericProductName('Khatabook')).toBe(false);
+    expect(isGenericProductName('Zoho CRM')).toBe(false);
+  });
 });
 
 describe('fitScoreItem / withFitVerdict', () => {
@@ -104,12 +152,14 @@ describe('FitChecker', () => {
   };
 
   it('asks the model with a JSON schema and reuses a verdict while the text is unchanged', async () => {
-    const fetchMock = ollamaReplies('{"kind":"software_products","backendWork":true,"reason":"Builds products."}');
+    // "Products" without naming one: client work (see confirmProduct).
+    const fetchMock = ollamaReplies('{"kind":"software_products","product":"","backendWork":true,"reason":"Builds products."}');
     const checker = new FitChecker(true);
     const fresh = await checker.verdictFor(raja, null, 6);
-    expect(fresh).toMatchObject({ kind: 'software_products', backendWork: true });
+    expect(fresh).toMatchObject({ kind: 'software_services', product: null, backendWork: true });
     const body = JSON.parse(((fetchMock.mock.calls[0] as unknown[])[1] as RequestInit).body as string);
     expect(body.format.properties.kind.enum).toContain('training_institute');
+    expect(body.format.required).toContain('product');
 
     expect(await checker.verdictFor(raja, fresh, 6)).toEqual(fresh);
     expect(fetchMock).toHaveBeenCalledTimes(1);

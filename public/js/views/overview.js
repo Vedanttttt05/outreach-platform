@@ -40,7 +40,7 @@ function funnel(data, sent) {
       '#/review',
       'mail',
       'tone-accent',
-      'To review',
+      'Companies to email',
       fmt.number(review.toReview),
       review.withoutLine > 0
         ? `${fmt.number(review.withoutLine)} need an opening line`
@@ -50,7 +50,14 @@ function funnel(data, sent) {
       review.toReview > 0 ? 'highlight' : '',
     )}
     ${step('#/review?view=ready', 'checkSquare', '', 'Approved', fmt.number(review.ready), data.config.dryRun ? 'dry run: nothing is sent' : 'ready to send')}
-    ${step('#/outreach', 'send', '', 'Sent', fmt.number(sent), replied ? html`<span class="good">${fmt.number(replied)}</span> replied` : 'no replies yet')}
+    ${step(
+      '#/outreach',
+      'send',
+      '',
+      'Sent',
+      fmt.number(sent),
+      html`${replied ? html`<span class="good">${fmt.number(replied)}</span> replied` : 'no replies yet'}${totals.applied ? html` · <a href="#/companies?kind=applied">${fmt.number(totals.applied)} applied</a>` : ''}`,
+    )}
   </div>`;
 }
 

@@ -1,7 +1,8 @@
 import { env } from '../config/env.js';
-import { prisma, type Prisma } from '../db/client.js';
+import { prisma, type Confidence, type EmailSource, type Prisma } from '../db/client.js';
+import { classifyEmail } from './emailExtractor.js';
 import { parseStoredVerdict, withFitVerdict } from './fitCheck.js';
-import { repriceBreakdown, scoreTotals, withProductItem, type ScoreItem, type ScoreTotals } from './scorer.js';
+import { repriceBreakdown, scoreTotals, withContactItems, withProductItem, type ScoreItem, type ScoreTotals } from './scorer.js';
 
 /** Leads nobody has acted on: their status follows the company's score. */
 export const untouchedLeads = (companyId: number): Prisma.LeadWhereInput => ({
@@ -17,6 +18,29 @@ export function parseBreakdown(value: unknown): ScoreItem[] {
     (item): item is ScoreItem =>
       typeof item === 'object' && item !== null && typeof item.rule === 'string' && typeof item.points === 'number',
   );
+}
+
+/** A stored contact as the email classifier sees it. */
+export interface StoredContact {
+  email: string;
+  name: string | null;
+  role: string | null;
+  emailSource: EmailSource;
+  confidence: Confidence;
+}
+
+/** "Reachus" from reachus@: a name read off the mailbox itself rather than found next to it. */
+const nameFromMailbox = (name: string, email: string) =>
+  name.toLowerCase().replace(/[^a-z]/g, '') === email.slice(0, email.indexOf('@')).toLowerCase().replace(/[^a-z]/g, '');
+
+/**
+ * A stored contact graded with today's rules (services/emailExtractor.ts). A department or branch
+ * mailbox loses the "name" read off it, so the email doesn't open with "Hi Mumbai,".
+ */
+export function regradeContact(contact: StoredContact, companyName: string): { confidence: Confidence; name: string | null } {
+  const graded = classifyEmail({ email: contact.email, source: contact.emailSource, name: contact.name, role: contact.role }, companyName);
+  const name = graded.confidence === 'LOW' && contact.name && nameFromMailbox(contact.name, contact.email) ? null : contact.name;
+  return { confidence: graded.confidence, name };
 }
 
 /** Saves a company's new breakdown and totals, and moves its untouched leads between NEW and REJECTED. */
@@ -45,6 +69,8 @@ export interface RecalculateSummary {
   /** Untouched leads moved into the review queue / out of it. */
   leadsQueued: number;
   leadsRejected: number;
+  /** Contacts whose confidence (or name read off a mailbox) changed with today's rules. */
+  contactsRegraded: number;
 }
 
 const BATCH = 1_000;
@@ -60,30 +86,54 @@ const sameItems = (a: readonly ScoreItem[], b: readonly ScoreItem[]) =>
 
 /**
  * Applies the current SCORE_POINTS and MIN_SCORE to every scored company from its stored breakdown,
- * and the current fit-check rules to its stored AI verdict, without reading any site or asking the
- * model again: seconds instead of hours after a change of points.
+ * the current fit-check rules to its stored AI verdict, and the current email rules to its stored
+ * contacts, without reading any site or asking the model again: seconds instead of hours after a
+ * change of rules.
  */
 export async function recalculateScores(cityId?: number): Promise<RecalculateSummary> {
   const scope: Prisma.CompanyWhereInput = { enrichedAt: { not: null }, ...(cityId ? { cityId } : {}) };
-  const summary: RecalculateSummary = { checked: 0, changed: 0, qualifiedBefore: 0, qualifiedAfter: 0, leadsQueued: 0, leadsRejected: 0 };
+  const summary: RecalculateSummary = {
+    checked: 0,
+    changed: 0,
+    qualifiedBefore: 0,
+    qualifiedAfter: 0,
+    leadsQueued: 0,
+    leadsRejected: 0,
+    contactsRegraded: 0,
+  };
   const updates: Array<ScoreTotals & { id: number; breakdown: ScoreItem[] }> = [];
+  const contactUpdates: Array<{ id: number; confidence: Confidence; name: string | null }> = [];
 
   for (let cursor = 0; ; ) {
     const batch = await prisma.company.findMany({
       where: { ...scope, id: { gt: cursor } },
-      select: { id: true, score: true, fitScore: true, scoreBreakdown: true, fitCheck: true, productCompany: true },
+      select: { id: true, name: true, score: true, fitScore: true, scoreBreakdown: true, fitCheck: true, productCompany: true },
       orderBy: { id: 'asc' },
       take: BATCH,
     });
     if (batch.length === 0) break;
     cursor = batch.at(-1)!.id;
+    const contacts = await prisma.lead.findMany({
+      where: { companyId: { in: batch.map((company) => company.id) } },
+      select: { id: true, companyId: true, email: true, name: true, role: true, emailSource: true, confidence: true },
+    });
+    const contactsOf = new Map<number | null, typeof contacts>();
+    for (const contact of contacts) contactsOf.set(contact.companyId, [...(contactsOf.get(contact.companyId) ?? []), contact]);
     for (const company of batch) {
       summary.checked++;
       const stored = parseBreakdown(company.scoreBreakdown);
       const verdict = parseStoredVerdict(company.fitCheck);
       const repriced = repriceBreakdown(stored);
       // Product companies found by a later discovery (YC) get their points without a re-crawl.
-      const breakdown = withProductItem(verdict ? withFitVerdict(repriced, verdict) : repriced, company.productCompany);
+      let breakdown = withProductItem(verdict ? withFitVerdict(repriced, verdict) : repriced, company.productCompany);
+      const own = contactsOf.get(company.id) ?? [];
+      if (own.length > 0) {
+        const graded = own.map((contact) => ({ contact, ...regradeContact(contact, company.name) }));
+        for (const { contact, confidence, name } of graded) {
+          if (confidence !== contact.confidence || name !== contact.name) contactUpdates.push({ id: contact.id, confidence, name });
+        }
+        breakdown = withContactItems(breakdown, graded.map((g) => g.confidence));
+      }
       const totals = scoreTotals(breakdown);
       if (company.score >= env.MIN_SCORE) summary.qualifiedBefore++;
       if (totals.score >= env.MIN_SCORE) summary.qualifiedAfter++;
@@ -107,6 +157,20 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
       WHERE c.id = v.id`;
   }
   summary.changed = updates.length;
+
+  for (let i = 0; i < contactUpdates.length; i += UPDATE_CHUNK) {
+    const chunk = contactUpdates.slice(i, i + UPDATE_CHUNK);
+    await prisma.$executeRaw`
+      UPDATE "Lead" AS l
+      SET "confidence" = v.confidence::"Confidence", "name" = v.name
+      FROM unnest(
+        ${chunk.map((u) => u.id)}::int[],
+        ${chunk.map((u) => u.confidence)}::text[],
+        ${chunk.map((u) => u.name)}::text[]
+      ) AS v(id, confidence, name)
+      WHERE l.id = v.id`;
+  }
+  summary.contactsRegraded = contactUpdates.length;
 
   // Untouched leads follow the scores (and MIN_SCORE, which may have changed too).
   const queued = await prisma.lead.updateMany({

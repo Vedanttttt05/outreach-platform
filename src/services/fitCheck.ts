@@ -1,7 +1,14 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { env } from '../config/env.js';
-import { COMPANY_KINDS, FIT_CHECK_SYSTEM_PROMPT, FIT_CHECK_TEXT_CHARS, SOFTWARE_KINDS, type CompanyKind } from '../config/fitCheck.js';
+import {
+  COMPANY_KINDS,
+  FIT_CHECK_SYSTEM_PROMPT,
+  FIT_CHECK_TEXT_CHARS,
+  GENERIC_PRODUCT_WORDS,
+  SOFTWARE_KINDS,
+  type CompanyKind,
+} from '../config/fitCheck.js';
 import { SCORE_POINTS } from '../config/keywords.js';
 import type { Company, Prisma } from '../db/client.js';
 import { errorMessage } from '../utils/errors.js';
@@ -18,6 +25,8 @@ export type FitFacts = Pick<Company, 'name' | 'domain' | 'description' | 'homepa
 /** The model's verdict, stored as Company.fitCheck. */
 export interface FitVerdict {
   kind: CompanyKind;
+  /** The company's own product, named on its site; null when it builds software for clients. */
+  product: string | null;
   backendWork: boolean;
   reason: string;
   model: string;
@@ -26,10 +35,19 @@ export interface FitVerdict {
   checkedAt: string;
 }
 
+export type FitAnswer = Pick<FitVerdict, 'kind' | 'product' | 'backendWork' | 'reason'>;
+
 const KIND_NAMES = Object.keys(COMPANY_KINDS) as [CompanyKind, ...CompanyKind[]];
 
 const answerSchema = z.object({
   kind: z.enum(KIND_NAMES),
+  // Verdicts stored before products were named have none.
+  product: z
+    .string()
+    .trim()
+    .max(200)
+    .nullish()
+    .transform((value) => value || null),
   backendWork: z.boolean(),
   reason: z.string().trim().max(500),
 });
@@ -41,10 +59,11 @@ const ANSWER_FORMAT = {
   type: 'object',
   properties: {
     kind: { type: 'string', enum: KIND_NAMES },
+    product: { type: 'string' },
     backendWork: { type: 'boolean' },
     reason: { type: 'string' },
   },
-  required: ['kind', 'backendWork', 'reason'],
+  required: ['kind', 'product', 'backendWork', 'reason'],
 };
 
 export const fitTextHash = (facts: Pick<FitFacts, 'description' | 'homepageText'>): string =>
@@ -76,7 +95,7 @@ export function buildFitPrompt(facts: FitFacts): string {
 }
 
 /** Reads the model's JSON answer; throws when it doesn't follow the format. */
-export function parseFitAnswer(raw: string): Pick<FitVerdict, 'kind' | 'backendWork' | 'reason'> {
+export function parseFitAnswer(raw: string): FitAnswer {
   const text = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   const json = text.match(/\{[\s\S]*\}/)?.[0];
   if (!json) throw new Error(`answer isn't JSON: ${text.slice(0, 80)}`);
@@ -91,16 +110,50 @@ export function parseFitAnswer(raw: string): Pick<FitVerdict, 'kind' | 'backendW
   return { ...parsed.data, reason: parsed.data.reason.replace(/\s+/g, ' ').slice(0, 200) };
 }
 
+const GENERIC_WORDS = new Set(GENERIC_PRODUCT_WORDS);
+/** Lower case, trademark signs and punctuation as spaces: "HeadRest™ App" -> "headrest app". */
+const comparable = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[™®©]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+/** "ERP software", "Mobile apps": a kind of software, not the name of one. */
+export const isGenericProductName = (name: string): boolean => comparable(name).split(' ').every((word) => GENERIC_WORDS.has(word));
+
+/** The model's own reason says it builds for others ("custom software for clients"). */
+const SERVICES_REASON = /\bcustom\b|\bfor (?:its |their |our )?clients\b|\bclient (?:projects|work|needs|requirements)\b|\boutsourc/i;
+
+/**
+ * The model's product name, if the company really sells one: a name, not a category, that its own
+ * site text mentions, from a company whose description isn't client work. Small models call most
+ * software companies "product" companies; this keeps that label for the ones that name what they
+ * sell. The others build software for clients.
+ */
+export function confirmProduct(answer: FitAnswer, facts: FitFacts): FitAnswer {
+  if (answer.kind !== 'software_products') return { ...answer, product: null };
+  const product = answer.product?.replace(/\s+/g, ' ').trim() ?? '';
+  const siteText = comparable([facts.name, facts.domain, facts.description, facts.homepageText].filter(Boolean).join(' '));
+  const named =
+    product !== '' &&
+    !isGenericProductName(product) &&
+    ` ${siteText} `.includes(` ${comparable(product)} `) &&
+    !SERVICES_REASON.test(answer.reason);
+  return named ? { ...answer, product } : { ...answer, kind: 'software_services', product: null };
+}
+
 /** Asks the local model what the company does. */
 export async function checkFit(facts: FitFacts): Promise<FitVerdict> {
   const raw = await generate({
     system: FIT_CHECK_SYSTEM_PROMPT,
     prompt: buildFitPrompt(facts),
     temperature: 0,
-    maxTokens: 150,
+    maxTokens: 170,
     format: ANSWER_FORMAT,
   });
-  return { ...parseFitAnswer(raw), model: env.OLLAMA_MODEL, textHash: fitTextHash(facts), checkedAt: new Date().toISOString() };
+  const answer = confirmProduct(parseFitAnswer(raw), facts);
+  return { ...answer, model: env.OLLAMA_MODEL, textHash: fitTextHash(facts), checkedAt: new Date().toISOString() };
 }
 
 const AI_RULES = new Set<string>(['aiBuildsSoftware', 'aiNotSoftwareCompany']);
@@ -114,14 +167,17 @@ export function fitScoreItem(verdict: Pick<FitVerdict, 'kind' | 'backendWork' | 
   return scoreItem('aiNotSoftwareCompany', `${COMPANY_KINDS[verdict.kind]}: ${verdict.reason}`);
 }
 
-/** Builds its own product: listed as one (YC), or the AI check says so. */
-export const isProductCompany = (company: { productCompany: boolean; fitCheck: unknown }): boolean =>
-  company.productCompany || parseStoredVerdict(company.fitCheck)?.kind === 'software_products';
+/** Builds its own product: listed as one (YC), or the AI check found the product it sells. */
+export const isProductCompany = (company: { productCompany: boolean; productName: string | null }): boolean =>
+  company.productCompany || company.productName !== null;
 
 /** Prisma filter for isProductCompany. */
 export const PRODUCT_COMPANY_WHERE = {
-  OR: [{ productCompany: true }, { fitCheck: { path: ['kind'], equals: 'software_products' } }],
+  OR: [{ productCompany: true }, { productName: { not: null } }],
 } satisfies Prisma.CompanyWhereInput;
+
+/** The Company columns a verdict sets besides fitCheck itself. */
+export const verdictColumns = (verdict: FitVerdict | null) => ({ productName: verdict?.product ?? null });
 
 export const withoutFitItems = (breakdown: readonly ScoreItem[]): ScoreItem[] => breakdown.filter((item) => !isFitItem(item));
 

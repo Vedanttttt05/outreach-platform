@@ -492,7 +492,8 @@ export const CRAWL_PAGE_PATTERNS: ReadonlyArray<{ kind: 'careers' | 'services' |
 export const HIRING_MAILBOXES: readonly string[] = [
   'hr', 'hrd', 'hrteam', 'careers', 'career', 'jobs', 'job', 'recruit', 'recruitment', 'recruiter', 'recruiting',
   'recruiters', 'talent', 'hiring', 'people', 'internship', 'internships', 'intern', 'interns', 'apply', 'resume',
-  'resumes', 'cv', 'placement', 'placements', 'joinus', 'join',
+  'resumes', 'cv', 'placement', 'placements', 'joinus', 'join', 'humanresource', 'humanresources', 'opportunities',
+  'carrers', 'carriers', 'hireme',
 ];
 
 /** Email local parts that reach a decision maker directly (HIGH confidence, like a named founder). */
@@ -504,6 +505,8 @@ export const LEADER_MAILBOXES: Readonly<Record<string, string>> = {
   director: 'Director',
   md: 'Managing Director',
   owner: 'Owner',
+  chairman: 'Chairman',
+  president: 'President',
 };
 
 /** Generic mailboxes (LOW confidence). */
@@ -528,7 +531,24 @@ export const GENERIC_MAILBOXES: readonly string[] = [
   'domains', 'erp', 'crm', 'accounting', 'tally', 'gst', 'tax', 'audit', 'welcome', 'namaste', 'greetings',
   'manager', 'head', 'cell', 'dept', 'department', 'ict', 'resource', 'resources',
   // Office acronyms that pass as three-letter names ("Hi Pmo,")
-  'pmo', 'noc', 'soc', 'cfo', 'tpo',
+  'pmo', 'noc', 'soc', 'cfo', 'tpo', 'dpo', 'dba', 'apac',
+  // Seen as "named people" in real data: invitations, departments, typos of the usual mailboxes
+  'reachus', 'reachout', 'askus', 'talktous', 'writetous', 'connectus', 'connecttous', 'contacus', 'contect', 'enquries',
+  'suport', 'suppor', 'nfo', 'sayhello', 'feelfree', 'findus', 'teamup', 'letsbuild', 'wecare', 'mysupport', 'hola',
+  'pranaam', 'collab', 'collaboration', 'collaborations', 'partnership', 'alliance', 'alliances', 'communication',
+  'communications', 'advertise', 'advertising', 'advisory', 'advocacy', 'alumni', 'assist', 'assistance', 'assessment',
+  'blog', 'blogs', 'buzz', 'cancellation', 'cancellations', 'refund', 'refunds', 'returns', 'channel', 'charge',
+  'copyright', 'dataprotection', 'delight', 'editor', 'ethics', 'engage', 'express', 'guestpost', 'humans', 'industry',
+  'infra', 'innovate', 'integrations', 'interact', 'international', 'launch', 'leads', 'licensing', 'notify',
+  'nodalofficer', 'onboard', 'onboarding', 'ping', 'posh', 'promotion', 'promotions', 'relations', 'resellers',
+  'response', 'saas', 'secure', 'tag', 'tenders', 'tendors', 'tester', 'topup', 'trust', 'verification',
+  'everification', 'sale', 'coffee', 'accommodation', 'accommodations', 'administration', 'administrations',
+  'administrator', 'eval', 'future', 'again', 'alive',
+  // Places: a branch's mailbox, not a person ("mumbai@", "usa@")
+  'mumbai', 'delhi', 'bangalore', 'banglore', 'bengaluru', 'kolkata', 'hyderabad', 'pune', 'chennai', 'noida',
+  'gurgaon', 'gurugram', 'mysuru', 'mysore', 'ranchi', 'ahmedabad', 'jaipur', 'indore', 'kochi', 'australia', 'canada',
+  'denmark', 'europe', 'finland', 'ireland', 'malaysia', 'mexico', 'singapore', 'dubai', 'uae', 'usa', 'uk', 'us',
+  'swiss', 'germany', 'london', 'redmond',
 ];
 
 /**

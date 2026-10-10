@@ -4,8 +4,18 @@ import { COMPANY_KINDS, SOFTWARE_KINDS } from '../config/fitCheck.js';
 import { SCORE_POINTS } from '../config/keywords.js';
 import { prisma, type Prisma } from '../db/client.js';
 import { findCityByName } from '../services/cities.js';
-import { checkFit, fitTextHash, hasFitText, inFitCheckRange, parseStoredVerdict, withFitVerdict, withoutFitItems, type FitVerdict } from '../services/fitCheck.js';
-import { ollamaStatus } from '../services/ollama.js';
+import {
+  checkFit,
+  fitTextHash,
+  hasFitText,
+  inFitCheckRange,
+  parseStoredVerdict,
+  verdictColumns,
+  withFitVerdict,
+  withoutFitItems,
+  type FitVerdict,
+} from '../services/fitCheck.js';
+import { OLLAMA_OUTAGE_WAIT_MS, ollamaStatus, waitForOllama } from '../services/ollama.js';
 import { parseBreakdown, saveScore } from '../services/rescore.js';
 import { scoreTotals } from '../services/scorer.js';
 import { errorMessage, UserError } from '../utils/errors.js';
@@ -15,8 +25,8 @@ import { renderTable } from '../utils/table.js';
 
 const log = createLogger('fit-check');
 
-/** After this many failures in a row the run stops: Ollama is down or the model can't follow the format. */
-const MAX_CONSECUTIVE_FAILURES = 3;
+/** After this many answers in a row that don't follow the format (Ollama itself answering), the run stops. */
+const MAX_CONSECUTIVE_FAILURES = 5;
 
 export interface FitCheckOptions {
   /** Only this city (default: all active cities, plus companies without a city). */
@@ -31,17 +41,22 @@ export interface FitCheckOptions {
 export type FitCheckProgress =
   | { type: 'start'; total: number; model: string }
   | { type: 'company'; done: number; total: number; company: string; verdict: FitVerdict; before: number; after: number }
-  | { type: 'failed'; done: number; total: number; company: string; reason: string };
+  | { type: 'failed'; done: number; total: number; company: string; reason: string }
+  | { type: 'waiting'; company: string; reason: string };
 
 export interface FitCheckSummary {
   checked: number;
   software: number;
+  /** Of those, companies selling a product of their own (named on their site). */
+  products: number;
   notSoftware: number;
   unclear: number;
   failed: number;
   /** Companies that went above or below MIN_SCORE because of the verdict. */
   nowQualified: number;
   noLongerQualified: number;
+  /** Why the run ended before checking every company (Ollama stayed away...), or null. */
+  stoppedBecause: string | null;
   durationSec: number;
 }
 
@@ -73,7 +88,10 @@ async function companiesToCheck(options: FitCheckOptions) {
   return options.limit ? due.slice(0, options.limit) : due;
 }
 
-/** Asks the local model what each company near or above MIN_SCORE does, and updates its score. */
+/**
+ * Asks the local model what each company near or above MIN_SCORE does, and updates its score. When
+ * Ollama stops answering partway, the run waits for it, then carries on (or stops if it stays away).
+ */
 export async function fitCheck(options: FitCheckOptions = {}): Promise<FitCheckSummary> {
   const started = Date.now();
   const status = await ollamaStatus();
@@ -85,23 +103,56 @@ export async function fitCheck(options: FitCheckOptions = {}): Promise<FitCheckS
   options.onProgress?.({ type: 'start', total, model: status.model });
   log.info(`${total} companies to check with ${status.model}`);
 
-  const summary: FitCheckSummary = { checked: 0, software: 0, notSoftware: 0, unclear: 0, failed: 0, nowQualified: 0, noLongerQualified: 0, durationSec: 0 };
+  const summary: FitCheckSummary = {
+    checked: 0,
+    software: 0,
+    products: 0,
+    notSoftware: 0,
+    unclear: 0,
+    failed: 0,
+    nowQualified: 0,
+    noLongerQualified: 0,
+    stoppedBecause: null,
+    durationSec: 0,
+  };
   let consecutiveFailures = 0;
+  const done = () => summary.checked + summary.failed;
+
+  /** The verdict, waiting for Ollama once if it's gone; null when it stays away (the run stops). */
+  const ask = async (company: (typeof companies)[number]): Promise<FitVerdict | null> => {
+    try {
+      return await checkFit(company);
+    } catch (error) {
+      if ((await ollamaStatus()).problem === null) throw error; // Ollama answers: the answer itself was bad
+      log.warn({ company: company.name, reason: errorMessage(error) }, `Ollama stopped answering; waiting up to ${OLLAMA_OUTAGE_WAIT_MS / 60_000} minutes`);
+      options.onProgress?.({ type: 'waiting', company: company.name, reason: errorMessage(error) });
+      if (!(await waitForOllama(signal))) {
+        if (!signal.aborted) {
+          summary.stoppedBecause = `Stopped: Ollama stopped answering (${errorMessage(error)}). ${total - done()} companies were left unchecked; run this again once Ollama is back.`;
+          log.warn(summary.stoppedBecause);
+        }
+        return null;
+      }
+      return checkFit(company);
+    }
+  };
 
   for (const company of companies) {
     if (signal.aborted) break;
-    const done = () => summary.checked + summary.failed;
     try {
-      const verdict = await checkFit(company);
+      const verdict = await ask(company);
+      if (!verdict) break;
       consecutiveFailures = 0;
       const before = company.score;
       const { score } = await saveScore(company.id, withFitVerdict(parseBreakdown(company.scoreBreakdown), verdict), {
         fitCheck: verdict as unknown as Prisma.InputJsonValue,
+        ...verdictColumns(verdict),
       });
       summary.checked++;
       if (SOFTWARE_KINDS.includes(verdict.kind)) summary.software++;
       else if (verdict.kind === 'unclear') summary.unclear++;
       else summary.notSoftware++;
+      if (verdict.product) summary.products++;
       if (before < env.MIN_SCORE && score >= env.MIN_SCORE) summary.nowQualified++;
       if (before >= env.MIN_SCORE && score < env.MIN_SCORE) summary.noLongerQualified++;
       options.onProgress?.({ type: 'company', done: done(), total, company: company.name, verdict, before, after: score });
@@ -112,7 +163,8 @@ export async function fitCheck(options: FitCheckOptions = {}): Promise<FitCheckS
       options.onProgress?.({ type: 'failed', done: done(), total, company: company.name, reason: errorMessage(error) });
       log.warn({ company: company.name, reason: errorMessage(error) }, 'Fit check failed');
       if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-        log.error(`Stopping: ${consecutiveFailures} fit checks failed in a row. Is Ollama still running?`);
+        summary.stoppedBecause = `Stopped: ${consecutiveFailures} answers in a row didn't follow the format (last: ${errorMessage(error)}).`;
+        log.error(summary.stoppedBecause);
         break;
       }
     }

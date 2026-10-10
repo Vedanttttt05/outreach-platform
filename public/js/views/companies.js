@@ -1,6 +1,6 @@
 import { rescoreCompany } from '../actions.js';
 import { api } from '../api.js';
-import { closeDrawer, confidencePill, drawerClose, emptyState, fmt, html, icon, loading, openDrawer, pagerBar, scoreBadge, statusPill, withBusy } from '../ui.js';
+import { closeDrawer, confidencePill, drawerClose, emptyState, fmt, html, icon, loading, openDrawer, pagerBar, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
 import { bindLinkedinBlocks, linkedinBlock } from './linkedin.js';
 
 const DEFAULTS = { q: '', city: '', source: '', status: 'all', kind: 'all', minScore: '', hasEmail: '', sort: 'score', page: '1' };
@@ -29,10 +29,28 @@ function contactsCell(c) {
   return html`<span class="muted small">—</span>`;
 }
 
-/** Product company, hiring now, LinkedIn found: small badges after the name. */
+/** YC startup or own product, hiring now, applied, LinkedIn found: small badges after the name. */
 export function companyBadges(c) {
-  if (!c.product && !c.hiring && !c.hasLinkedin) return '';
-  return html`<span class="badges">${c.product ? html`<span class="badge badge-product" title="Builds its own product (YC, or the AI check says so)">Product</span>` : ''}${c.hiring ? html`<span class="badge badge-hiring" title="Hiring now">Hiring</span>` : ''}${c.hasLinkedin ? html`<span class="li-mark" title="Its website links its LinkedIn page or people">in</span>` : ''}</span>`;
+  const yc = Boolean(c.yc ?? c.productCompany);
+  // A product the AI check found named on the site; YC startups get their own badge.
+  const product = !yc && Boolean(c.productName);
+  if (!yc && !product && !c.hiring && !c.appliedAt && !c.hasLinkedin) return '';
+  return html`<span class="badges">${yc ? html`<span class="badge badge-yc" title="A Y Combinator startup: builds its own product">YC</span>` : ''}${product ? html`<span class="badge badge-product" title="${c.productName ? `Sells its own product: ${c.productName}` : 'Builds its own product'}">Product</span>` : ''}${c.hiring ? html`<span class="badge badge-hiring" title="Hiring now">Hiring</span>` : ''}${c.appliedAt ? html`<span class="badge badge-applied" title="You applied ${fmt.ago(c.appliedAt)}">Applied</span>` : ''}${c.hasLinkedin ? html`<span class="li-mark" title="Its website links its LinkedIn page or people">in</span>` : ''}</span>`;
+}
+
+/** "Mark applied" next to an Apply link, or when you applied with an undo. */
+export function appliedControl(c) {
+  return c.appliedAt
+    ? html`<span class="applied" data-applied="${c.id}"><span class="pill conf-high">${icon('check')}applied ${fmt.ago(c.appliedAt)}</span><button class="btn btn-sm btn-ghost" data-action="applied" data-company="${c.id}" data-value="false">Undo</button></span>`
+    : html`<span class="applied" data-applied="${c.id}"><button class="btn btn-sm btn-ghost" data-action="applied" data-company="${c.id}" data-value="true" title="Note that you applied on their jobs page">${icon('check')}Mark applied</button></span>`;
+}
+
+/** Saves the applied mark and swaps the control in place. */
+export async function toggleApplied(button) {
+  const { appliedAt } = await api.setApplied(button.dataset.company, button.dataset.value === 'true');
+  const holder = button.closest('[data-applied]');
+  holder.outerHTML = appliedControl({ id: Number(button.dataset.company), appliedAt }).toString();
+  toast(appliedAt ? 'Marked as applied' : 'Applied mark removed', 'success');
 }
 
 function rows(data) {
@@ -109,6 +127,7 @@ function detail(c) {
       ${c.website ? html`<a class="btn btn-sm" href="${c.website}" target="_blank" rel="noopener">${icon('globe')}Website</a>` : ''}
       ${c.jobsUrl ? html`<a class="btn btn-sm" href="${c.jobsUrl}" target="_blank" rel="noopener" title="Their jobs or careers page">${icon('briefcase')}Apply</a>` : ''}
       ${mapLink ? html`<a class="btn btn-sm" href="${mapLink}" target="_blank" rel="noopener">${icon('map')}Map</a>` : ''}
+      ${c.jobsUrl || c.appliedAt ? appliedControl(c) : ''}
     </div>
     ${c.enrichError ? html`<div class="banner banner-warn">${icon('alert')}<div>${c.enrichError}</div></div>` : ''}
 
@@ -136,6 +155,7 @@ function detail(c) {
       <h3 class="section-title">Details</h3>
       <dl class="kv">
         <dt>Website</dt><dd>${c.website ? html`<a href="${c.website}" target="_blank" rel="noopener">${c.website}</a>` : '—'}</dd>
+        <dt>Product</dt><dd>${c.productCompany ? 'A YC startup' : c.productName ? html`<strong>${c.productName}</strong> <span class="muted small">(named on its site, found by the AI check)</span>` : 'None found: builds for clients, or not checked yet'}</dd>
         <dt>Phone</dt><dd>${c.phone ?? '—'}</dd>
         <dt>Address</dt><dd>${c.address ?? '—'}</dd>
         <dt>Careers page</dt><dd>${c.jobsUrl ? html`<a href="${c.jobsUrl}" target="_blank" rel="noopener">${c.jobsUrl}</a>` : c.hasCareersPage ? 'Yes' : 'Not found'}${c.mentionsInternship ? ' · mentions interns/freshers' : ''}</dd>
@@ -160,6 +180,7 @@ export async function showCompany(id) {
     if (!button) return;
     if (button.dataset.action === 'close') closeDrawer();
     if (button.dataset.action === 'rescore') withBusy(button, () => rescoreCompany(Number(button.dataset.id)));
+    if (button.dataset.action === 'applied') withBusy(button, () => toggleApplied(button));
   };
 }
 
@@ -182,7 +203,7 @@ export async function render(root, params) {
         ${option('all', 'Any status', filters.status)}${option('qualified', 'Qualified', filters.status)}${option('scored', 'Scored', filters.status)}
         ${option('below', 'Below min score', filters.status)}${option('pending', 'Not scored yet', filters.status)}
       </select>
-      <select name="kind" title="Kind of company">${option('all', 'All kinds', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}</select>
+      <select name="kind" title="Kind of company">${option('all', 'All kinds', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}${option('applied', 'Applied', filters.kind)}</select>
       <select name="source" title="Found via">${option('', 'All sources', filters.source)}${SOURCES.map((s) => option(s, s.toLowerCase(), filters.source))}</select>
       <input type="number" name="minScore" placeholder="Min score" value="${filters.minScore}" style="width:104px">
       <label><input type="checkbox" name="hasEmail" ${filters.hasEmail === 'true' ? 'checked' : ''}> Has email</label>

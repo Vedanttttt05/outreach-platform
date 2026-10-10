@@ -69,6 +69,7 @@ function actions(status) {
         <button class="btn" data-action="inbox" ${status.mailConfigured ? '' : 'disabled'} title="${status.mailConfigured ? 'Record replies and bounces now' : 'Needs GMAIL_USER and GMAIL_APP_PASSWORD in .env'}">${icon('inbox')}Check inbox</button>
       </div>
       ${left === 0 ? html`<p class="small muted">Today's limit is used up; the rest goes out tomorrow.</p>` : ''}
+      ${status.warmup ? html`<p class="small muted warmup-note" title="SEND_WARMUP in .env">${icon('info')}${status.warmup}</p>` : ''}
       ${!status.dryRun && status.sendWindow?.closed ? html`<p class="small muted">Outside sending hours: a run now only checks the inbox. ${status.sendWindow.closed}</p>` : ''}
       <details class="explain">
         <summary>${icon('chevronRight')}How sending works</summary>
@@ -130,6 +131,25 @@ function table(data, view) {
     </table>`;
 }
 
+/** Reply rates by score, kind of contact, kind of company and opening line: where to aim next. */
+function results(data) {
+  if (!data) return '';
+  const head = html`<div class="card-head"><div><h2>What gets replies</h2><p>${data.sent ? `${fmt.number(data.sent)} companies emailed so far.` : 'From the first emails on.'}</p></div></div>`;
+  if (data.sent === 0) {
+    return html`<div class="card">${head}<p class="muted small">After your first emails, this shows the reply rate by company score, kind of contact (a named person, HR, or info@), product companies versus client work, and who wrote the opening line. After about 100 emails it tells you where to aim: a higher MIN_SCORE, or only named contacts.</p></div>`;
+  }
+  return html`<div class="card">${head}
+    <div class="results">${data.groups.map(
+      (group) => html`<div class="bordered"><table class="mini-table">
+        <thead><tr><th>${group.title}</th><th class="num">Sent</th><th class="num">Replied</th><th class="num">Rate</th></tr></thead>
+        <tbody>${group.rows.map(
+          (row) => html`<tr><td>${row.label}</td><td class="num">${fmt.number(row.sent)}</td><td class="num">${fmt.number(row.replied)}</td><td class="num"><strong>${fmt.percent(row.replied, row.sent)}</strong></td></tr>`,
+        )}</tbody>
+      </table></div>`,
+    )}</div>
+  </div>`;
+}
+
 function activity(events) {
   if (events.length === 0) {
     return html`<p class="muted small">Replies, automatic answers and bounces show up here after an inbox check.</p>`;
@@ -142,7 +162,8 @@ function activity(events) {
 
 export async function render(root, params) {
   const filters = readFilters(params);
-  const [status, events] = await Promise.all([api.outreachStatus(), api.outreachEvents()]);
+  // Results came with a later server: an older one simply has no card.
+  const [status, events, replyStats] = await Promise.all([api.outreachStatus(), api.outreachEvents(), api.outreachResults().catch(() => null)]);
 
   root.innerHTML = html`
     <div class="outreach-page">
@@ -158,6 +179,7 @@ export async function render(root, params) {
         ${actions(status)}
         <div class="card"><div class="card-head"><div><h2>Inbox activity</h2></div></div>${activity(events)}</div>
       </div>
+      ${results(replyStats)}
       <div id="outreach-tabs">${tabs(status, filters)}</div>
       <div class="toolbar"><input type="search" name="q" placeholder="Search company or email" value="${filters.q}"></div>
       <div class="card flush">

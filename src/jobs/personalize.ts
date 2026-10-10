@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { env } from '../config/env.js';
 import { prisma, type Prisma } from '../db/client.js';
 import { findCityByName } from '../services/cities.js';
-import { ollamaStatus, type OllamaStatus } from '../services/ollama.js';
+import { OLLAMA_OUTAGE_WAIT_MS, ollamaStatus, waitForOllama, type OllamaStatus } from '../services/ollama.js';
 import { writeOpeningLine, type OpeningLine } from '../services/personalizer.js';
 import { autoApprove } from '../services/review.js';
 import { errorMessage, UserError } from '../utils/errors.js';
@@ -11,9 +11,6 @@ import { createLogger } from '../utils/logger.js';
 import { renderTable } from '../utils/table.js';
 
 const log = createLogger('personalize');
-
-/** After this many Ollama failures in a row (crashed, timing out), the rest of the run uses the fallback. */
-const MAX_CONSECUTIVE_OLLAMA_ERRORS = 2;
 
 export interface PersonalizeOptions {
   /** Only this city (default: all active cities, plus companies without a city). */
@@ -31,7 +28,8 @@ export interface PersonalizeOptions {
 export type PersonalizeProgress =
   | { type: 'start'; total: number; ollama: OllamaStatus }
   | { type: 'company'; done: number; total: number; company: string; result: OpeningLine; leads: number }
-  | { type: 'failed'; done: number; total: number; company: string; reason: string };
+  | { type: 'failed'; done: number; total: number; company: string; reason: string }
+  | { type: 'waiting'; company: string; reason: string };
 
 export interface PersonalizeSummary {
   companies: number;
@@ -41,6 +39,8 @@ export interface PersonalizeSummary {
   failed: number;
   autoApproved: number;
   ollama: string;
+  /** Why the run ended before every company had its line (Ollama stayed away), or null. */
+  stoppedBecause: string | null;
   durationSec: number;
 }
 
@@ -70,12 +70,17 @@ async function companiesToPersonalize(options: PersonalizeOptions) {
   return prisma.company.findMany({ where, orderBy: [{ score: 'desc' }, { id: 'asc' }], take: options.limit });
 }
 
-/** Writes opening lines for queued leads, best companies first, then applies AUTO_APPROVE_MIN_SCORE. */
+/**
+ * Writes opening lines for queued leads, best companies first, then applies AUTO_APPROVE_MIN_SCORE.
+ * Without Ollama every line is rule-based. When Ollama stops answering partway, the run waits for it
+ * and stops if it stays away: the companies left keep what they had, instead of quietly getting
+ * generic lines.
+ */
 export async function personalize(options: PersonalizeOptions = {}): Promise<PersonalizeSummary> {
   const started = Date.now();
   const signal = options.signal ?? shutdownSignal;
   const status = await ollamaStatus();
-  let useOllama = status.problem === null;
+  const useOllama = status.problem === null;
   if (useOllama) log.info(`Writing opening lines with Ollama (${status.model})`);
   else log.warn(`${status.problem}. Using the rule-based opening line instead.`);
 
@@ -92,24 +97,29 @@ export async function personalize(options: PersonalizeOptions = {}): Promise<Per
     failed: 0,
     autoApproved: 0,
     ollama: useOllama ? status.model : 'not used',
+    stoppedBecause: null,
     durationSec: 0,
   };
-  let consecutiveErrors = 0;
 
   for (const company of companies) {
     if (signal.aborted) break;
     const done = () => summary.companies + summary.failed;
     try {
-      const result = await writeOpeningLine(company, useOllama);
+      let result = await writeOpeningLine(company, useOllama);
       if (result.error) {
-        consecutiveErrors++;
-        log.warn({ company: company.name, reason: result.error }, 'Ollama failed; used the rule-based line');
-        if (consecutiveErrors >= MAX_CONSECUTIVE_OLLAMA_ERRORS && useOllama) {
-          useOllama = false;
-          log.warn(`Ollama failed ${consecutiveErrors} times in a row; using rule-based lines for the rest of this run`);
+        // Ollama stopped answering (restarting, out of GPU memory): wait for it rather than settle.
+        log.warn({ company: company.name, reason: result.error }, `Ollama stopped answering; waiting up to ${OLLAMA_OUTAGE_WAIT_MS / 60_000} minutes`);
+        options.onProgress?.({ type: 'waiting', company: company.name, reason: result.error });
+        if (await waitForOllama(signal)) result = await writeOpeningLine(company, true);
+        if (result.error) {
+          if (!signal.aborted) {
+            summary.stoppedBecause =
+              `Stopped: Ollama stopped answering (${result.error}). ${total - done()} companies were left as they were; ` +
+              'run this again once Ollama is back.';
+            log.warn(summary.stoppedBecause);
+          }
+          break;
         }
-      } else {
-        consecutiveErrors = 0;
       }
       for (const reason of result.rejected) log.debug({ company: company.name }, `Rejected model answer: ${reason}`);
 

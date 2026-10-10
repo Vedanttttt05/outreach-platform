@@ -61,10 +61,15 @@ async function refreshNavCounts() {
   }
 }
 
-function renderWidget(running, queued) {
+function renderWidget(running, queued, interrupted = []) {
   setCount('jobs', running.length + queued.length);
   if (running.length === 0 && queued.length === 0) {
-    widget.innerHTML = html`<div class="job-widget-idle"><span class="live-dot"></span>No jobs running</div>`.toString();
+    widget.innerHTML = interrupted.length
+      ? html`<a href="#/jobs" class="job-widget-link" title="Resume or dismiss them on the Jobs page">
+          <div class="job-widget-head">${icon('refresh')}${interrupted.length} stopped by the restart</div>
+          <div class="job-widget-queue">Resume them on the Jobs page</div>
+        </a>`.toString()
+      : html`<div class="job-widget-idle"><span class="live-dot"></span>No jobs running</div>`.toString();
     return;
   }
   widget.innerHTML = html`
@@ -91,8 +96,8 @@ const isEditing = () => {
 
 async function poll() {
   try {
-    const { running, queued, history } = await api.jobs();
-    renderWidget(running, queued);
+    const { running, queued, history, interrupted } = await api.jobs();
+    renderWidget(running, queued, interrupted);
     const nowActive = new Set([...running, ...queued].map((job) => job.id));
     let finishedAny = false;
     for (const id of activeIds) {
@@ -101,11 +106,13 @@ async function poll() {
       if (!finished) continue;
       finishedAny = true;
       const ok = finished.status === 'done';
-      toast(`${finished.label}: ${finished.status}${finished.error ? ` (${finished.error})` : ''}`, ok ? 'success' : 'error');
+      // A job that ended early says why (Ollama stayed away, the daily limit was reached...).
+      const note = finished.result?.stoppedBecause;
+      toast(`${finished.label}: ${finished.status}${finished.error ? ` (${finished.error})` : ''}${note ? `. ${note}` : ''}`, ok ? (note ? 'info' : 'success') : 'error');
     }
     activeIds = nowActive;
     if (finishedAny) refreshNavCounts();
-    if (currentView === jobs) jobs.update(root, { running, queued });
+    if (currentView === jobs) jobs.update(root, { running, queued, interrupted });
     else if (finishedAny && !isEditing()) renderRoute(); // show the new data
   } catch {
     widget.innerHTML = html`<div class="job-widget-error">${icon('alert')}Server not reachable</div>`.toString();

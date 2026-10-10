@@ -1,4 +1,5 @@
 import { env } from '../config/env.js';
+import { sleep } from '../utils/delay.js';
 import { errorMessage } from '../utils/errors.js';
 import { fetchJson } from '../utils/http.js';
 
@@ -50,6 +51,31 @@ export async function ollamaStatus(): Promise<OllamaStatus> {
       modelAvailable: false,
       problem: `Ollama isn't reachable at ${env.OLLAMA_URL} (${describeFailure(error)}). Install it from https://ollama.com, then run: ollama pull ${env.OLLAMA_MODEL}`,
     };
+  }
+}
+
+/** How long a job waits for Ollama to answer again before it stops, and how often it asks. */
+export const OLLAMA_OUTAGE_WAIT_MS = 5 * 60_000;
+const OLLAMA_RECHECK_MS = 15_000;
+
+/**
+ * Waits for Ollama to answer again (it restarts after an update, and drops requests when the GPU runs
+ * out of memory). True once it does; false when it stays away for `maxWaitMs` or `signal` aborts.
+ */
+export async function waitForOllama(
+  signal: AbortSignal,
+  { maxWaitMs = OLLAMA_OUTAGE_WAIT_MS, recheckMs = OLLAMA_RECHECK_MS, isReady = async () => (await ollamaStatus()).problem === null } = {},
+): Promise<boolean> {
+  const deadline = Date.now() + maxWaitMs;
+  for (;;) {
+    if (signal.aborted) return false;
+    if (await isReady()) return true;
+    if (Date.now() + recheckMs > deadline) return false;
+    try {
+      await sleep(recheckMs, signal);
+    } catch {
+      return false; // cancelled while waiting
+    }
   }
 }
 
