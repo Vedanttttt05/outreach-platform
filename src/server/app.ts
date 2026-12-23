@@ -21,7 +21,14 @@ const STOP_TIMEOUT_MS = 10_000;
 export async function buildApp(jobs: JobRunner, autopilot?: Autopilot): Promise<FastifyInstance> {
   // Errors are logged by the API's error handler with the app logger; request logs would be noise.
   const app = Fastify({ logger: false });
-  await app.register(fastifyStatic, { root: PUBLIC_DIR, index: 'index.html' });
+  await app.register(fastifyStatic, {
+    root: PUBLIC_DIR,
+    index: 'index.html',
+    // The browser asks each time whether a page or script changed (a quick "not modified" when it didn't),
+    // so an update shows on the next reload instead of the old copy it kept.
+    cacheControl: false,
+    setHeaders: (reply) => void reply.header('Cache-Control', 'no-cache'),
+  });
   registerApi(app, jobs, { autopilot });
   return app;
 }
