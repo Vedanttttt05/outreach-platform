@@ -98,7 +98,7 @@ function header(status) {
         <p>Check each email's opening line, fix the greeting if needed, and approve what you want sent. Nothing is sent from this page${dryRun ? ', and dry run is on' : ''}.</p>
       </div>
       <div class="actions">
-        <button class="btn" data-action="add-company" title="A startup you found yourself (on Wellfound, say): its site is read, its founders' addresses looked for, and it shows up here">${icon('plus')}Add a company</button>
+        <button class="btn" data-action="add-company" title="A company you found yourself: its site is read, its founders' addresses looked for, and it shows up here">${icon('plus')}Add a company</button>
         <button class="btn" data-action="people" title="Checks queued contacts with their mail servers and finds the address of the people each company names. Nothing is sent.">${icon('search')}Find people</button>
         ${canRedo ? html`<button class="btn" data-action="redo" title="Runs in the background with ${ollama.model}">${icon('refresh')}Rewrite ${fmt.number(counts.ruleBased)} rule-based</button>` : ''}
         <button class="btn btn-primary" data-action="write" ${counts.withoutLine > 0 ? '' : 'disabled'}
@@ -127,7 +127,7 @@ function filterBar(cities, filters, minScore, status) {
       <select name="city" title="City">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
       <input type="number" name="minScore" placeholder="Min score (${minScore})" value="${filters.minScore}" style="width:140px">
       <select name="kind" title="Kind of company">
-        ${option('all', 'All companies', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}${option('picked', 'Added by you', filters.kind)}
+        ${option('all', 'All companies', filters.kind)}${status.products ? option('product', 'Product companies', filters.kind) : ''}${option('hiring', 'Hiring now', filters.kind)}${option('picked', 'Added by you', filters.kind)}
       </select>
       <select name="lineSource" title="Who wrote the opening line">
         ${option('', 'Any opening line', filters.lineSource)}${option('OLLAMA', 'Written by Ollama', filters.lineSource)}
@@ -221,7 +221,7 @@ function addDrawer() {
     ${drawerClose()}
     <div class="drawer-head"><div class="grow">
       <h1>Add a company</h1>
-      <div class="sub-line">A startup you found yourself, on Wellfound say. Its site is read, the founders' addresses are looked for, and it shows up in Review for you to approve. It's queued whatever its score: you picked it.</div>
+      <div class="sub-line">A company you found yourself. Its site is read, the founders' addresses are looked for, and it shows up in Review for you to approve. It's queued whatever its score: you picked it.</div>
     </div></div>
     <form class="pick-form" id="pick-form" autocomplete="off" novalidate>
       <label class="field"><span class="field-label">Website</span>

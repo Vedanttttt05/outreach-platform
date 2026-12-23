@@ -11,7 +11,7 @@ const SOURCES = [
   ['geoapify', 'Geoapify', 'GEOAPIFY_API_KEY'],
   ['foursquare', 'Foursquare', 'FOURSQUARE_API_KEY (service key)'],
   ['github', 'GitHub', 'GITHUB_TOKEN: a free token with no permissions, from github.com/settings/personal-access-tokens'],
-  ['list', 'Startup lists', 'A CSV you import: the DPIIT startup list, a portfolio'],
+  ['list', 'Your own lists', 'A CSV you import: the DPIIT startup list, a directory'],
   ['mca', 'MCA register', 'data.gov.in CSV'],
 ];
 const SENT_STATUSES = ['SENT', 'FOLLOWUP_1', 'FOLLOWUP_2', 'REPLIED', 'BOUNCED', 'UNSUBSCRIBED'];
@@ -37,7 +37,7 @@ function funnel(data, sent) {
       'tone-good',
       `Qualify (score ≥ ${data.config.minScore})`,
       fmt.number(totals.qualified),
-      totals.productCompanies === undefined ? fmt.percent(totals.qualified, totals.enriched) + ' of scored' : html`<span class="accent">${fmt.number(totals.productCompanies)}</span> product companies`,
+      !data.config.field.products ? fmt.percent(totals.qualified, totals.enriched) + ' of scored' : html`<span class="accent">${fmt.number(totals.productCompanies)}</span> product companies`,
     )}
     ${step(
       '#/review',
@@ -107,7 +107,7 @@ function today(data, pilot) {
           review.toReview ? 'tone-accent' : '',
           review.toReview ? `${fmt.number(review.toReview)} companies to review` : 'Nothing waiting for review',
           review.toReview
-            ? `${review.products ? `${fmt.number(review.products)} of them sell their own product and come first. ` : ''}Approve the ones you like; only approved emails go out.`
+            ? `${data.config.field.products && review.products ? `${fmt.number(review.products)} of them sell their own product and come first. ` : ''}Approve the ones you like; only approved emails go out.`
             : 'New companies are found every week and land here once scored.',
           review.toReview ? html`<a class="btn btn-sm ${review.toReview ? 'btn-primary' : ''}" href="#/review">Review</a>` : '',
         )}
@@ -127,7 +127,7 @@ function today(data, pilot) {
               'globe',
               '',
               'New companies',
-              `${pilot.refresh.lastAt ? `Last looked ${fmt.ago(pilot.refresh.lastAt)}` : 'First look starts shortly'}; every week, in all your active cities (product startups included). Scoring, AI checks and opening lines follow on their own.`,
+              `${pilot.refresh.lastAt ? `Last looked ${fmt.ago(pilot.refresh.lastAt)}` : 'First look starts shortly'}; every week, in all your active cities${data.config.field.products ? ' (product startups included)' : ''}. Scoring, AI checks and opening lines follow on their own.`,
             )
           : ''}
       </ul>
@@ -151,11 +151,11 @@ function pipeline(data, sent) {
     },
     {
       title: 'Discover companies',
-      desc: 'Map and business listings, YC startups, Wikidata and Hacker News hiring posts in every active city; new companies are scored next. You can also import a list of startups (CSV).',
+      desc: `Map and business listings${data.config.sources.yc ? ', YC startups, Wikidata and Hacker News hiring posts' : ''} in every active city; new companies are scored next. You can also import a list of companies (CSV).`,
       done: totals.companies > 0,
       actions: html`
         <button class="btn btn-sm" data-action="import-list" ${none ? 'disabled' : ''} title="A CSV with company name, website and city columns: the DPIIT (Startup India) list from dataful.in, an accelerator's portfolio...">${icon('plus')}Import a list</button>
-        <button class="btn btn-sm" data-action="discover-yc" ${none ? 'disabled' : ''} title="Only YC startups (product companies): takes seconds">Add YC startups</button>
+        ${data.config.sources.yc ? html`<button class="btn btn-sm" data-action="discover-yc" ${none ? 'disabled' : ''} title="Only YC startups (product companies): takes seconds">Add YC startups</button>` : ''}
         <button class="btn btn-sm" data-action="discover-all" ${none ? 'disabled' : ''}>Discover all</button>
         <input type="file" accept=".csv,text/csv" name="list-file" hidden>`,
     },
@@ -380,7 +380,7 @@ export async function render(root) {
     if (event.target === fileInput && fileInput.files?.length) {
       const file = fileInput.files[0];
       fileInput.value = '';
-      const product = window.confirm(
+      const product = data.config.field.products && window.confirm(
         `Import ${file.name}.\n\nDoes every company on this list build its own product (an accelerator's portfolio, say)?\n\nOK: yes, mark them all as product companies.\nCancel: no, let their websites and the AI check decide (the DPIIT list).`,
       );
       withBusy(null, async () => {
