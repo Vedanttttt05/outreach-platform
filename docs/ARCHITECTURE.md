@@ -1,4 +1,4 @@
-# How cold-email works
+# How outreach-platform works
 
 A self-hosted pipeline that finds small software companies, product startups among them, in the cities
 you choose, scores how well each fits a backend internship, writes the start of a personal email, and sends

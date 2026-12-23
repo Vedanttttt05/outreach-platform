@@ -1,6 +1,6 @@
-# cold-email
+# outreach-platform
 
-[![CI](https://github.com/Vedanttttt05/cold-email/actions/workflows/ci.yml/badge.svg)](https://github.com/Vedanttttt05/cold-email/actions/workflows/ci.yml)
+[![CI](https://github.com/Vedanttttt05/outreach-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Vedanttttt05/outreach-platform/actions/workflows/ci.yml)
 
 A self-hosted cold-email pipeline for backend internship outreach:
 
