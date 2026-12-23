@@ -27,6 +27,56 @@ const field = (name, label, value, { hint = '', placeholder = '', optional = fal
     ${hint ? html`<small>${hint}</small>` : ''}
   </label>`;
 
+/** Where each unfinished step is done. */
+const STEP_LINKS = { profile: '#setup-form', name: '#settings', resume: '#settings', gmail: '#settings', live: '#settings', city: '#/cities', companies: '#/', ollama: 'https://ollama.com/download' };
+
+/** What's left before the first email; one quiet line once it's all done. */
+function checklist({ steps }) {
+  const needed = steps.filter((step) => !step.optional);
+  const done = needed.filter((step) => step.done).length;
+  if (done === needed.length) return html`<div class="banner banner-quiet">${icon('check')}<div>Everything is set up and emails go out for real.</div></div>`;
+  return html`<section class="card">
+    <div class="card-head"><div><h2>Before your first email</h2><p>${done} of ${needed.length} done.</p></div></div>
+    <ul class="checklist">${steps.map((step) => {
+      const href = STEP_LINKS[step.key];
+      const label = html`${step.label}${step.optional ? html` <em class="muted">optional</em>` : ''}`;
+      return html`<li class="${step.done ? 'done' : ''}"><span class="tick">${step.done ? icon('check') : ''}</span>${step.done
+        ? label
+        : href.startsWith('http') ? html`<a href="${href}" target="_blank" rel="noopener">${label} ↗</a>` : href.startsWith('#/') ? html`<a href="${href}">${label}</a>` : html`<a href="#/setup" data-goto="${href}">${label}</a>`}</li>`;
+    })}</ul>
+  </section>`;
+}
+
+/** Your name, resume and Gmail: saved on this computer, each with its own button. */
+function settingsCard(s) {
+  const file = (kind, label, name, hint) => html`
+    <div class="field"><span class="field-label">${label}</span>
+      <div class="file-row">${name ? html`<span class="attachment" title="The name it's sent under">${icon('paperclip')}${name}</span>` : html`<span class="muted small">none yet</span>`}
+        <label class="btn btn-sm">${name ? 'Replace' : 'Upload'} PDF<input type="file" accept="application/pdf,.pdf" data-resume="${kind}" class="visually-hidden"></label></div>
+      <small>${hint}</small>
+    </div>`;
+  return html`<section class="card pick-form settings" id="settings">
+    <div class="card-head"><div><h2>Sending</h2><p>Kept on this computer only, in its <code>.env</code> file.</p></div></div>
+    <form data-form="name" class="field" autocomplete="off"><label class="field-label" for="set-name">Your name</label>
+      <div class="file-row"><input type="text" id="set-name" name="senderName" value="${s.name ?? ''}" placeholder="Asha Rao" maxlength="80"><button class="btn btn-sm">Save name</button></div>
+      <small>Emails are signed with it.</small>
+    </form>
+    ${file('internship', 'Resume', s.resume.internship, 'Attached to every first email.')}
+    ${file('job', html`Resume for job emails <em>optional</em>`, s.resume.job, 'If the one above asks for an internship.')}
+    <form data-form="gmail" class="field" autocomplete="off"><span class="field-label">Gmail ${s.gmail.connected ? html`<span class="pill conf-high">connected</span>` : ''}</span>
+      <input type="email" name="gmailUser" value="${s.gmail.user ?? ''}" placeholder="you@gmail.com" aria-label="Gmail address" autocomplete="off">
+      <input type="password" name="gmailPassword" placeholder="${s.gmail.connected ? 'App password (saved; leave empty to keep it)' : 'App password, 16 letters'}" aria-label="App password" autocomplete="new-password">
+      <small>Not your normal password. With 2-Step Verification on, make an app password at <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords ↗</a>. The test logs in and sends nothing.</small>
+      <div><button class="btn btn-sm">${s.gmail.connected ? 'Test connection' : 'Test and save'}</button></div>
+    </form>
+    <div class="field"><span class="field-label">Real sending</span>
+      <div class="file-row">${s.dryRun
+        ? html`<span class="muted small">Off: emails are only written to a log file.</span><button type="button" class="btn btn-sm" data-live="true">Switch on</button>`
+        : html`<span class="small">On: approved emails go out for real.</span><button type="button" class="btn btn-sm" data-live="false">Switch off</button>`}</div>
+    </div>
+  </section>`;
+}
+
 const sampleRow = (sample = {}) => html`
   <div class="sample" data-sample>
     <div class="sample-head"><strong>Work sample</strong><button type="button" class="btn btn-sm btn-ghost btn-danger" data-action="remove-sample">${icon('x')}Remove</button></div>
@@ -70,7 +120,7 @@ function form({ profile, fields }) {
       </section>
 
       <section class="card">
-        <div class="card-head"><div><h2>About you</h2><p>Your name, Gmail and resume file are in <code>.env</code>.</p></div></div>
+        <div class="card-head"><div><h2>About you</h2></div></div>
         ${field('intro', 'Who you are', profile.intro, { hint: 'Follows your name: “I’m Asha, …”. Start with “a” or “an”.' })}
         ${field('graduation', 'When you graduate', profile.graduation, { optional: true, placeholder: 'May 2027', hint: 'For job emails. Leave it empty if you aren’t studying.', max: 40 })}
         ${field('portfolio', 'Portfolio', profile.links.portfolio, { optional: true, placeholder: 'https://', max: 300 })}
@@ -99,7 +149,7 @@ function form({ profile, fields }) {
 }
 
 export async function render(root) {
-  const data = await api.profile();
+  const [data, first] = await Promise.all([api.profile(), api.settings()]);
   const { profile, fields, templates } = data;
   /** Templates you changed, by name. */
   const edited = { ...profile.templates };
@@ -110,12 +160,12 @@ export async function render(root) {
       <div><h1>Setup</h1><p>${data.saved ? 'Who your emails say you are, and the companies you look for.' : 'Start here: say who you are and what you’re looking for. Nothing is sent until you approve it.'}</p></div>
       <div class="actions"><button class="btn btn-primary" data-action="save">${icon('check')}Save</button></div>
     </div>
+    <div id="setup-steps">${checklist(first)}</div>
     <div class="setup-grid">
-      <div>${form(data)}</div>
+      <div><div id="setup-settings">${settingsCard(first)}</div>${form(data)}</div>
       <aside class="card setup-preview">
         <div class="card-head"><div><h2>Your first email</h2><p>With a made-up company.</p></div></div>
         <div id="setup-preview"></div>
-        ${data.senderName ? '' : html`<p class="warn-text small">Set SENDER_NAME in .env: emails are signed with it.</p>`}
       </aside>
     </div>`.toString();
 
@@ -206,12 +256,55 @@ export async function render(root) {
     await render(root);
   };
 
+  // Name, resume, Gmail and real sending save on their own; the answers in the form below stay as typed.
+  const settingsEl = root.querySelector('#setup-settings');
+  const show = (settings) => {
+    settingsEl.innerHTML = settingsCard(settings).toString();
+    root.querySelector('#setup-steps').innerHTML = checklist(settings).toString();
+    showPreview();
+  };
+  settingsEl.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const { form: kind } = event.target.dataset;
+    const { senderName, gmailUser, gmailPassword } = event.target.elements;
+    withBusy(event.target.querySelector('button'), async () => {
+      if (kind === 'name') {
+        show(await api.saveName(senderName.value));
+        toast('Name saved', 'success');
+      } else {
+        show(await api.connectGmail(gmailUser.value, gmailPassword.value));
+        toast('Gmail works: the login was accepted for sending and for reading replies', 'success');
+      }
+    });
+  });
+  settingsEl.addEventListener('change', (event) => {
+    const { resume } = event.target.dataset;
+    const file = event.target.files?.[0];
+    if (!resume || !file) return;
+    withBusy(null, async () => {
+      if (file.size > 10 * 1024 * 1024) throw new Error('That file is over 10 MB. Export a smaller PDF.');
+      show(await api.uploadResume(resume, file));
+      toast('Resume saved: it goes out with the next emails', 'success');
+    });
+  });
+  settingsEl.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-live]');
+    if (!button) return;
+    const live = button.dataset.live === 'true';
+    if (live && !confirm('Approved emails will go out for real from your Gmail, in sending hours. Continue?')) return;
+    withBusy(button, async () => {
+      show(await api.setLive(live));
+      toast(live ? 'Real sending is on' : 'Real sending is off', 'success');
+    });
+  });
+
   formEl.onsubmit = (event) => {
     event.preventDefault();
     withBusy(root.querySelector('[data-action="save"]'), save);
   };
 
   root.oninput = (event) => {
+    if (!formEl.contains(event.target)) return;
     if (event.target.name === 'template' || event.target.name === 'field') return;
     if (event.target.name === 'templateText') {
       const name = value('template');
@@ -222,6 +315,7 @@ export async function render(root) {
   };
 
   root.onchange = (event) => {
+    if (!formEl.contains(event.target)) return;
     if (event.target.name === 'template') showTemplate();
     if (event.target.name === 'field') {
       // The last field's wording would be wrong here ("a backend internship" in marketing).
@@ -233,6 +327,12 @@ export async function render(root) {
   };
 
   root.onclick = (event) => {
+    const goto = event.target.closest('[data-goto]');
+    if (goto) {
+      event.preventDefault();
+      root.querySelector(goto.dataset.goto).scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
     const button = event.target.closest('button[data-action]');
     if (!button) return;
     const { action } = button.dataset;

@@ -1346,6 +1346,9 @@ a.funnel-step:hover {
 }
 
 input[type='text'],
+input[type='email'],
+input[type='password'],
+input[type='datetime-local'],
 input[type='search'],
 input[type='number'],
 select,
@@ -1363,6 +1366,9 @@ textarea {
 }
 
 input[type='text'],
+input[type='email'],
+input[type='password'],
+input[type='datetime-local'],
 input[type='search'],
 input[type='number'],
 select {
@@ -2139,6 +2145,7 @@ td.empty {
   margin-bottom: 16px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .tab {
@@ -3415,4 +3422,170 @@ details.explain p {
   .setup-preview {
     position: static;
   }
+}
+
+/* ─── Conversations, holds and the setup checklist ──────────────────────── */
+
+.hold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.hold > .icon {
+  color: var(--warn);
+}
+
+.hold > span:not(.actions) {
+  flex: 1 1 260px;
+}
+
+.list-divider {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.li-today {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+}
+
+.li-today .bar {
+  width: 140px;
+}
+
+.li-reason,
+.conversation-note {
+  margin: 0;
+}
+
+.bulk label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.conversation-turn {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.messages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.conversation-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.conversation-fields label {
+  display: grid;
+  gap: 4px;
+}
+
+.conversation-fields .field-label {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.conversation-fields .grow {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.conversation-fields textarea {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  line-height: 1.5;
+  resize: vertical;
+  field-sizing: content;
+}
+
+.checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px 20px;
+}
+
+.checklist li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.checklist .done {
+  color: var(--muted);
+}
+
+.checklist .tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+}
+
+.checklist .done .tick {
+  border-color: transparent;
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.checklist .tick .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.settings {
+  margin-top: 0;
+}
+
+.file-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.file-row input[type='text'] {
+  flex: 1 1 180px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+label.btn:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

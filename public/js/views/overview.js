@@ -52,7 +52,7 @@ function funnel(data, sent) {
           : 'all have opening lines',
       review.toReview > 0 ? 'highlight' : '',
     )}
-    ${step('#/review?view=ready', 'checkSquare', '', 'Approved', fmt.number(review.ready), data.config.dryRun ? 'dry run: nothing is sent' : 'ready to send')}
+    ${step('#/review?view=ready', 'checkSquare', '', 'Approved', fmt.number(review.readyCompanies), data.config.dryRun ? 'dry run: nothing is sent' : review.held ? `${fmt.number(review.held)} on hold` : 'ready to send')}
     ${step(
       '#/outreach',
       'send',
@@ -76,7 +76,8 @@ const until = (iso) => {
 /** What happens on its own today, and the few things that need you. */
 function today(data, pilot) {
   const { review } = data;
-  const replied = data.leadsByStatus.REPLIED ?? 0;
+  const { conversations: talks, linkedin } = data;
+  const plural = (n, one, many) => `${fmt.number(n)} ${n === 1 ? one : many}`;
   const item = (iconName, tone, title, text, action = '') =>
     html`<li><span class="label-icon ${tone}">${icon(iconName)}</span><div class="grow"><div class="today-title">${title}</div><div class="muted small">${text}</div></div>${action}</li>`;
   const send = pilot?.send;
@@ -101,24 +102,36 @@ function today(data, pilot) {
         ${pilot ? autopilotSwitch(pilot.enabled) : ''}
       </div>
       <ul class="today-list">
-        ${replied ? item('reply', 'tone-good', `${fmt.number(replied)} ${replied === 1 ? 'person' : 'people'} replied`, 'Answer them from Gmail; their follow-ups stopped on their own.', html`<a class="btn btn-sm" href="#/outreach?view=replied">Replies</a>`) : ''}
+        ${talks.yourTurn
+          ? item(
+              'reply',
+              talks.overdue ? 'tone-bad' : 'tone-good',
+              `${plural(talks.yourTurn, 'reply', 'replies')} to answer`,
+              talks.overdue ? `${plural(talks.overdue, 'has', 'have')} waited more than two days.` : 'Answer from Gmail: the next inbox check notices.',
+              html`<a class="btn btn-sm ${talks.overdue ? 'btn-primary' : ''}" href="#/outreach?view=replied">Answer</a>`,
+            )
+          : ''}
+        ${talks.due ? item('clock', 'tone-warn', `${plural(talks.due, 'date', 'dates')} today or passed`, 'A call, interview or deadline you noted.', html`<a class="btn btn-sm" href="#/outreach?view=replied">See</a>`) : ''}
         ${item(
           'checkSquare',
           review.toReview ? 'tone-accent' : '',
           review.toReview ? `${fmt.number(review.toReview)} companies to review` : 'Nothing waiting for review',
           review.toReview
-            ? `${data.config.field.products && review.products ? `${fmt.number(review.products)} of them sell their own product and come first. ` : ''}Approve the ones you like; only approved emails go out.`
+            ? `${fmt.number(review.sendable)} can be emailed now and come first. Approve the ones you like; only approved emails go out.`
             : 'New companies are found every week and land here once scored.',
           review.toReview ? html`<a class="btn btn-sm ${review.toReview ? 'btn-primary' : ''}" href="#/review">Review</a>` : '',
         )}
         ${sendItem}
+        ${linkedin.left
+          ? item('userPlus', '', `${plural(linkedin.left, 'company', 'companies')} to write to on LinkedIn today`, 'Email can’t reach them. Each has a note ready to copy.', html`<a class="btn btn-sm" href="#/linkedin">LinkedIn</a>`)
+          : ''}
         ${pilot?.enabled
           ? item(
               'inbox',
               '',
               'Inbox',
               pilot.inbox.mailReady === false
-                ? 'Gmail isn’t set up in .env (GMAIL_USER, GMAIL_APP_PASSWORD), so replies can’t be read.'
+                ? 'Gmail isn’t connected, so replies can’t be read. Do it on the Setup page.'
                 : `${pilot.inbox.lastAt ? `Looked ${fmt.ago(pilot.inbox.lastAt)}` : 'Not looked at yet'}; every ${pilot.inbox.everyHours} hours from 08:00 to 23:00 while anyone may reply (${fmt.number(pilot.inbox.awaitingReply)} now).`,
             )
           : ''}
@@ -349,7 +362,7 @@ export async function render(root) {
         <h1>Overview</h1>
         <p>Find ${data.config.field.companies}, score how well they fit you, then reach out. <a href="#/setup">Change what you look for</a></p>
       </div>
-      ${data.config.dryRun ? html`<div class="actions"><span class="pill status-sent" title="DRY_RUN=true in .env: sending writes to logs/dry-run.log instead">${icon('info')}Dry run on</span></div>` : ''}
+      ${data.config.dryRun ? html`<div class="actions"><span class="pill status-sent" title="Real sending is switched on on the Setup page. Until then sending writes to logs/dry-run.log instead">${icon('info')}Dry run on</span></div>` : ''}
     </div>
 
     ${today(data, pilot)}

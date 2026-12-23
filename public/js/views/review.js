@@ -3,10 +3,10 @@ import { api } from '../api.js';
 import { closeDrawer, confidencePill, drawerClose, emptyState, fmt, html, icon, loading, openDrawer, pagerBar, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
 import { appliedControl, companyBadges, showCompany, toggleApplied } from './companies.js';
 
-const DEFAULTS = { view: 'review', city: '', minScore: '', q: '', lineSource: '', kind: 'all', page: '1' };
+const DEFAULTS = { view: 'review', city: '', minScore: '', q: '', lineSource: '', kind: 'all', send: 'any', page: '1' };
 const TABS = [
   { id: 'review', label: 'To review', count: 'toReview' },
-  { id: 'ready', label: 'Approved', count: 'ready' },
+  { id: 'ready', label: 'Approved', count: 'readyCompanies' },
   { id: 'rejected', label: 'Rejected', count: 'rejected' },
 ];
 const LINE_SOURCES = {
@@ -30,6 +30,21 @@ const MAILBOX_NOTES = {
   valid: ['mailbox exists', 'conf-high', 'Their mail server accepts this address and turns down a made-up one.', ''],
   catch_all: ['can’t be confirmed', 'conf-low', 'Their mail server accepts any address, so this one can’t be confirmed.', 'It gets no first email unless SEND_UNCONFIRMED=true (1 in 6 of these bounced).'],
   unknown: ['not confirmed', 'conf-low', 'Their mail server wouldn’t say whether this address exists.', 'It gets no first email until it does, unless SEND_UNCONFIRMED=true (1 in 6 of these bounced).'],
+};
+/** Why a company gets no email for now, and what to do about it. */
+const HOLDS = {
+  in_touch: ['You’re already in touch with this company, so nobody else there is emailed.', false],
+  gone: ['Their mail server says this mailbox doesn’t exist, so it won’t be emailed.', true],
+  unconfirmed: ['Won’t be sent for now: their mail server doesn’t confirm this mailbox, and unconfirmed ones often bounce.', true],
+  unchecked: ['This mailbox hasn’t been checked yet. The autopilot checks new contacts every day.', true],
+};
+const holdNote = (lead, c) => {
+  const hold = HOLDS[lead.hold];
+  if (!hold || !c.id) return '';
+  // A server that accepts any address can't confirm anyone else there either.
+  const canSearch = hold[1] && lead.mailboxCheck !== 'catch_all';
+  return html`<div class="hold">${icon('clock')}<span>${hold[0]}</span>
+    ${hold[1] ? html`<span class="actions">${canSearch ? html`<button class="btn btn-sm" data-action="find-one" data-company="${c.id}" title="Asks their mail server again, and looks for the address of someone else they name. Nothing is sent.">${icon('search')}Look for someone else</button>` : ''}<button class="btn btn-sm" data-action="company" data-company="${c.id}" title="Their LinkedIn page, the people they name, and a note to copy">${icon('userPlus')}LinkedIn</button></span>` : ''}</div>`;
 };
 /** Addresses made up from a name or a pattern: only the mail server can vouch for them. */
 const GUESSED = new Set(['PATTERN_GUESS', 'NAME_PATTERN']);
@@ -112,7 +127,7 @@ function header(status) {
 function tabs(status, filters) {
   const { contacts, toReview } = status.counts;
   const title = (tab) =>
-    tab.id === 'review' && contacts !== undefined ? `${fmt.number(toReview)} companies to email (${fmt.number(contacts)} contacts: one gets the email)` : '';
+    tab.id === 'review' && contacts !== undefined ? `${fmt.number(toReview)} companies (${fmt.number(contacts)} contacts: one per company gets the email)` : '';
   return html`<div class="tabs">${TABS.map(
     (tab) => html`<button class="tab ${filters.view === tab.id ? 'active' : ''}" data-view="${tab.id}" title="${title(tab)}">
       ${tab.label} <span class="count">${fmt.number(status.counts[tab.count])}</span></button>`,
@@ -129,6 +144,11 @@ function filterBar(cities, filters, minScore, status) {
       <select name="kind" title="Kind of company">
         ${option('all', 'All companies', filters.kind)}${status.products ? option('product', 'Product companies', filters.kind) : ''}${option('hiring', 'Hiring now', filters.kind)}${option('picked', 'Added by you', filters.kind)}
       </select>
+      ${filters.view === 'rejected'
+        ? ''
+        : html`<select name="send" title="Whether the email goes out once approved">
+            ${option('any', 'Any mailbox', filters.send)}${option('now', 'Can be emailed now', filters.send)}${option('held', 'Can’t be emailed yet', filters.send)}
+          </select>`}
       <select name="lineSource" title="Who wrote the opening line">
         ${option('', 'Any opening line', filters.lineSource)}${option('OLLAMA', 'Written by Ollama', filters.lineSource)}
         ${option('FALLBACK', 'Rule-based', filters.lineSource)}${option('MANUAL', 'Edited by you', filters.lineSource)}
@@ -140,12 +160,19 @@ function filterBar(cities, filters, minScore, status) {
           ${icon('checkSquare')}
           <span title="A company’s best contact gets the email; its other contacts are used only if that one bounces">Approve every company scoring at least</span>
           <input type="number" name="bulkMin" value="${Math.max(minScore, 7)}">
+          <label title="The others stay in Review: approving them sends nothing until their mailbox is confirmed"><input type="checkbox" name="bulkSendable" checked> that can be emailed now</label>
           <button class="btn btn-sm" data-action="approve-all">Approve all</button>
           ${status?.newCompaniesPerDay
-            ? html`<span class="muted small bulk-note" title="Follow-ups count toward DAILY_LIMIT: each company gets up to 3 emails">Emails go out best first, about ${status.newCompaniesPerDay} new companies a day once follow-ups start. ${fmt.number(status.counts.ready)} approved so far.</span>`
+            ? html`<span class="muted small bulk-note" title="Follow-ups count toward DAILY_LIMIT: each company gets up to 3 emails">Emails go out best first, about ${status.newCompaniesPerDay} new companies a day once follow-ups start. ${fmt.number(status.counts.sendable)} can be emailed now.</span>`
             : ''}
         </div>`
       : ''}`;
+}
+
+/** The cards, with a line where the companies that can't be emailed yet begin. */
+function cards(items, view, minScore) {
+  const firstHeld = items.findIndex((lead) => lead.hold);
+  return items.map((lead, i) => html`${i === firstHeld && i > 0 ? html`<h2 class="list-divider">Can’t be emailed yet</h2>` : ''}${leadCard(lead, view, minScore)}`);
 }
 
 function leadCard(lead, view, minScore) {
@@ -177,6 +204,7 @@ function leadCard(lead, view, minScore) {
         <textarea name="line" rows="1" aria-label="Opening line" placeholder="No opening line yet. Write one, or use “Write opening lines” above.">${lead.personalizedLine ?? ''}</textarea>
         ${lead.context?.after ? html`<p class="draft-text after">${lead.context.after}</p>` : ''}
       </div>
+      ${view === 'rejected' ? '' : holdNote(lead, c)}
       ${c.id || keywords.length || lead.project || c.productName
         ? html`<div class="lead-facts">
             ${c.id ? pitchControl(c) : ''}
@@ -346,7 +374,7 @@ function previewDrawer(preview) {
         <dt>Subject</dt><dd><strong>${preview.subject}</strong></dd>
         <dt>Attached</dt><dd>${preview.attachment
           ? html`<span class="attachment">${icon('paperclip')}${preview.attachment}</span>`
-          : html`<span class="warn-text">none: no resume file at RESUME_PATH</span>`}</dd>
+          : html`<span class="warn-text">none: add your resume on the Setup page</span>`}</dd>
       </dl>
       <div class="mail-body">${preview.text}</div>
     </div>
@@ -373,6 +401,7 @@ export async function render(root, params) {
       <div id="review-header">${header(status)}</div>
       ${banners(status)}
       <div id="review-tabs">${tabs(status, filters)}</div>
+      <div class="banner banner-warn" id="review-held" hidden></div>
       <div id="review-filters">${filterBar(cities, filters, minScore, status)}</div>
       <div class="lead-list" id="lead-list"><div class="card">${loading()}</div></div>
       <div class="pager card" id="lead-pager"></div>
@@ -386,8 +415,17 @@ export async function render(root, params) {
   /** The leads on this page and their companies' other contacts, to switch between. */
   let leadsById = new Map();
 
+  const showHeld = (counts) => {
+    const el = page.querySelector('#review-held');
+    el.hidden = filters.view !== 'ready' || !counts.held;
+    el.innerHTML = html`${icon('clock')}<div><strong>${fmt.number(counts.held)} of ${fmt.number(counts.readyCompanies)} approved companies get no email for now.</strong>
+      Each says why. Look for someone else there, or write to them on LinkedIn: the <a href="#/linkedin">LinkedIn page</a> has a few for each day.</div>`.toString();
+  };
+
   const refreshCounts = async () => {
     const fresh = await api.reviewStatus(filters.city || undefined);
+    status.counts = fresh.counts;
+    showHeld(fresh.counts);
     page.querySelector('#review-tabs').innerHTML = tabs(fresh, filters).toString();
     page.querySelector('#review-header').innerHTML = header(fresh).toString();
   };
@@ -400,7 +438,7 @@ export async function render(root, params) {
       if (current !== requestId) return;
       leadsById = new Map(data.items.flatMap((lead) => [lead, ...(lead.alternates ?? [])]).map((lead) => [lead.id, lead]));
       list.innerHTML = data.items.length
-        ? html`${data.items.map((lead) => leadCard(lead, filters.view, minScore))}`.toString()
+        ? html`${cards(data.items, filters.view, minScore)}`.toString()
         : html`<div class="card">${emptyState(...EMPTY[filters.view])}</div>`.toString();
       pagerEl.innerHTML = pagerBar(data, data.perCompany ? ['company', 'companies'] : ['email', 'emails']).toString();
       pagerEl.hidden = data.total <= data.pageSize;
@@ -431,6 +469,12 @@ export async function render(root, params) {
       pill.className = `pill ${cls}`;
     }
     return updated;
+  };
+
+  /** An approved card stands for its company: the other approved contacts there go the same way. */
+  const others = async (card, status) => {
+    if (filters.view !== 'ready') return;
+    for (const { id } of leadsById.get(Number(card.dataset.id))?.alternates ?? []) await api.updateLead(id, { status });
   };
 
   const removeCard = (card, message) => {
@@ -515,6 +559,7 @@ export async function render(root, params) {
       filters.page = '1';
       page.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
       page.querySelector('#review-filters').innerHTML = filterBar(cities, filters, minScore, status).toString();
+      showHeld(status.counts);
       load();
       return;
     }
@@ -545,13 +590,14 @@ export async function render(root, params) {
     }
     withBusy(target, async () => {
       if (action === 'applied') await toggleApplied(target);
+      if (action === 'find-one') await findContacts({ companyId: Number(target.dataset.company) });
       if (action === 'people') await findContacts({ city: cityName() });
       if (action === 'write') await writeLines({ city: cityName() });
       if (action === 'redo') await writeLines({ city: cityName(), redoFallback: true });
       if (action === 'approve-all') {
         const min = Number(page.querySelector('input[name="bulkMin"]').value);
         if (!Number.isInteger(min)) throw new Error('Enter a whole-number score');
-        const { approved } = await api.approveAll(min, filters.city ? Number(filters.city) : undefined);
+        const { approved } = await api.approveAll(min, filters.city ? Number(filters.city) : undefined, page.querySelector('input[name="bulkSendable"]').checked);
         toast(`Approved ${fmt.number(approved)} contacts at companies scoring ${min}+`, 'success');
         await Promise.all([load(), refreshCounts()]);
       }
@@ -561,10 +607,12 @@ export async function render(root, params) {
       }
       if (action === 'reject') {
         await saveEdits(card, { status: 'REJECTED' });
+        await others(card, 'REJECTED');
         removeCard(card, 'Rejected');
       }
       if (action === 'unapprove' || action === 'restore') {
         await saveEdits(card, { status: 'NEW' });
+        await others(card, 'NEW');
         removeCard(card, 'Moved back to review');
       }
       if (action === 'preview') {
@@ -588,5 +636,6 @@ export async function render(root, params) {
     });
   };
 
+  showHeld(status.counts);
   await load();
 }

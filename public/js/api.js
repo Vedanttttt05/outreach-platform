@@ -20,6 +20,18 @@ export const api = {
   previewProfile: (profile) => request('POST', '/api/profile/preview', profile),
   /** { saved: false, cost } when it changes the field and wasn't confirmed. */
   saveProfile: (profile, confirmed) => request('PUT', '/api/profile', { profile, confirmed }),
+  /** This computer's own settings: your name, Gmail, resume, and the steps still to do. */
+  settings: () => request('GET', '/api/settings'),
+  saveName: (name) => request('PUT', '/api/settings/name', { name }),
+  /** Logs in to check it, then saves it. An empty password keeps the saved one. */
+  connectGmail: (user, password) => request('PUT', '/api/settings/gmail', { user, password }),
+  setLive: (live) => request('PUT', '/api/settings/sending', { live }),
+  uploadResume: async (kind, file) => {
+    const response = await fetch(`/api/settings/resume${query({ kind })}`, { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: file });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `Upload failed (${response.status})`);
+    return data;
+  },
   overview: () => request('GET', '/api/overview'),
   navCounts: () => request('GET', '/api/nav'),
   cities: () => request('GET', '/api/cities'),
@@ -30,6 +42,11 @@ export const api = {
   companies: (params) => request('GET', `/api/companies${query(params)}`),
   company: (id) => request('GET', `/api/companies/${id}`),
   linkedin: (params) => request('GET', `/api/linkedin${query(params)}`),
+  /** They wrote back on LinkedIn or called: starts the conversation, and no more emails go to that company. */
+  startConversation: (id, channel) => request('POST', `/api/companies/${id}/conversation`, { channel }),
+  conversations: () => request('GET', '/api/conversations'),
+  /** { stage, notes, nextAt, answered }, any of them. */
+  updateConversation: (id, patch) => request('PATCH', `/api/companies/${id}/conversation`, patch),
   setLinkedinContacted: (id, contacted) => request('PATCH', `/api/companies/${id}/linkedin`, { contacted }),
   setApplied: (id, applied) => request('PATCH', `/api/companies/${id}/applied`, { applied }),
   /** What the first email asks for: { pitch: 'job' | 'internship', role }. */
@@ -41,7 +58,7 @@ export const api = {
   reviewStatus: (city) => request('GET', `/api/review/status${query({ city })}`),
   leads: (params) => request('GET', `/api/leads${query(params)}`),
   updateLead: (id, patch) => request('PATCH', `/api/leads/${id}`, patch),
-  approveAll: (minScore, city) => request('POST', '/api/leads/approve-all', { minScore, city }),
+  approveAll: (minScore, city, sendableOnly) => request('POST', '/api/leads/approve-all', { minScore, city, sendableOnly }),
   previewLead: (id) => request('GET', `/api/leads/${id}/preview`),
   testSend: (id) => request('POST', `/api/leads/${id}/test-send`),
   outreachStatus: () => request('GET', '/api/outreach/status'),

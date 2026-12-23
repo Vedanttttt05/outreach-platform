@@ -2,6 +2,7 @@ import { startJob } from '../actions.js';
 import { api } from '../api.js';
 import { autopilotSwitch, emptyState, fmt, html, icon, loading, pagerBar, progressBar, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
 import { showCompany } from './companies.js';
+import { showConversations } from './conversations.js';
 
 const DEFAULTS = { view: 'active', q: '', page: '1' };
 const TABS = [
@@ -35,8 +36,8 @@ function banners(status, pilot) {
           <div class="actions"><button class="btn btn-primary btn-sm" data-pause="resume">${icon('play')}Resume sending</button></div></div>`
       : ''}
     ${status.dryRun
-      ? html`<div class="banner banner-warn">${icon('info')}<div><strong>Dry run.</strong> DRY_RUN=true in .env: “Dry run” writes each email to <code>logs/dry-run.log</code>
-          and changes nothing, so you can read exactly what would go out. Set <code>DRY_RUN=false</code> and restart the UI to send for real.</div></div>`
+      ? html`<div class="banner banner-warn">${icon('info')}<div><strong>Dry run.</strong> “Dry run” writes each email to <code>logs/dry-run.log</code>
+          and changes nothing, so you can read exactly what would go out. Switch on real sending on the <a href="#/setup">Setup page</a>.</div></div>`
       : html`<div class="banner banner-quiet">${icon('send')}<div><strong>Live.</strong> Emails go out from ${status.sender} through Gmail.</div></div>`}
     ${status.setupIssues.length
       ? html`<div class="banner ${status.dryRun ? 'banner-warn' : 'banner-error'}">${icon('alert')}<div><strong>Fix before sending for real:</strong>
@@ -84,7 +85,7 @@ function autopilotCard(pilot) {
         ? html`<dl class="kv">
             <dt>Next emails</dt><dd>${pilot.sendingPaused ? 'paused' : send.problem ? '—' : html`<strong>${send.nextLabel}</strong>, up to ${send.dailyLimit} that day${send.picksWaiting ? ` plus ${send.picksDailyLimit} to companies you added` : ''}: ${fmt.number(send.followupsDue)} follow-ups due and ${fmt.number(send.readyToSend)} approved`}${send.note ? html`<div class="muted small">${send.note}</div>` : ''}</dd>
             <dt>Inbox</dt><dd>${inbox.mailReady === false
-              ? html`<span class="warn-text">Gmail isn't set up in .env (GMAIL_USER, GMAIL_APP_PASSWORD), so replies can't be read</span>`
+              ? html`<span class="warn-text">Gmail isn't connected, so replies can't be read: do it on the <a href="#/setup">Setup page</a></span>`
               : `${inbox.lastAt ? `looked ${fmt.ago(inbox.lastAt)}` : 'not looked at yet'} · ${fmt.number(inbox.awaitingReply)} waiting for a reply`}</dd>
             <dt>AI check and lines</dt><dd>${upkeep.problem ? html`<span class="warn-text">${upkeep.problem}</span>` : upkeep.lastAt ? `brought up to date ${fmt.ago(upkeep.lastAt)}` : 'starts shortly'}</dd>
             <dt>New companies</dt><dd>${refresh.lastAt ? `last looked ${fmt.ago(refresh.lastAt)}` : 'first look starts shortly'} · weekly</dd>
@@ -111,7 +112,7 @@ function actions(status, paused) {
         <button class="btn btn-primary" data-action="send" ${blocked || left === 0 ? 'disabled' : ''}>${icon('send')}${status.dryRun ? 'Dry run' : 'Send'}</button>
         <label>up to <input type="number" name="limit" min="1" max="${most}" value="${Math.min(left || most, most)}"> emails</label>
         <button class="btn" data-action="followups" ${blocked || status.followupsDue === 0 ? 'disabled' : ''}>Only follow-ups (${status.followupsDue})</button>
-        <button class="btn" data-action="inbox" ${status.mailConfigured ? '' : 'disabled'} title="${status.mailConfigured ? 'Record replies and bounces now' : 'Needs GMAIL_USER and GMAIL_APP_PASSWORD in .env'}">${icon('inbox')}Check inbox</button>
+        <button class="btn" data-action="inbox" ${status.mailConfigured ? '' : 'disabled'} title="${status.mailConfigured ? 'Record replies and bounces now' : 'Connect Gmail on the Setup page first'}">${icon('inbox')}Check inbox</button>
       </div>
       ${paused ? html`<p class="small muted">Sending is paused: resume it at the top of this page to send.</p>` : ''}
       ${left === 0 ? html`<p class="small muted">Today's limit is used up; the rest goes out tomorrow.</p>` : ''}
@@ -130,7 +131,7 @@ function actions(status, paused) {
 
 function tabs(status, filters) {
   return html`<div class="tabs">${TABS.map(
-    (tab) => html`<button class="tab ${filters.view === tab.id ? 'active' : ''}" data-view="${tab.id}">${tab.label} <span class="count">${fmt.number(count(status, tab.statuses))}</span></button>`,
+    (tab) => html`<button class="tab ${filters.view === tab.id ? 'active' : ''}" data-view="${tab.id}">${tab.label} <span class="count">${fmt.number(tab.id === 'replied' ? status.conversations : count(status, tab.statuses))}</span></button>`,
   )}</div>`;
 }
 
@@ -163,7 +164,6 @@ function row(lead, view, minScore) {
 
 const EMPTY = {
   active: ['send', 'No emails sent yet', 'Approve emails on the Review page: the autopilot sends them on the next sending day, or use Send now above.'],
-  replied: ['reply', 'No replies yet', 'Replies show up here after an inbox check; the follow-ups to them stop on their own.'],
   bounced: ['alert', 'No bounces', 'Addresses that bounce are listed here and never emailed again.'],
 };
 
@@ -237,8 +237,9 @@ export async function render(root, params) {
       </div>
       ${results(replyStats)}
       <div id="outreach-tabs">${tabs(status, filters)}</div>
-      <div class="toolbar"><input type="search" name="q" placeholder="Search company or email" value="${filters.q}"></div>
-      <div class="card flush">
+      <div class="lead-list" id="conversations" hidden></div>
+      <div class="toolbar" id="outreach-search"><input type="search" name="q" placeholder="Search company or email" value="${filters.q}"></div>
+      <div class="card flush" id="outreach-list">
         <div class="table-wrap" id="outreach-table">${loading()}</div>
         <div class="pager" id="outreach-pager"></div>
       </div>
@@ -247,19 +248,29 @@ export async function render(root, params) {
   const page = root.querySelector('.outreach-page');
   const tableEl = page.querySelector('#outreach-table');
   const pagerEl = page.querySelector('#outreach-pager');
+  const talksEl = page.querySelector('#conversations');
   let requestId = 0;
 
   const load = async () => {
     const current = ++requestId;
     writeFilters(filters);
+    const replied = filters.view === 'replied';
+    talksEl.hidden = !replied;
+    talksEl.dataset.view = filters.view;
+    page.querySelector('#outreach-search').hidden = replied;
+    page.querySelector('#outreach-list').hidden = replied;
     try {
+      if (replied) {
+        await showConversations(talksEl, status.sender);
+        return;
+      }
       const data = await api.outreachLeads(filters);
       if (current !== requestId) return;
       tableEl.innerHTML = table(data, filters.view).toString();
       pagerEl.innerHTML = pagerBar(data, ['contact', 'contacts']).toString();
       pagerEl.hidden = data.total <= data.pageSize;
     } catch (error) {
-      tableEl.innerHTML = emptyState('alert', "Couldn't load contacts", error.message).toString();
+      (replied ? talksEl : tableEl).innerHTML = emptyState('alert', "Couldn't load contacts", error.message).toString();
     }
   };
 
@@ -332,4 +343,6 @@ export async function render(root, params) {
   });
 
   await load();
+  // Coming from Overview or the menu: straight to the conversations, not the numbers above them.
+  if (params.get('view') === 'replied') page.querySelector('#outreach-tabs').scrollIntoView();
 }

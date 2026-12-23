@@ -141,7 +141,10 @@ async function poll() {
 }
 
 window.addEventListener('job:started', () => poll());
-window.addEventListener('hashchange', renderRoute);
+window.addEventListener('hashchange', () => {
+  window.scrollTo(0, 0);
+  renderRoute();
+});
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') closeDrawer();
 });
