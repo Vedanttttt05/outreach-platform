@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { scoreCompany, withProductItem } from '../src/services/scorer.js';
-import { ycCompaniesIn, type YcCompany } from '../src/sources/yc.js';
+import { postingsOnPage, ycCompaniesIn, ycCompaniesOutside, ycOpenings, type YcCompany } from '../src/sources/yc.js';
+import type { Home } from '../src/utils/jobPlace.js';
 
 const yc = (name: string, extra: Partial<YcCompany> = {}): YcCompany => ({
   name,
@@ -41,6 +42,78 @@ describe('ycCompaniesIn', () => {
       jobsUrl: 'https://www.ycombinator.com/companies/acme/jobs',
     });
     expect(labs).toMatchObject({ hiring: false, jobsUrl: null });
+  });
+});
+
+describe('outside your cities', () => {
+  const india: Home = { country: 'India', cities: [{ name: 'Bengaluru' }, { name: 'Delhi' }] };
+  const directory = [
+    yc('InYourCity', { isHiring: true }),
+    yc('JaipurCo', { all_locations: 'Jaipur, RJ, India; Remote' }),
+    yc('SomewhereInIndia', { all_locations: 'India' }),
+    yc('StateOnly', { all_locations: 'MH, India' }),
+    yc('HiresThere', { all_locations: 'San Francisco, CA, USA; Remote', isHiring: true }),
+    yc('RemoteElsewhere', { all_locations: 'San Francisco, CA, USA; Remote', isHiring: true }),
+    yc('BerlinCo', { all_locations: 'Berlin, BE, Germany', isHiring: true }),
+    yc('Gone', { all_locations: 'Jaipur, RJ, India', status: 'Inactive' }),
+  ];
+  const found = (home: Home, slugs: string[] = []) => ycCompaniesOutside(directory, home, new Set(slugs)).map((c) => [c.name, c.locality]);
+
+  it('finds startups elsewhere in your country, and ones with a job there', () => {
+    expect(found(india, ['hiresthere', 'inyourcity', 'gone'])).toEqual([
+      ['JaipurCo', 'Jaipur'],
+      ['SomewhereInIndia', 'Remote (India)'],
+      ['StateOnly', 'Remote (India)'],
+      ['HiresThere', 'Remote (India)'],
+    ]);
+  });
+
+  it('goes by the country of your cities, whichever it is', () => {
+    expect(found({ country: 'Germany', cities: [{ name: 'Munich' }] })).toEqual([['BerlinCo', 'Berlin']]);
+    expect(found({ country: 'Germany', cities: [{ name: 'Berlin' }] }, ['hiresthere'])).toEqual([['HiresThere', 'Remote (Germany)']]);
+  });
+
+  const page = (jobs: Array<Record<string, unknown>>) =>
+    `<div data-page="${JSON.stringify({ props: { jobPostings: jobs } }).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></div>`;
+  const job = (title: string, extra: Record<string, unknown> = {}) => ({
+    title, companyUrl: '/companies/acme', url: `/companies/acme/jobs/1-${title.toLowerCase().replace(/\W+/g, '-')}`,
+    location: 'IN', role: 'eng', roleSpecificType: 'Full stack', minExperience: 'Any (new grads ok)', createdAt: '7 days', ...extra,
+  });
+
+  it('reads the jobs on a YC page, without ones nobody took down', () => {
+    const [first, ...rest] = postingsOnPage(page([job('Backend Engineer', { minExperience: '3+ years' }), job('Old', { createdAt: 'over 4 years' }), job('', {})]));
+    expect(rest).toEqual([]);
+    expect(first).toEqual({
+      title: 'Backend Engineer', company: 'acme', url: 'https://www.ycombinator.com/companies/acme/jobs/1-backend-engineer',
+      location: 'IN', department: 'eng Full stack', years: 3,
+    });
+    expect(postingsOnPage('<p>Not found</p>')).toEqual([]);
+    expect(postingsOnPage(page([]))).toEqual([]);
+  });
+
+  it('keeps the jobs for you, in your country or open to anyone', () => {
+    const wanted = (...jobs: Array<Record<string, unknown>>) => ycOpenings(postingsOnPage(page(jobs)), india).map((opening) => opening.title);
+    expect(
+      wanted(
+        job('Backend Engineer'),
+        job('Software Engineer'),
+        job('Software Engineer, Payments', { roleSpecificType: 'Android' }),
+        job('DevOps Engineer'),
+        job('Senior Backend Engineer'),
+        job('Full Stack Engineer', { minExperience: '6+ years' }),
+        job('Engineering Intern', { roleSpecificType: '' }),
+        job('Marketing Intern', { role: 'marketing', roleSpecificType: '' }),
+        job('Content Intern', { role: 'operations', roleSpecificType: '' }),
+      ),
+    ).toEqual(['Backend Engineer', 'Software Engineer', 'Engineering Intern']);
+    expect(
+      wanted(
+        job('Backend Engineer', { location: 'Remote (US)' }),
+        job('Backend Engineer - India', { location: 'Remote (US)' }),
+        job('Backend Developer', { location: 'Remote (Worldwide)' }),
+        job('Full Stack Developer', { location: 'Remote' }),
+      ),
+    ).toEqual(['Backend Engineer - India', 'Backend Developer']);
   });
 });
 

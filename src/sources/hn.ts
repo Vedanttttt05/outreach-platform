@@ -2,10 +2,13 @@ import * as cheerio from 'cheerio';
 import { hostMatches } from '../config/domains.js';
 import { STARTUP_JOB_BOARDS } from '../config/product.js';
 import type { City } from '../db/client.js';
+import { activeField } from '../services/activeProfile.js';
 import { extractEmailsFromText, isFreeEmail } from '../services/emailExtractor.js';
+import { isWantedOpening, openingsInText } from '../services/openings.js';
 import { registrableDomain } from '../services/productSignals.js';
 import { textMentionsCity } from '../utils/cityMatch.js';
 import { fetchJson } from '../utils/http.js';
+import { jobPlace, remoteIn, type Home } from '../utils/jobPlace.js';
 import { createLogger } from '../utils/logger.js';
 import type { CompanyInput, Source } from './types.js';
 
@@ -16,6 +19,8 @@ const itemUrl = (id: number) => `https://hn.algolia.com/api/v1/items/${id}`;
 const hnPage = (id: number) => `https://news.ycombinator.com/item?id=${id}`;
 /** Threads read: one a month. */
 const MONTHS = 6;
+/** Of those, the ones whose jobs are still open, as far as anyone can tell. */
+const RECENT_MONTHS = 2;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 const CACHE_MS = 60 * 60_000;
 const THREAD_TITLE = /^Ask HN: Who is hiring\?/i;
@@ -30,6 +35,7 @@ const JOB_BOARDS = [
 const NOT_COMPANY_HOSTS = [
   'ycombinator.com', 'linkedin.com', 'twitter.com', 'x.com', 'github.com', 'google.com', 'forms.gle',
   'notion.site', 'notion.so', 'medium.com', 'youtube.com', 'calendly.com', 'docs.google.com', 'typeform.com',
+  'tally.so', 'indeed.com',
   ...JOB_BOARDS,
 ];
 const CAREERS_PATH = /career|jobs?\b|join|hiring|openings|apply/i;
@@ -39,6 +45,8 @@ const DOMAIN_NAME = /^([a-z0-9][a-z0-9-]*)\.(?:[a-z]{2,}\.)?[a-z]{2,}$/i;
 export interface HiringPost {
   id: number;
   html: string;
+  /** From an older thread: the company may have stopped hiring since. */
+  old?: boolean;
 }
 
 /** Visible text: tags become spaces (so "<p>" doesn't glue words together), then entities are decoded. */
@@ -93,16 +101,54 @@ export function parsePost(post: HiringPost): CompanyInput | null {
   };
 }
 
-/** Companies whose post names the city (or another name for it: Bangalore, Gurgaon...). */
-export function postsInCity(posts: readonly HiringPost[], cityName: string): CompanyInput[] {
+const JOB_TITLE = /\b(?:engineers?|developers?|designers?|managers?|scientists?|architects?)\b/i;
+/** The work these threads are about; without it, a post is for salespeople, translators... */
+const TECHNICAL = /\b(?:engineer(?:s|ing)?|developers?|programmers?|full[\s-]?stack|back[\s-]?end)\b/i;
+
+/** The parts of a post's first line after the name: "Backend Engineer", "Remote (India)", "Full-time". */
+const headerParts = (post: HiringPost): string[] => textOf(post.html.split('<p>')[0]!).split('|').slice(1).map((part) => part.trim());
+
+/**
+ * What a post says about jobs for you, in fields that look for them (Field.targeting): the roles of its first
+ * line, or of its text when that names none. An old post says nothing any more.
+ */
+function jobsIn(post: HiringPost, company: CompanyInput): Pick<CompanyInput, 'hiring' | 'openings'> {
+  if (!activeField().targeting) return {};
+  if (post.old) return { hiring: null, openings: [] };
+  const parts = headerParts(post);
+  const named = parts.filter((part) => part.length <= 120 && isWantedOpening(part));
+  // "Senior Engineers | ...": its text is about them too.
+  const titles = named.length > 0 || parts.some((part) => JOB_TITLE.test(part)) ? named : openingsInText(textOf(post.html));
+  const places = parts.filter((part) => !JOB_TITLE.test(part) && !named.includes(part));
+  const location = places.find((part) => /\b(?:remote|on-?site|hybrid)\b/i.test(part)) ?? places.find((part) => part.includes(',')) ?? null;
+  return { openings: titles.map((title) => ({ title, url: company.jobsUrl ?? hnPage(post.id), location, source: 'hn' })) };
+}
+
+/** The companies of these posts, once each: the newest post of one that posts every month wins. */
+function companiesIn(posts: readonly HiringPost[], locality: string): CompanyInput[] {
   const found = new Map<string, CompanyInput>();
   for (const post of posts) {
-    if (!textMentionsCity(textOf(post.html), cityName)) continue;
     const company = parsePost(post);
-    // The newest post of a company that posts every month wins.
-    if (company && !found.has(company.name.toLowerCase())) found.set(company.name.toLowerCase(), { ...company, locality: cityName });
+    if (company && !found.has(company.name.toLowerCase())) found.set(company.name.toLowerCase(), { ...company, locality, ...jobsIn(post, company) });
   }
   return [...found.values()];
+}
+
+/** Companies whose post names the city (or another name for it: Bangalore, Gurgaon...). */
+export const postsInCity = (posts: readonly HiringPost[], cityName: string): CompanyInput[] =>
+  companiesIn(posts.filter((post) => textMentionsCity(textOf(post.html), cityName)), cityName);
+
+/** Companies outside your cities whose first line says they hire in your country or anywhere, and that have a site to look at. */
+export function postsOutside(posts: readonly HiringPost[], home: Home): CompanyInput[] {
+  const outside = posts.filter((post) => {
+    const text = textOf(post.html);
+    return (
+      TECHNICAL.test(text) &&
+      !home.cities.some((city) => textMentionsCity(text, city.name)) &&
+      headerParts(post).some((part) => jobPlace(part, home) === 'here')
+    );
+  });
+  return companiesIn(outside, remoteIn(home.country)).filter((company) => company.website);
 }
 
 interface HnSearch {
@@ -129,8 +175,9 @@ async function download(): Promise<HiringPost[]> {
   const query = new URLSearchParams({ tags: 'story,author_whoishiring', query: 'hiring', hitsPerPage: '30' });
   const posts: HiringPost[] = [];
   // Newest thread first, so a company that posts every month keeps its latest post.
-  for (const id of threadIds(await fetchJson<HnSearch>(`${SEARCH_URL}?${query}`))) {
-    posts.push(...topLevelPosts(await fetchJson<HnThread>(itemUrl(id), { timeoutMs: DOWNLOAD_TIMEOUT_MS })));
+  for (const [age, id] of threadIds(await fetchJson<HnSearch>(`${SEARCH_URL}?${query}`)).entries()) {
+    const thread = topLevelPosts(await fetchJson<HnThread>(itemUrl(id), { timeoutMs: DOWNLOAD_TIMEOUT_MS }));
+    posts.push(...thread.map((post) => ({ ...post, old: age >= RECENT_MONTHS })));
   }
   return posts;
 }
@@ -165,6 +212,13 @@ export class HnSource implements Source {
     const posts = await loadHiringPosts();
     const companies = postsInCity(posts, city.name);
     log.info({ city: city.name, posts: posts.length }, `HN: ${companies.length} companies hiring in ${city.name}`);
+    return companies;
+  }
+
+  async discoverOutside(home: Home): Promise<CompanyInput[]> {
+    // Only recent posts: the job is the reason to write to a company that isn't near you.
+    const companies = postsOutside((await loadHiringPosts()).filter((post) => !post.old), home);
+    log.info(`HN: ${companies.length} companies outside your cities hiring in ${home.country} or anywhere`);
     return companies;
   }
 }

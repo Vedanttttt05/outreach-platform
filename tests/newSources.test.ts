@@ -2,7 +2,9 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parsePost, postsInCity, threadIds, topLevelPosts } from '../src/sources/hn.js';
+import { profileSchema, setActiveProfile } from '../src/services/activeProfile.js';
+import { parsePost, postsInCity, postsOutside, threadIds, topLevelPosts } from '../src/sources/hn.js';
+import { STUDENT } from './profile.setup.js';
 import { evaluateListRecord, mapListHeaders, StartupListSource } from '../src/sources/startupList.js';
 import { pickCityItem, techCompanies } from '../src/sources/wikidata.js';
 import { UserError } from '../src/utils/errors.js';
@@ -88,6 +90,65 @@ describe('Hacker News', () => {
     expect(postsInCity([mumbai], 'Mumbai')).toMatchObject([
       { website: 'https://acmewellness.in', jobsUrl: 'https://news.ycombinator.com/item?id=104' },
     ]);
+  });
+
+  describe('jobs for you', () => {
+    const post = (html: string, old = false) => ({ id: 200, html, old });
+    const openings = (html: string, old = false) => postsInCity([post(html, old)], 'Bengaluru')[0]?.openings;
+
+    it('takes the roles of the first line, with where to apply', () => {
+      expect(openings('Nova | Backend Engineer | Senior SRE | Bengaluru, India (Hybrid) | Full-time<p>See <a href="https://nova.example/careers">jobs</a>')).toEqual([
+        { title: 'Backend Engineer', url: 'https://nova.example/careers', location: 'Bengaluru, India (Hybrid)', source: 'hn' },
+      ]);
+      expect(openings('Nova | Software Engineering Interns | Bengaluru, India | ONSITE<p>Write to asha@nova.example')).toMatchObject([
+        { title: 'Software Engineering Interns', location: 'ONSITE', url: 'https://news.ycombinator.com/item?id=200' },
+      ]);
+    });
+
+    it('reads the text only when the first line names no job', () => {
+      expect(openings('Nova | Bengaluru, India | ONSITE<p>We want a backend developer and a senior backend engineer.')).toMatchObject([{ title: 'backend developer' }]);
+      // Everything here is about the senior job.
+      expect(openings('Nova | Senior Backend Engineer | Bengaluru, India<p>Our backend engineers own what they ship.')).toEqual([]);
+    });
+
+    it('doesn’t trust an old post: the company may have stopped hiring', () => {
+      const text = 'Nova | Backend Engineer | Bengaluru, India<p>Write to asha@nova.example';
+      expect(postsInCity([post(text, true)], 'Bengaluru')).toMatchObject([{ name: 'Nova', hiring: null, openings: [] }]);
+      expect(postsInCity([post(text)], 'Bengaluru')).toMatchObject([{ hiring: true, openings: [{ title: 'Backend Engineer' }] }]);
+    });
+
+    it('stays as it was in fields that don’t look for jobs', () => {
+      setActiveProfile(profileSchema.parse({ field: 'design' }));
+      try {
+        const [old] = postsInCity([post('Nova | Backend Engineer | Bengaluru, India<p>asha@nova.example', true)], 'Bengaluru');
+        expect(old).toMatchObject({ hiring: true });
+        expect(old).not.toHaveProperty('openings');
+      } finally {
+        setActiveProfile(STUDENT);
+      }
+    });
+  });
+
+  it('finds companies outside your cities that hire in your country or anywhere', () => {
+    const post = (header: string, text = 'We need engineers. asha@nova.example') => ({ id: 300, html: `${header}<p>${text}` });
+    const home = { country: 'India', cities: [{ name: 'Bengaluru' }] };
+    const taken = (header: string, text?: string, from = home) => postsOutside([post(header, text)], from).map((c) => [c.name, c.locality]);
+    const nova = [['Nova', 'Remote (India)']];
+    expect(taken('Nova | Backend Engineer | REMOTE (India)')).toEqual(nova);
+    expect(taken('Nova | Backend Engineer | REMOTE (US/Canada/UK/India) | Full-time')).toEqual(nova);
+    expect(taken('Nova | Backend Engineer | Remote (Global)')).toEqual(nova);
+    expect(taken('Nova | Backend Engineer | Kochi, India | ONSITE')).toEqual(nova);
+    // Already found for that city.
+    expect(taken('Nova | Backend Engineer | Bangalore, India | ONSITE')).toEqual([]);
+    // Elsewhere, or it doesn't say.
+    expect(taken('Nova | Backend Engineer | REMOTE (US only)')).toEqual([]);
+    expect(taken('Nova | Backend Engineer | REMOTE')).toEqual([]);
+    expect(taken('Nova | Backend Engineer | REMOTE (US)', 'Our engineers work with a team in India. asha@nova.example')).toEqual([]);
+    // Not engineers, or nothing to look at.
+    expect(taken('Nova | Commission-only Closer | REMOTE (worldwide)', 'Sell for us. asha@nova.example')).toEqual([]);
+    expect(taken('Nova | Backend Engineer | REMOTE (India)', 'Write to me on Telegram.')).toEqual([]);
+    // Your country, whichever it is.
+    expect(taken('Nova | Backend Engineer | REMOTE (Germany)', undefined, { country: 'Germany', cities: [] })).toEqual([['Nova', 'Remote (Germany)']]);
   });
 
   it('takes the newest monthly threads and their top-level posts', () => {

@@ -108,6 +108,17 @@ describe('buildMergePatch', () => {
     expect(buildMergePatch({ ...existing, productCompany: true, hiring: true, jobsUrl: 'https://acme.in/careers' }, { ...yc, productCompany: false, hiring: null }, 3)).toEqual({});
   });
 
+  it('replaces only the openings this source found before', () => {
+    const opening = (title: string, source: 'yc' | 'site') => ({ title, url: null, location: null, source });
+    const from = (openings?: ReturnType<typeof opening>[]) => prepareCompany({ name: 'Acme', source: 'YC', openings })!;
+    const stored = { ...existing, openings: [opening('Backend Intern', 'site'), opening('Backend Engineer', 'yc')] };
+    expect(buildMergePatch(stored, from([opening('Full Stack Developer', 'yc')]), 3)).toEqual({ openings: [opening('Backend Intern', 'site'), opening('Full Stack Developer', 'yc')] });
+    // It looked and there are none now; the same ones as before; it didn't look.
+    expect(buildMergePatch(stored, from([]), 3)).toEqual({ openings: [opening('Backend Intern', 'site')] });
+    expect(buildMergePatch(stored, from([opening('Backend Engineer', 'yc')]), 3)).toEqual({});
+    expect(buildMergePatch(stored, from(), 3)).toEqual({});
+  });
+
   it('returns an empty patch when nothing is new', () => {
     const same = prepareCompany({ name: 'Acme', source: 'OVERPASS', website: 'https://acme.in' })!;
     expect(buildMergePatch(existing, same, 3)).toEqual({});

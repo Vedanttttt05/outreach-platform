@@ -1,4 +1,6 @@
 import type { City, CompanySource } from '../db/client.js';
+import type { FoundOpening } from '../services/openings.js';
+import type { Home } from '../utils/jobPlace.js';
 
 /**
  * A company as reported by a source. Values are raw: names, websites, emails and phones
@@ -24,6 +26,8 @@ export interface CompanyInput {
   jobsUrl?: string | null;
   /** Hiring right now, when the source says so. */
   hiring?: boolean | null;
+  /** Its openings for you (services/openings.ts). Leave out when the source didn't look: [] says there are none. */
+  openings?: readonly FoundOpening[];
 }
 
 export interface Source {
@@ -33,4 +37,6 @@ export interface Source {
   readonly requirement?: string;
   isEnabled(): boolean;
   discover(city: City): Promise<CompanyInput[]>;
+  /** Companies outside your cities that hire in your country or remotely from anywhere (Field.targeting.outsideCities). */
+  discoverOutside?(home: Home): Promise<CompanyInput[]>;
 }

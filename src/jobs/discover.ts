@@ -3,13 +3,15 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { prisma, type City } from '../db/client.js';
 import { activeField } from '../services/activeProfile.js';
+import { searchMaps } from '../services/appSettings.js';
 import { backfillCityBoundary, findCityByName, getActiveCities, getAllCities } from '../services/cities.js';
 import { createMembershipCheck } from '../services/cityMembership.js';
 import { reassignByLocality, upsertCompanies } from '../services/companies.js';
 import { loadProfile } from '../services/profile.js';
-import { createSources, isSourceName, SOURCE_NAMES, type Source, type SourceName } from '../sources/index.js';
+import { createSources, isSourceName, SOURCE_NAMES, type CompanyInput, type Source, type SourceName } from '../sources/index.js';
 import { withDbRetry } from '../utils/dbRetry.js';
 import { errorMessage, UserError } from '../utils/errors.js';
+import { homeCountry, remoteIn, type Home } from '../utils/jobPlace.js';
 import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
 import { renderTable } from '../utils/table.js';
@@ -21,6 +23,8 @@ export interface DiscoverOptions {
   city?: string;
   /** Limit to one source; default: every enabled source. */
   source?: SourceName;
+  /** Search the map sources too, or not, whatever the setting says (services/appSettings.ts searchMaps). */
+  maps?: boolean;
   /** data.gov.in company master CSV for the MCA source. */
   mcaFile?: string;
   /** CSV of startups for the list source (sources/startupList.ts). */
@@ -66,8 +70,8 @@ async function resolveCities(cityName: string | undefined): Promise<City[]> {
   return cities;
 }
 
-/** The enabled sources that list companies of your field, in the order they run. */
-export function selectSources(options: DiscoverOptions, activeCities: readonly City[]): Source[] {
+/** The enabled sources that list companies of your field, in the field's order; `maps`: with its map sources. */
+export function selectSources(options: DiscoverOptions, activeCities: readonly City[], maps = true): Source[] {
   const sources = createSources({ cities: activeCities, mcaFile: options.mcaFile, listFile: options.listFile, listProduct: options.listProduct });
   if (options.source) {
     const source = sources.find((s) => s.name === options.source)!;
@@ -77,10 +81,20 @@ export function selectSources(options: DiscoverOptions, activeCities: readonly C
   for (const source of sources.filter((s) => !s.isEnabled())) {
     log.info(`Skipping ${source.name}: ${source.requirement} not set`);
   }
-  const { sources: listed, companies } = activeField();
+  const { sources: listed, companies, targeting } = activeField();
   const enabled = sources.filter((s) => s.isEnabled());
   for (const source of enabled.filter((s) => !listed.includes(s.name))) log.info(`Skipping ${source.name}: it doesn't list ${companies}`);
-  return enabled.filter((s) => listed.includes(s.name));
+  const off = maps ? [] : (targeting?.maps.sources ?? []);
+  if (off.length > 0) log.info(`Skipping ${off.join(', ')}: searching maps is off (Setup, or --maps for one run)`);
+  return listed.flatMap((name) => enabled.filter((s) => s.name === name && !off.includes(name)));
+}
+
+/** Your country and cities, for companies hiring outside those cities. Null when your field doesn't look for them. */
+export function homeOf(cities: readonly City[]): Home | null {
+  if (!activeField().targeting?.outsideCities) return null;
+  const country = homeCountry(cities);
+  if (!country) log.info('Your cities have no country saved, so companies outside them are not searched');
+  return country ? { country, cities } : null;
 }
 
 /** Cities saved before boundaries were stored get them on their next discovery run. */
@@ -102,10 +116,41 @@ async function withBoundary(city: City): Promise<City> {
 export async function discover(options: DiscoverOptions = {}): Promise<DiscoverResult[]> {
   const cities = await resolveCities(options.city);
   const activeCities = options.city ? await getActiveCities() : cities;
-  const sources = selectSources(options, activeCities);
+  const sources = selectSources(options, activeCities, options.maps ?? (await searchMaps()));
+  // Searching one city is about that city.
+  const home = options.city ? null : homeOf(activeCities);
+  const outside = home ? sources.filter((s) => s.discoverOutside) : [];
   const results: DiscoverResult[] = [];
   const signal = options.signal ?? shutdownSignal;
-  const steps = cities.length * sources.length;
+  const steps = cities.length * sources.length + outside.length;
+
+  /** Saves what one source found and reports it. False when the source failed: the others still run. */
+  const store = async (
+    place: string,
+    source: Source,
+    found: PromiseSettledResult<CompanyInput[]>,
+    keep: (company: CompanyInput) => boolean,
+    cityId: number | null,
+  ): Promise<boolean> => {
+    options.onProgress?.({ type: 'source-start', city: place, source: source.name, step: results.length + 1, steps });
+    const result: DiscoverResult = { city: place, source: source.name, found: 0, outside: 0, created: 0, merged: 0, unchanged: 0, skipped: 0, status: 'ok' };
+    try {
+      if (found.status === 'rejected') throw found.reason;
+      const kept = found.value.filter(keep);
+      result.found = found.value.length;
+      result.outside = found.value.length - kept.length;
+      // A dropped connection retries the batch: rows already written are merged, not duplicated.
+      Object.assign(result, await withDbRetry(() => upsertCompanies(kept, cityId)));
+    } catch (error) {
+      if (error instanceof UserError) throw error; // bad input (e.g. MCA file) affects every city
+      result.status = `failed: ${errorMessage(error)}`;
+      log.error({ city: place, source: source.name, reason: errorMessage(error) }, 'Source failed; continuing');
+      log.debug({ err: error }, 'Source failure details');
+    }
+    results.push(result);
+    options.onProgress?.({ type: 'source-done', result, step: results.length, steps });
+    return result.status === 'ok';
+  };
 
   for (const savedCity of cities) {
     const city = await withBoundary(savedCity);
@@ -120,39 +165,21 @@ export async function discover(options: DiscoverOptions = {}): Promise<DiscoverR
     let succeeded = 0;
     for (const [index, source] of sources.entries()) {
       if (signal.aborted) return results;
-      options.onProgress?.({ type: 'source-start', city: city.name, source: source.name, step: results.length + 1, steps });
-      const result: DiscoverResult = {
-        city: city.name,
-        source: source.name,
-        found: 0,
-        outside: 0,
-        created: 0,
-        merged: 0,
-        unchanged: 0,
-        skipped: 0,
-        status: 'ok',
-      };
-      try {
-        const outcome = fetched[index]!;
-        if (outcome.status === 'rejected') throw outcome.reason;
-        const companies = outcome.value;
-        result.found = companies.length;
-        const inCity = companies.filter((company) => belongsToCity(company).keep);
-        result.outside = companies.length - inCity.length;
-        // A dropped connection retries the batch: rows already written are merged, not duplicated.
-        Object.assign(result, await withDbRetry(() => upsertCompanies(inCity, city.id)));
-        succeeded++;
-      } catch (error) {
-        if (error instanceof UserError) throw error; // bad input (e.g. MCA file) affects every city
-        result.status = `failed: ${errorMessage(error)}`;
-        log.error({ city: city.name, source: source.name, reason: errorMessage(error) }, 'Source failed; continuing');
-        log.debug({ err: error }, 'Source failure details');
-      }
-      results.push(result);
-      options.onProgress?.({ type: 'source-done', result, step: results.length, steps });
+      if (await store(city.name, source, fetched[index]!, (company) => belongsToCity(company).keep, city.id)) succeeded++;
     }
     if (succeeded > 0) {
       await prisma.city.update({ where: { id: city.id }, data: { lastDiscoveredAt: new Date() } });
+    }
+  }
+
+  if (home && outside.length > 0 && !signal.aborted) {
+    const place = remoteIn(home.country);
+    options.onProgress?.({ type: 'fetching', city: place, sources: outside.map((s) => s.name), steps });
+    log.info(`${place}: searching ${outside.map((s) => s.name).join(', ')}...`);
+    const fetched = await Promise.allSettled(outside.map((source) => source.discoverOutside!(home)));
+    for (const [index, source] of outside.entries()) {
+      if (signal.aborted) return results;
+      await store(place, source, fetched[index]!, () => true, null);
     }
   }
 
@@ -167,6 +194,7 @@ const USAGE = `Usage:
   npm run discover                                      all active cities, all enabled sources
   npm run discover -- --city "Pune"                     one city
   npm run discover -- --source overpass                 one source: ${SOURCE_NAMES.join(', ')}
+  npm run discover -- --maps                            with the map sources, when they're off on the Setup page
   npm run discover -- --source mca --file data/mca.csv  import a data.gov.in company master CSV
   npm run discover -- --source list --file startups.csv  import a list of startups (name, website, city)
   npm run discover -- --source list --file portfolio.csv --product  ...that all build their own product`;
@@ -180,6 +208,7 @@ function parseCli(): DiscoverOptions | null {
         source: { type: 'string' },
         file: { type: 'string' },
         product: { type: 'boolean' },
+        maps: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -187,7 +216,7 @@ function parseCli(): DiscoverOptions | null {
     throw new UserError(`${errorMessage(error)}\n\n${USAGE}`);
   }
 
-  const { city, source, file, product, help } = parsed.values;
+  const { city, source, file, product, maps, help } = parsed.values;
   if (help) return null;
   if (source !== undefined && !isSourceName(source)) {
     throw new UserError(`Unknown source "${source}". Valid sources: ${SOURCE_NAMES.join(', ')}`);
@@ -206,6 +235,7 @@ function parseCli(): DiscoverOptions | null {
     mcaFile: source === 'mca' ? path : undefined,
     listFile: source === 'list' ? path : undefined,
     listProduct: product,
+    maps,
   };
 }
 

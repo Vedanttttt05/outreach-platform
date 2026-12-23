@@ -82,6 +82,7 @@ const WORK_EXAMPLES: readonly string[] = [
 /** Backend, full-stack and internship openings, for someone starting out. */
 const OPENINGS: OpeningRules = {
   roles: [term('Backend', /\bback[\s-]?end\b/i), term('Full stack', /\bfull[\s-]?stack\b/i)],
+  plainTitle: /^\s*(?:(?:founding|junior|jr\.?|associate|graduate)\s+)?(?:(?:software|product|founding|web)\s+(?:development\s+)?(?:engineer|developer)|sde|swe|engineer|developer)\b/i,
   internship: /\bintern(?:s|ships?)?\b/i,
   tooSenior:
     /\b(?:senior|sr|lead|leads|leader|leadership|principal|staff|head|chief|cto|vp|avp|president|director|manager|architect|expert|iii|iv)\b|\b(?:engineer|developer|sde)[\s-]*[3-9]\b/i,
@@ -90,6 +91,7 @@ const OPENINGS: OpeningRules = {
   maxYears: 3,
   inText:
     /(?<!\b(?:senior|sr\.?|lead|principal|staff|head of)\s+(?:\w+\s+)?)\b(?:(?:back[\s-]?end|full[\s-]?stack)\s+(?:software\s+)?(?:developers?|engineers?|intern(?:s|ships?)?)|(?:software|sde|developer|development|engineering|tech(?:nology)?|web|python|java|node(?:\.?js)?)\s+(?:engineer(?:ing)?\s+|developer\s+)?intern(?:s|ships?)?)\b/i,
+  ycRole: 'software-engineer',
 };
 
 /**

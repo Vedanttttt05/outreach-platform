@@ -31,14 +31,13 @@ export interface SourceOptions {
   listProduct?: boolean;
 }
 
-/** Every discovery source, in run order. Disabled ones (missing key/file) report isEnabled() = false. */
+/** Every discovery source (each field says which it uses, and in what order). Disabled ones (missing key/file) report isEnabled() = false. */
 export function createSources({ cities, mcaFile, listFile, listProduct }: SourceOptions): Source[] {
   return [
     new OverpassSource(),
     new OvertureSource(),
     new GeoapifySource(env.GEOAPIFY_API_KEY),
     new FoursquareSource(env.FOURSQUARE_API_KEY),
-    // After the map sources, so a startup they already list gets its product and hiring details merged in.
     new YcSource(),
     new WikidataSource(),
     new HnSource(),

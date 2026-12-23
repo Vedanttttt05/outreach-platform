@@ -3,6 +3,7 @@ import { Prisma, prisma, type Company, type CompanySource } from '../db/client.j
 import type { CompanyInput } from '../sources/types.js';
 import { isBigCompany } from './activeProfile.js';
 import { cityForLocality } from './cityMembership.js';
+import { openingsColumn, parseStoredOpenings, withOpenings, type FoundOpening } from './openings.js';
 import {
   cleanCompanyName,
   cleanPhones,
@@ -33,6 +34,8 @@ export interface PreparedCompany {
   productCompany: boolean;
   jobsUrl: string | null;
   hiring: boolean | null;
+  /** Undefined when the source didn't look for any. */
+  openings?: FoundOpening[];
 }
 
 function uniqueCaseInsensitive(values: readonly string[]): string[] {
@@ -75,6 +78,7 @@ export function prepareCompany(input: CompanyInput): PreparedCompany | null {
     productCompany: input.productCompany ?? false,
     jobsUrl: /^https?:\/\//i.test(input.jobsUrl ?? '') ? input.jobsUrl!.trim() : null,
     hiring: input.hiring ?? null,
+    openings: input.openings && [...input.openings],
   };
 }
 
@@ -95,7 +99,19 @@ type MergeableFields = Pick<
   | 'productCompany'
   | 'jobsUrl'
   | 'hiring'
->;
+> & {
+  /** Company.openings: openings of every source. */
+  openings?: unknown;
+};
+
+/** The columns these fields go in. */
+const toColumns = <T extends { openings?: unknown }>({ openings, ...fields }: T) => ({
+  ...fields,
+  ...(openings === undefined ? {} : { openings: openingsColumn(parseStoredOpenings(openings)) }),
+});
+
+/** Where a source's openings come from: a merge replaces the ones it found before. */
+const OPENING_SOURCE: Partial<Record<CompanySource, FoundOpening['source']>> = { YC: 'yc', HN: 'hn' };
 
 const FILLABLE_FIELDS = ['website', 'domain', 'description', 'address', 'locality', 'phone', 'githubOrg', 'jobsUrl'] as const;
 
@@ -125,6 +141,12 @@ export function buildMergePatch(
   // Once a source says it builds a product, it stays a product company; hiring follows the latest list.
   if (incoming.productCompany && !existing.productCompany) patch.productCompany = true;
   if (incoming.hiring !== null && incoming.hiring !== existing.hiring) patch.hiring = incoming.hiring;
+  if (incoming.openings) {
+    const stored = parseStoredOpenings(existing.openings);
+    const openings = withOpenings(stored, OPENING_SOURCE[incoming.source] ?? 'site', incoming.openings);
+    const key = (list: readonly FoundOpening[]) => JSON.stringify(list.map((o) => [o.title, o.url, o.location, o.source]));
+    if (key(openings) !== key(stored)) patch.openings = openings;
+  }
   return patch;
 }
 
@@ -154,7 +176,7 @@ async function mergeInto(existing: Company, company: PreparedCompany, cityId: nu
   }
 
   if (Object.keys(patch).length === 0) return 'unchanged';
-  await prisma.company.update({ where: { id: existing.id }, data: patch });
+  await prisma.company.update({ where: { id: existing.id }, data: toColumns(patch) });
   return 'merged';
 }
 
@@ -303,6 +325,7 @@ const STORED_SELECT = {
   productCompany: true,
   jobsUrl: true,
   hiring: true,
+  openings: true,
 } satisfies Prisma.CompanySelect;
 
 /**
@@ -337,19 +360,19 @@ export async function upsertCompanies(inputs: readonly CompanyInput[], cityId: n
   const plan = planUpserts(companies, [...rows.values()], takenNames, cityId);
   const counts = { ...plan.counts, skipped: plan.counts.skipped + skipped };
   for (const part of chunked(plan.creates)) {
-    const { count } = await prisma.company.createMany({ data: part, skipDuplicates: true });
+    const { count } = await prisma.company.createMany({ data: part.map(toColumns), skipDuplicates: true });
     // Rows another writer inserted meanwhile were skipped: they exist, so they count as unchanged.
     counts.created -= part.length - count;
     counts.unchanged += part.length - count;
   }
   await runPool(plan.updates, 8, async ({ id, patch }) => {
     try {
-      await prisma.company.update({ where: { id }, data: patch });
+      await prisma.company.update({ where: { id }, data: toColumns(patch) });
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
       // Another writer took this domain or name slot meanwhile: keep the rest of the merge.
       const { domain: _domain, cityId: _cityId, ...rest } = patch;
-      if (Object.keys(rest).length > 0) await prisma.company.update({ where: { id }, data: rest });
+      if (Object.keys(rest).length > 0) await prisma.company.update({ where: { id }, data: toColumns(rest) });
     }
   });
   return counts;
@@ -364,7 +387,7 @@ export async function upsertCompany(input: CompanyInput, cityId: number | null):
   if (existing) return mergeInto(existing, company, cityId);
 
   try {
-    await prisma.company.create({ data: { ...company, cityId } });
+    await prisma.company.create({ data: toColumns({ ...company, cityId }) });
     return 'created';
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;

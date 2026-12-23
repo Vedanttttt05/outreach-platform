@@ -18,11 +18,15 @@ export interface FoundOpening {
 /** Kept per company: enough to show, however long its board is. */
 const MAX_OPENINGS = 12;
 
-/** Whether a job is one for you, going by its title: the kind of work, not too senior, not another department's internship. */
+/**
+ * Whether a job is one for you, going by its title (and the team it's listed under): the kind of work, not
+ * too senior, not another department's internship.
+ */
 export function isWantedOpening(title: string, { department = '', years = null }: { department?: string; years?: number | null } = {}): boolean {
   const rules = activeField().targeting?.openings;
   if (!rules || rules.tooSenior.test(title) || (years !== null && years > rules.maxYears)) return false;
-  if (rules.roles.some((role) => role.pattern.test(title))) return true;
+  const isRole = (text: string) => rules.roles.some((role) => role.pattern.test(text));
+  if (isRole(title) || (rules.plainTitle.test(title) && isRole(department))) return true;
   return rules.internship.test(title) && !rules.otherWork.test(`${title} ${department}`);
 }
 

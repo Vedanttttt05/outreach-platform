@@ -16,6 +16,8 @@ export type FieldKey = (typeof FIELD_KEYS)[number];
 export interface OpeningRules {
   /** Titles worth telling you about: these roles, and internships... */
   roles: readonly Term[];
+  /** Titles that leave the role out ("Software Engineer"): they count when the job board files them under one of the roles. */
+  plainTitle: RegExp;
   internship: RegExp;
   /** ...except internships in other departments ("HR Intern")... */
   otherWork: RegExp;
@@ -25,6 +27,8 @@ export interface OpeningRules {
   maxYears: number;
   /** The same jobs in running text: a careers page without a list of posts. */
   inText: RegExp;
+  /** The closest role in YC's job lists (ycombinator.com/jobs/role/<this>/<country>). */
+  ycRole: string;
 }
 
 /** A company too big to answer a cold email: it's never written to, but its openings are shown. */
