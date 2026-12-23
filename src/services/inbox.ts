@@ -224,13 +224,7 @@ export async function checkInbox(options: { signal?: AbortSignal } = {}): Promis
   const answers: Array<{ leadId: number; at: Date }> = [];
   const own = config.user.toLowerCase();
 
-  const client = new ImapFlow({
-    host: GMAIL_IMAP.host,
-    port: GMAIL_IMAP.port,
-    secure: true,
-    auth: { user: config.user, pass: config.appPassword },
-    logger: false,
-  });
+  const client = new ImapFlow({ ...GMAIL_IMAP, auth: { user: config.user, pass: config.appPassword }, logger: false });
   const found: Array<ClassifiedMessage & { msg: InboundMessage }> = [];
   try {
     await client.connect();

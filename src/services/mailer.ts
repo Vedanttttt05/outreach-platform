@@ -84,12 +84,7 @@ function message(from: { name: string; address: string }, email: OutgoingEmail):
 
 /** Sends through Gmail's SMTP server with an App Password. */
 export function createGmailMailer(config: MailConfig): Mailer {
-  const transport = nodemailer.createTransport({
-    host: GMAIL_SMTP.host,
-    port: GMAIL_SMTP.port,
-    secure: true,
-    auth: { user: config.user, pass: config.appPassword },
-  });
+  const transport = nodemailer.createTransport({ ...GMAIL_SMTP, auth: { user: config.user, pass: config.appPassword } });
   const from = { name: config.senderName, address: config.user };
   return {
     dryRun: false,
@@ -108,7 +103,7 @@ export function createGmailMailer(config: MailConfig): Mailer {
 
 /** Logs in to Gmail's SMTP server without sending anything. */
 export async function verifySmtp(config: Pick<MailConfig, 'user' | 'appPassword'>): Promise<void> {
-  const transport = nodemailer.createTransport({ host: GMAIL_SMTP.host, port: GMAIL_SMTP.port, secure: true, auth: { user: config.user, pass: config.appPassword } });
+  const transport = nodemailer.createTransport({ ...GMAIL_SMTP, auth: { user: config.user, pass: config.appPassword } });
   try {
     await transport.verify();
   } finally {

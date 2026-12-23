@@ -1,7 +1,13 @@
 // Sending and inbox rules (services/outreach.ts, services/inbox.ts). Edit freely.
 
-export const GMAIL_SMTP = { host: 'smtp.gmail.com', port: 465 } as const;
-export const GMAIL_IMAP = { host: 'imap.gmail.com', port: 993 } as const;
+/** `secure`: TLS from the start. */
+export interface MailServer {
+  host: string;
+  port: number;
+  secure: boolean;
+}
+export const GMAIL_SMTP: Readonly<MailServer> = { host: 'smtp.gmail.com', port: 465, secure: true };
+export const GMAIL_IMAP: Readonly<MailServer> = { host: 'imap.gmail.com', port: 993, secure: true };
 
 /**
  * Sending pauses when, over the last `days`, at least `minBounces` first emails bounced and they are

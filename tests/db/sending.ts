@@ -1,0 +1,79 @@
+import { fork, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { env } from '../../src/config/env.js';
+import { prisma, type Prisma } from '../../src/db/client.js';
+import { profileSchema } from '../../src/services/activeProfile.js';
+import { OUTREACH_LEAD_INCLUDE, runOutreach, type OutreachEvent, type OutreachOptions, type OutreachSummary } from '../../src/services/outreach.js';
+import { saveProfile } from '../../src/services/profile.js';
+import { STUDENT } from '../profile.setup.js';
+import { company, contact } from './factories.js';
+import type { MailServerForTests, Step } from './mailServer.js';
+
+// Real sending runs against the fake mail server (mailServer.ts), here or in a process of their own that a test
+// can kill halfway. Nobody can be emailed by accident: every address ends in .example, which doesn't exist.
+
+const resume = join(mkdtempSync(join(tmpdir(), 'cold-email-tests-')), 'resume.pdf');
+writeFileSync(resume, '%PDF-1.4 a resume');
+
+/** Settings for real sending at any hour, without a pause between emails. */
+export const LIVE = {
+  DRY_RUN: 'false', GMAIL_USER: 'asha@mail.example', GMAIL_APP_PASSWORD: 'not-a-password', SENDER_NAME: 'Asha Rao', RESUME_PATH: resume,
+  SEND_HOURS: '0-24', SEND_WEEKENDS: 'true', SEND_WARMUP: 'false', MIN_DELAY_SEC: '0', MAX_DELAY_SEC: '0', MAILBOX_CHECKS: 'false',
+};
+
+/** Real sending as in LIVE, with this in the app's settings, and a profile without anything left to fill in. */
+export async function goLive(changes: Partial<typeof env> = {}): Promise<void> {
+  Object.assign(env, {
+    ...LIVE, DRY_RUN: false, SEND_HOURS: { start: 0, end: 24 }, SEND_WEEKENDS: true, SEND_WARMUP: false, MIN_DELAY_SEC: 0, MAX_DELAY_SEC: 0, MAILBOX_CHECKS: false,
+    DAILY_LIMIT: 25, PICKS_DAILY_LIMIT: 10, ...changes,
+  });
+  await saveProfile(profileSchema.parse({ ...STUDENT, links: { github: 'https://github.com/asha-rao' } }));
+}
+
+/** An approved contact at a company of their own. */
+export async function approved(name: string, lead: Partial<Prisma.LeadUncheckedCreateInput> = {}, at: Partial<Prisma.CompanyUncheckedCreateInput> = {}) {
+  return contact(await company(name, at), { status: 'READY', ...lead });
+}
+
+export const load = (id: number) => prisma.lead.findUniqueOrThrow({ where: { id }, include: OUTREACH_LEAD_INCLUDE });
+
+/** A sending run in this process, and what it said. */
+export async function run(options: OutreachOptions = {}): Promise<OutreachSummary & { events: OutreachEvent[] }> {
+  const events: OutreachEvent[] = [];
+  const summary = await runOutreach({ ...options, onProgress: (event) => events.push(event) });
+  return { ...summary, events };
+}
+
+const children = new Set<ChildProcess>();
+
+/** The same run in a process of its own, with real settings from its environment. */
+export function runElsewhere(server: MailServerForTests, settings: Record<string, string> = {}): ChildProcess {
+  const child = fork('tests/db/outreachProcess.ts', {
+    execArgv: ['--import', 'tsx'],
+    env: { ...process.env, ...LIVE, ...settings, MAIL_PORTS: JSON.stringify(server.ports) },
+    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+  });
+  children.add(child.on('exit', () => children.delete(child)));
+  return child;
+}
+
+/** Runs elsewhere and kills that process the moment the delivery gets to this step. */
+export async function runAndKillAt(step: Step, server: MailServerForTests, settings?: Record<string, string>): Promise<void> {
+  const child = runElsewhere(server, settings);
+  server.onStep = (now) => {
+    if (now !== step) return undefined;
+    child.kill('SIGKILL');
+    return 'hang up';
+  };
+  const [code, signal] = (await once(child, 'exit')) as [number | null, string | null];
+  server.onStep = () => undefined;
+  if (signal !== 'SIGKILL') throw new Error(`The run ended by itself (code ${code}) before it got to "${step}"`);
+}
+
+/** Ends what a failed test left running. */
+export function killRuns(): void {
+  for (const child of children) child.kill('SIGKILL');
+}

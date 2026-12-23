@@ -50,7 +50,7 @@ export async function saveSettings(values: Partial<Record<SetupSetting, string>>
 
 /** Logs in to Gmail for sending and for reading replies. Sends nothing. Throws with what to do about it. */
 export async function testGmail(user: string, appPassword: string): Promise<void> {
-  const client = new ImapFlow({ host: GMAIL_IMAP.host, port: GMAIL_IMAP.port, secure: true, auth: { user, pass: appPassword }, logger: false });
+  const client = new ImapFlow({ ...GMAIL_IMAP, auth: { user, pass: appPassword }, logger: false });
   const readable = client.connect().then(() => client.logout());
   const results = await Promise.allSettled([verifySmtp({ user, appPassword }), readable]);
   const failed = results.find((result) => result.status === 'rejected');
