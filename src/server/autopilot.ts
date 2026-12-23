@@ -36,6 +36,7 @@ const UPKEEP_EVERY_MS = 20 * HOUR;
 /** Ollama wasn't running: try again after this long. */
 const UPKEEP_RECHECK_MS = HOUR;
 const REFRESH_EVERY_MS = 7 * DAY;
+const OPENINGS_EVERY_MS = 20 * HOUR;
 const MAX_EVENTS = 30;
 
 /** What the autopilot remembers across restarts (data/autopilot.json). Times are ISO strings. */
@@ -45,6 +46,7 @@ export interface AutopilotState {
   lastInboxAt: string | null;
   lastUpkeepAt: string | null;
   lastRefreshAt: string | null;
+  lastOpeningsAt: string | null;
 }
 
 export const newAutopilotState = (state: Partial<AutopilotState> = {}): AutopilotState => ({
@@ -53,6 +55,7 @@ export const newAutopilotState = (state: Partial<AutopilotState> = {}): Autopilo
   lastInboxAt: null,
   lastUpkeepAt: null,
   lastRefreshAt: null,
+  lastOpeningsAt: null,
   ...state,
 });
 
@@ -67,6 +70,7 @@ const FILE_KEYS = {
   lastInboxAt: 'last_inbox_at',
   lastUpkeepAt: 'last_upkeep_at',
   lastRefreshAt: 'last_refresh_at',
+  lastOpeningsAt: 'last_openings_at',
 } as const;
 
 /** A small JSON file in data/ (local, not committed). */
@@ -172,14 +176,17 @@ export interface AutopilotOptions {
   facts?: () => Promise<Facts>;
   now?: () => Date;
   savePaused?: (paused: boolean) => Promise<void>;
+  /** Whether your field looks for openings, whose job boards are then read once a day (services/watchlist.ts). */
+  watchesOpenings?: () => boolean;
 }
 
 /**
  * The daily routine without clicking, while the UI runs (`npm run autostart -- on` starts it with Windows).
  * Every sending day, a few minutes after SEND_HOURS open, it sends due follow-ups and approved emails
  * (DAILY_LIMIT, the warm-up and the bounce guard apply as always); every two hours it checks the inbox;
- * once a day it brings AI checks, contacts and opening lines up to date; once a week it looks for new companies,
- * which are then scored, checked and given opening lines. Each step is an ordinary job on the Jobs page.
+ * once a day it brings AI checks, contacts and opening lines up to date, and reads the job boards of the companies
+ * you watch; once a week it looks for new companies, which are then scored, checked and given opening lines. Each
+ * step is an ordinary job on the Jobs page.
  *
  * It reads the database only when a step is due, so a hosted database (Neon) can sleep in between.
  */
@@ -277,6 +284,10 @@ export class Autopilot {
     return this.passed(this.state.lastRefreshAt, REFRESH_EVERY_MS, now) && !this.busy('web');
   }
 
+  private openingsDue(now: Date): boolean {
+    return (this.options.watchesOpenings?.() ?? false) && this.passed(this.state.lastOpeningsAt, OPENINGS_EVERY_MS, now) && !this.busy('boards');
+  }
+
   // ─── What ─────────────────────────────────────────────────────────────────
 
   /** Starts whatever is due now. Returns the jobs it started. */
@@ -297,6 +308,7 @@ export class Autopilot {
       inbox: does('inbox') && this.inboxDue(now),
       upkeep: does('upkeep') && this.upkeepDue(now),
       refresh: does('discovery') && this.refreshDue(now),
+      openings: does('discovery') && this.openingsDue(now),
     };
     if (!Object.values(due).some(Boolean)) return started;
     const facts = due.send || due.inbox || due.upkeep ? await this.facts() : null;
@@ -339,6 +351,11 @@ export class Autopilot {
       started.push(start({ type: 'discover' }));
       this.state.lastRefreshAt = at;
       this.event('Weekly look for new companies in your cities (scoring, AI checks and lines follow).');
+    }
+
+    if (due.openings) {
+      started.push(start({ type: 'openings' }));
+      this.state.lastOpeningsAt = at;
     }
 
     this.options.store.save(this.state);

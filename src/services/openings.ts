@@ -60,6 +60,10 @@ export const openingsColumn = (openings: readonly FoundOpening[]) =>
 export const isHiringNow = (company: { hiring?: boolean | null; openings?: unknown }): boolean =>
   company.hiring === true || parseStoredOpenings(company.openings).length > 0;
 
+/** isHiringNow for companies in the database. Fields that don't look for openings only have what a source said. */
+export const hiringWhere = (): Prisma.CompanyWhereInput =>
+  activeField().targeting ? { OR: [{ hiring: true }, { openings: { not: Prisma.DbNull } }] } : { hiring: true };
+
 /** The stored openings with this source's replaced by what it lists now. */
 export const withOpenings = (stored: unknown, source: OpeningSource, found: readonly FoundOpening[]): FoundOpening[] =>
   [...parseStoredOpenings(stored).filter((opening) => opening.source !== source), ...found].slice(0, MAX_OPENINGS);

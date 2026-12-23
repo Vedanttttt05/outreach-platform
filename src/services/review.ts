@@ -3,7 +3,9 @@ import { prisma, type LeadStatus, type Prisma } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, resumeAttachment, sendingSetupIssues, templateFor } from './composer.js';
 import { isDepartmentMailbox, isFreeEmail } from './emailExtractor.js';
+import { inCity, type CityFilter } from './cities.js';
 import { productWhere } from './companyType.js';
+import { hiringWhere } from './openings.js';
 import { companiesInTouch, COMPANY_IN_TOUCH, firstEmailsConfirmedOnly, holdFor, sendableWhere, type Hold } from './outreach.js';
 import { MAILBOX_NOT_GONE } from './rescore.js';
 import { activeField } from './activeProfile.js';
@@ -17,7 +19,7 @@ export type ReviewView = 'review' | 'ready' | 'rejected';
 
 export interface LeadFilters {
   view: ReviewView;
-  city?: number;
+  city?: CityFilter;
   /** Company score at least this (on top of MIN_SCORE for the review queue). */
   minScore?: number;
   /** Matches company name, domain, or the contact's email/name. */
@@ -71,12 +73,12 @@ export function leadWhere(filters: LeadFilters): Prisma.LeadWhereInput {
   }
   if (filters.view === 'ready') and.push({ status: 'READY' });
   if (filters.view === 'rejected') and.push({ status: 'REJECTED', reviewedAt: { not: null } });
-  if (filters.city) and.push({ company: { cityId: filters.city } });
+  if (filters.city !== undefined) and.push({ company: inCity(filters.city) });
   if (filters.minScore !== undefined) and.push({ company: { score: { gte: filters.minScore } } });
   if (filters.kind === 'product') and.push({ company: productWhere() });
   if (filters.kind === 'unclear') and.push({ company: { OR: [{ companyType: 'UNCLEAR' }, { companyType: null }] } });
   if (filters.kind === 'agency') and.push({ company: { companyType: 'AGENCY' } });
-  if (filters.kind === 'hiring') and.push({ company: { hiring: true } });
+  if (filters.kind === 'hiring') and.push({ company: hiringWhere() });
   if (filters.kind === 'picked') and.push({ company: { pickedAt: { not: null } } });
   if (filters.lineSource === 'NONE') and.push({ personalizedLine: null });
   else if (filters.lineSource) and.push({ lineSource: filters.lineSource });
@@ -220,7 +222,7 @@ export async function approveLeads(ids: readonly number[]): Promise<number> {
  * contacts who wouldn't get an email yet stay in Review. Shared inboxes, and companies that "Who to email"
  * leaves out, always stay: they're for you to look at one by one.
  */
-export async function approveAll(minScore: number, city?: number, sendableOnly = false): Promise<number> {
+export async function approveAll(minScore: number, city?: CityFilter, sendableOnly = false): Promise<number> {
   const who = await whoToEmail();
   const sendable = sendableOnly ? [sendableWhere(await firstEmailsConfirmedOnly(), who)] : [];
   const where: Prisma.LeadWhereInput = {
@@ -313,18 +315,18 @@ export async function previewEmail(id: number): Promise<EmailPreview> {
 }
 
 /** Companies with a contact in the queue: one email each (contacts without a company count alone). */
-export async function companiesToReview(city?: number, kind: LeadFilters['kind'] = 'all'): Promise<number> {
+export async function companiesToReview(city?: CityFilter, kind: LeadFilters['kind'] = 'all'): Promise<number> {
   return countCompanies(leadWhere({ view: 'review', city, kind }));
 }
 
 /** Qualifying companies that aren't in the queue because all they publish is a shared inbox. */
-export async function companiesWithSharedInboxOnly(city?: number): Promise<number> {
+export async function companiesWithSharedInboxOnly(city?: CityFilter): Promise<number> {
   if (env.SHARED_INBOXES) return 0;
   return prisma.company.count({
     where: {
       score: { gte: env.MIN_SCORE },
       enrichedAt: { not: null },
-      ...(city ? { cityId: city } : {}),
+      ...inCity(city),
       leads: { some: { status: 'NEW' }, none: { status: { not: 'REJECTED' }, ...reachableContact() } },
     },
   });
@@ -333,7 +335,7 @@ export async function companiesWithSharedInboxOnly(city?: number): Promise<numbe
 const countCompanies = async (where: Prisma.LeadWhereInput): Promise<number> =>
   (await prisma.lead.groupBy({ by: ['companyId'], where, _count: true })).reduce((sum, group) => sum + (group.companyId === null ? group._count : 1), 0);
 
-export async function reviewCounts(city?: number) {
+export async function reviewCounts(city?: CityFilter) {
   const sendable = sendableWhere(await firstEmailsConfirmedOnly(), await whoToEmail());
   const count = (where: Prisma.LeadWhereInput) => prisma.lead.count({ where });
   const [toReview, sharedOnly, products, contacts, withoutLine, ruleBased, ready, rejected, canSend, readyCompanies, readySendable] = await Promise.all([

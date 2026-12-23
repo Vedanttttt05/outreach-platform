@@ -14,6 +14,8 @@ export type FieldKey = (typeof FIELD_KEYS)[number];
 
 /** Which jobs to tell you about, by their title. */
 export interface OpeningRules {
+  /** The jobs it looks for, in words: "backend, full-stack and intern roles". */
+  about: string;
   /** Titles worth telling you about: these roles, and internships... */
   roles: readonly Term[];
   /** Titles that leave the role out ("Software Engineer"): they count when the job board files them under one of the roles. */

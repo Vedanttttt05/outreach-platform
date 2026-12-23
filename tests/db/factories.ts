@@ -44,5 +44,6 @@ export async function emptyDatabase(): Promise<void> {
   await prisma.$transaction([
     prisma.emailLog.deleteMany(), prisma.inboxEvent.deleteMany(), prisma.lead.deleteMany(),
     prisma.conversation.deleteMany(), prisma.company.deleteMany(), prisma.appSetting.deleteMany(), prisma.city.deleteMany(),
+    prisma.watch.deleteMany(),
   ]);
 }

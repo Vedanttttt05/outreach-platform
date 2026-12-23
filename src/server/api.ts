@@ -13,7 +13,7 @@ import { fitCheck, type FitCheckSummary } from '../jobs/fitcheck.js';
 import { personalize, type PersonalizeSummary } from '../jobs/personalize.js';
 import { preparePick } from '../jobs/pick.js';
 import { describeOutreachEvent } from '../jobs/send.js';
-import { sendingPaused } from '../services/appSettings.js';
+import { searchMaps, sendingPaused } from '../services/appSettings.js';
 import { CHANNELS, conversationCounts, editConversation, listConversations, STAGES, startConversation } from '../services/conversations.js';
 import { connectGmail, MAX_RESUME_MB, saveResume, saveSettings, settingsView } from '../services/settings.js';
 import {
@@ -23,8 +23,11 @@ import {
   createCity,
   DEFAULT_RADIUS_KM,
   findCityByName,
+  inCity,
+  OUTSIDE,
   removeCity,
 } from '../services/cities.js';
+import { isProduct, productWhere } from '../services/companyType.js';
 import {
   firstNameFor,
   GREETING_FALLBACK,
@@ -38,15 +41,17 @@ import {
   type LinkedinNoteCompany,
 } from '../services/composer.js';
 import { RETRY_UNREACHABLE_WHERE } from '../services/enrichment.js';
-import { isGoodKind, isProductCompany, kindLabel, parseStoredVerdict, PRODUCT_COMPANY_WHERE } from '../services/fitCheck.js';
+import { isGoodKind, kindLabel, parseStoredVerdict } from '../services/fitCheck.js';
 import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
 import { checkInbox, type InboxSummary } from '../services/inbox.js';
 import { linkedinSearchLinks, parseStoredPeople } from '../services/linkedin.js';
 import { linkedinLeftToday, linkedinToday } from '../services/linkedinToday.js';
 import { ollamaStatus } from '../services/ollama.js';
+import { hiringWhere, isHiringNow, parseStoredOpenings } from '../services/openings.js';
 import { markReplied, nextFollowupAt, outreachResults, outreachStatus, runOutreach, sendTestEmail, type OutreachSummary } from '../services/outreach.js';
 import { addPick, lookUp, setPitch } from '../services/picks.js';
 import { activeField, profile } from '../services/activeProfile.js';
+import { typesFirst } from '../services/priority.js';
 import { changesField, fieldChangeCost, parseProfile, previewProfile, saveProfile, setupView, switchField } from '../services/profile.js';
 import { loadProjects } from '../services/projects.js';
 import { quotaUsed } from '../services/quota.js';
@@ -64,12 +69,16 @@ import {
   setLeadStatus,
 } from '../services/review.js';
 import { FIRST_EMAILS, loadTemplate } from '../services/template.js';
+import { checkWatchlist, newOpenings, watchesOpenings } from '../services/watchlist.js';
+import { whoToEmail } from '../services/whoToEmail.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { parseBoundary } from '../utils/geo.js';
+import { homeCountry } from '../utils/jobPlace.js';
 import { createLogger } from '../utils/logger.js';
 import type { Autopilot } from './autopilot.js';
 import { jobBody, type JobBody, type JobBodyOf } from './jobBody.js';
 import type { JobRunner } from './jobRunner.js';
+import { registerTargeting } from './targetingApi.js';
 
 const log = createLogger('ui');
 
@@ -78,27 +87,30 @@ class NotFoundError extends Error {
 }
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
+/** A saved city's id, or "outside" for companies outside all of them. */
+const cityFilter = z.union([z.literal(OUTSIDE), z.coerce.number().int().positive()]);
 
 const companyQuery = z.object({
   q: z.string().trim().optional(),
-  city: z.coerce.number().int().positive().optional(),
+  city: cityFilter.optional(),
   source: z.string().optional(),
   status: z.enum(['all', 'pending', 'scored', 'qualified', 'below']).default('all'),
   minScore: z.coerce.number().int().optional(),
   hasEmail: z.stringbool().optional(),
-  kind: z.enum(['all', 'product', 'hiring', 'applied', 'picked']).default('all'),
-  sort: z.enum(['score', 'name', 'newest']).default('score'),
+  kind: z.enum(['all', 'product', 'unclear', 'agency', 'hiring', 'openings', 'applied', 'picked']).default('all'),
+  /** "best": the order they're emailed in, product companies first where the field has types. */
+  sort: z.enum(['best', 'score', 'name', 'newest']).default('score'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
 });
 
 const leadQuery = z.object({
   view: z.enum(['review', 'ready', 'rejected']).default('review'),
-  city: z.coerce.number().int().positive().optional(),
+  city: cityFilter.optional(),
   minScore: z.coerce.number().int().optional(),
   q: z.string().trim().optional(),
   lineSource: z.enum(['OLLAMA', 'FALLBACK', 'MANUAL', 'NONE']).optional(),
-  kind: z.enum(['all', 'product', 'hiring', 'picked']).default('all'),
+  kind: z.enum(['all', 'product', 'unclear', 'agency', 'hiring', 'picked']).default('all'),
   send: z.enum(['any', 'now', 'held']).default('any'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
@@ -148,7 +160,7 @@ const linkedinQuery = z.object({
   /** "today": the short daily list of companies email can't reach (the filters don't apply). */
   view: z.enum(['today', 'all']).default('all'),
   q: z.string().trim().optional(),
-  city: z.coerce.number().int().positive().optional(),
+  city: cityFilter.optional(),
   /** Fit score at least this (3 = your kind of work on its site, whatever the contacts). */
   minFit: z.coerce.number().int().default(3),
   /** Companies with an email contact, without one, or either. */
@@ -214,9 +226,19 @@ async function cityStats() {
       FROM "Lead" l JOIN "Company" c ON c.id = l."companyId"
       WHERE l.status <> 'REJECTED' GROUP BY c."cityId"`,
   ]);
-  return cities.map((city) => {
-    const count = counts.find((c) => c.cityId === city.id);
+  const numbers = (id: number | null) => {
+    const count = counts.find((c) => c.cityId === id);
     return {
+      companies: count?.companies ?? 0,
+      enriched: count?.enriched ?? 0,
+      qualified: count?.qualified ?? 0,
+      leads: leads.find((l) => l.cityId === id)?.leads ?? 0,
+    };
+  };
+  return {
+    // Companies outside your cities, in fields that look for them.
+    outside: activeField().targeting?.outsideCities ? { country: homeCountry(cities.filter((city) => city.active)), ...numbers(null) } : null,
+    cities: cities.map((city) => ({
       id: city.id,
       name: city.name,
       state: city.state,
@@ -225,12 +247,9 @@ async function cityStats() {
       hasLimits: parseBoundary(city.boundary) !== null,
       radiusKm: city.radiusKm,
       lastDiscoveredAt: city.lastDiscoveredAt,
-      companies: count?.companies ?? 0,
-      enriched: count?.enriched ?? 0,
-      qualified: count?.qualified ?? 0,
-      leads: leads.find((l) => l.cityId === city.id)?.leads ?? 0,
-    };
-  });
+      ...numbers(city.id),
+    })),
+  };
 }
 
 function companyWhere(q: z.infer<typeof companyQuery>): Prisma.CompanyWhereInput {
@@ -245,7 +264,7 @@ function companyWhere(q: z.infer<typeof companyQuery>): Prisma.CompanyWhereInput
       ],
     });
   }
-  if (q.city) and.push({ cityId: q.city });
+  if (q.city !== undefined) and.push(inCity(q.city));
   if (q.source) and.push({ source: q.source.toUpperCase() as Prisma.CompanyWhereInput['source'] });
   if (q.status === 'pending') and.push({ enrichedAt: null });
   if (q.status === 'scored') and.push({ enrichedAt: { not: null } });
@@ -253,18 +272,29 @@ function companyWhere(q: z.infer<typeof companyQuery>): Prisma.CompanyWhereInput
   if (q.status === 'below') and.push({ enrichedAt: { not: null }, score: { lt: env.MIN_SCORE } });
   if (q.minScore !== undefined) and.push({ enrichedAt: { not: null }, score: { gte: q.minScore } });
   if (q.hasEmail) and.push({ OR: [{ discoveredEmails: { isEmpty: false } }, { leads: { some: {} } }] });
-  if (q.kind === 'product') and.push(PRODUCT_COMPANY_WHERE);
-  if (q.kind === 'hiring') and.push({ hiring: true });
+  if (q.kind === 'product') and.push(productWhere());
+  if (q.kind === 'unclear') and.push({ companyType: 'UNCLEAR' });
+  if (q.kind === 'agency') and.push({ companyType: 'AGENCY' });
+  if (q.kind === 'hiring') and.push(hiringWhere());
+  if (q.kind === 'openings') and.push({ openings: { not: Prisma.DbNull } });
   if (q.kind === 'applied') and.push({ appliedAt: { not: null } });
   if (q.kind === 'picked') and.push({ pickedAt: { not: null } });
   return { AND: and };
 }
 
-const COMPANY_ORDER: Record<z.infer<typeof companyQuery>['sort'], Prisma.CompanyOrderByWithRelationInput[]> = {
-  score: [{ score: 'desc' }, { enrichedAt: { sort: 'desc', nulls: 'last' } }, { name: 'asc' }],
-  name: [{ name: 'asc' }],
-  newest: [{ discoveredAt: 'desc' }],
-};
+function companyOrder(sort: z.infer<typeof companyQuery>['sort']): Prisma.CompanyOrderByWithRelationInput[] {
+  if (sort === 'name') return [{ name: 'asc' }];
+  if (sort === 'newest') return [{ discoveredAt: 'desc' }];
+  return [...(sort === 'best' ? typesFirst() : []), { score: 'desc' }, { enrichedAt: { sort: 'desc', nulls: 'last' } }, { name: 'asc' }];
+}
+
+/** What the UI shows about a company's type: what it is, your word on it, and the openings for you there. */
+const typeView = (company: Pick<Company, 'companyType' | 'typeByYou' | 'emailAnywayAt' | 'openings'>) => ({
+  type: company.companyType,
+  typeByYou: company.typeByYou,
+  emailAnyway: company.emailAnywayAt !== null,
+  openings: parseStoredOpenings(company.openings),
+});
 
 /** Startup lists uploaded from the UI (Overview > Import a list), read by the "list" source. */
 const IMPORTS_DIR = fileURLToPath(new URL('../../data/imports/', import.meta.url));
@@ -292,16 +322,18 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
 
   // The numbers on the sidebar: contacts waiting for review, and replies.
   app.get('/api/nav', async () => {
-    const [review, replied] = await Promise.all([
+    const [review, replied, openings] = await Promise.all([
       companiesToReview(),
       // Replies you haven't answered.
       conversationCounts().then((counts) => counts.yourTurn),
+      newOpenings(),
     ]);
-    return { review, replied };
+    // Null hides the page: your field doesn't look for openings.
+    return { review, replied, openings: watchesOpenings() ? openings : null };
   });
 
   app.get('/api/overview', async () => {
-    const [cities, leadsByStatus, scores, hunterUsed, review, ollama, productCompanies, unreachable, applied, conversations, linkedin] = await Promise.all([
+    const [{ cities, outside }, leadsByStatus, scores, hunterUsed, review, ollama, productCompanies, unreachable, applied, conversations, linkedin, maps, openings] = await Promise.all([
       cityStats(),
       prisma.lead.groupBy({ by: ['status'], _count: true }),
       prisma.$queryRaw<Array<{ score: number; count: number }>>`
@@ -309,13 +341,16 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       quotaUsed('hunter'),
       reviewCounts(),
       ollamaStatus(),
-      prisma.company.count({ where: { ...PRODUCT_COMPANY_WHERE, score: { gte: env.MIN_SCORE } } }),
+      prisma.company.count({ where: { AND: [productWhere(), { score: { gte: env.MIN_SCORE } }] } }),
       prisma.company.count({ where: RETRY_UNREACHABLE_WHERE }),
       prisma.company.count({ where: { appliedAt: { not: null } } }),
       conversationCounts(),
       linkedinLeftToday(),
+      searchMaps(),
+      newOpenings(),
     ]);
-    const sum = (key: 'companies' | 'enriched' | 'qualified' | 'leads') => cities.reduce((s, c) => s + c[key], 0);
+    const sum = (key: 'companies' | 'enriched' | 'qualified' | 'leads') => cities.reduce((s, c) => s + c[key], outside?.[key] ?? 0);
+    const mapSources: readonly string[] = activeField().targeting?.maps.sources ?? [];
     return {
       config: {
         minScore: env.MIN_SCORE,
@@ -332,7 +367,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
           github: Boolean(env.GITHUB_TOKEN),
           list: 'import a CSV',
           mca: 'needs a CSV file (CLI only)',
-        }).filter(([name]) => activeField().sources.includes(name))),
+        }).filter(([name]) => activeField().sources.includes(name)).map(([name, on]) => [name, !maps && mapSources.includes(name) ? 'maps off' : on])),
         field: { companies: activeField().companies, work: activeField().work, products: activeField().scoring.productBonus },
         hunter: { enabled: Boolean(env.HUNTER_API_KEY), used: hunterUsed, limit: env.HUNTER_MONTHLY_LIMIT },
         ollama: { model: ollama.model, problem: ollama.problem },
@@ -352,14 +387,17 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       review,
       conversations,
       linkedin,
+      // Openings for you at the companies you watch, first seen this week.
+      openings: watchesOpenings() ? openings : null,
       scoreDistribution: scores,
       cities,
+      outside,
     };
   });
 
   // ─── Cities ───────────────────────────────────────────────────────────────
 
-  app.get('/api/cities', async () => cityStats());
+  app.get('/api/cities', async () => (await cityStats()).cities);
 
   app.post('/api/cities/lookup', async (request) => {
     const { query } = z.object({ query: z.string().trim().min(2) }).parse(request.body);
@@ -418,7 +456,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       prisma.company.count({ where }),
       prisma.company.findMany({
         where,
-        orderBy: COMPANY_ORDER[q.sort],
+        orderBy: companyOrder(q.sort),
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
         include: {
@@ -449,10 +487,11 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         leads: c.leads,
         listingEmails: c.discoveredEmails,
         hasLinkedin: c.linkedinUrl !== null || c.linkedinPeople !== null,
-        product: isProductCompany(c),
+        product: isProduct(c),
         yc: c.productCompany,
         productName: c.productName,
-        hiring: c.hiring,
+        hiring: isHiringNow(c),
+        ...typeView(c),
         jobsUrl: c.jobsUrl,
         appliedAt: c.appliedAt,
         pickedAt: c.pickedAt,
@@ -474,7 +513,9 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       city: company.city?.name ?? null,
       minScore: env.MIN_SCORE,
       linkedin: linkedinView(company, note),
-      product: isProductCompany(company),
+      product: isProduct(company),
+      hiring: isHiringNow(company),
+      ...typeView(company),
       // Products only count in fields that look for them (software).
       productField: activeField().scoring.productBonus,
       fitCheck: verdict && { ...verdict, label: kindLabel(verdict), work: activeField().work },
@@ -526,7 +567,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
     const today = q.view === 'today' ? await linkedinToday() : null;
     const and: Prisma.CompanyWhereInput[] = today ? [{ id: { in: today.items.map(({ id }) => id) } }] : [{ enrichedAt: { not: null }, fitScore: { gte: q.minFit } }];
     if (!today) {
-      if (q.city) and.push({ cityId: q.city });
+      if (q.city !== undefined) and.push(inCity(q.city));
       if (q.email === 'without') and.push({ leads: { none: {} } });
       if (q.email === 'with') and.push({ leads: { some: {} } });
       if (q.found) and.push({ OR: [{ linkedinUrl: { not: null } }, { linkedinPeople: { not: Prisma.DbNull } }] });
@@ -580,17 +621,24 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
   // ─── Review ───────────────────────────────────────────────────────────────
 
   app.get('/api/review/status', async (request) => {
-    const { city } = z.object({ city: z.coerce.number().int().positive().optional() }).parse(request.query);
-    const [counts, ollama, templateError] = await Promise.all([
+    const { city } = z.object({ city: cityFilter.optional() }).parse(request.query);
+    const [counts, ollama, templateError, who, activeCities] = await Promise.all([
       reviewCounts(city),
       ollamaStatus(),
       Promise.all(FIRST_EMAILS.map(loadTemplate)).then(
         () => null,
         (error: Error) => error.message,
       ),
+      whoToEmail(),
+      prisma.city.findMany({ where: { active: true }, select: { country: true } }),
     ]);
+    const { targeting } = activeField();
     return {
       products: activeField().scoring.productBonus,
+      // Fields that tell their companies apart: what you can filter by, and say about a company.
+      types: targeting !== null,
+      whoToEmail: who,
+      outside: targeting?.outsideCities ? homeCountry(activeCities) : null,
       counts,
       ollama,
       templateError,
@@ -623,7 +671,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       return {
         ...lead,
         greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK,
-        company: company && { ...companyFields, pitch: company.pitch ?? profile().ask, city: company.city?.name ?? null, product: isProductCompany(company) },
+        company: company && { ...companyFields, pitch: company.pitch ?? profile().ask, city: company.city?.name ?? null, product: isProduct(company), hiring: isHiringNow(company), ...typeView(company) },
         project: match && { name: match.project.name, because: match.sharedTech.length ? match.sharedTech : match.topics },
         // The email around the opening line, so the card reads like the email it edits.
         context: template ? lineContext(template, { lead, company }, projects) : null,
@@ -665,7 +713,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
 
   app.post('/api/leads/approve-all', async (request) => {
     const body = z
-      .object({ minScore: z.number().int(), city: z.number().int().positive().optional(), sendableOnly: z.boolean().default(false) })
+      .object({ minScore: z.number().int(), city: cityFilter.optional(), sendableOnly: z.boolean().default(false) })
       .parse(request.body);
     return { approved: await approveAll(body.minScore, body.city, body.sendableOnly) };
   });
@@ -785,11 +833,12 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
     const listFile = params.file ? join(importsDir, params.file) : undefined;
     if (listFile && !existsSync(listFile)) throw new UserError(`${params.file} isn't among the imported lists any more; import it again.`);
     const what = params.file ? `list ${params.file}${params.product ? ' (product companies)' : ''}` : (params.source ?? 'all sources');
-    const label = `Discover · ${params.city ?? 'all active cities'} · ${what}`;
+    const label = `Discover · ${params.city ?? 'all active cities'} · ${what}${params.maps ? ' and maps' : ''}`;
     return jobs.start('discover', label, async (ctx) => {
       const results: DiscoverResult[] = await discover({
         city: params.city,
         source: params.source,
+        maps: params.maps,
         listFile,
         listProduct: params.product,
         signal: ctx.signal,
@@ -815,7 +864,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         const next = [
           ...(results.some((r) => r.created > 0) ? [startScore({ city: params.city })] : []),
           // YC details merged into companies scored earlier: a recalculation gives them their product points.
-          ...(results.some((r) => r.source === 'yc' && r.merged > 0) ? [startRecalculate({ city: params.city })] : []),
+          // Where hiring and openings count too, the same goes for every source.
+          ...(results.some((r) => (r.source === 'yc' || activeField().targeting) && r.merged > 0) ? [startRecalculate({ city: params.city })] : []),
         ];
         if (next.length > 0) ctx.log(`Queued next: ${next.map((job) => job.label).join(', then ')}`);
       }
@@ -1023,6 +1073,27 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       { type: 'recalculate', ...params },
     );
 
+  const startOpenings = (params: JobBodyOf<'openings'>) =>
+    jobs.start(
+      'openings',
+      `Openings · ${params.newOnly ? 'companies you just added' : 'every company you watch'}`,
+      async (ctx) => {
+        const summary = await checkWatchlist({
+          newOnly: params.newOnly,
+          signal: ctx.signal,
+          onResult: ({ name, open, found, problem }, done, total) => {
+            ctx.progress(done, total);
+            if (problem) ctx.log(`${name}: ${problem}`, 'warn');
+            else if (found.length > 0) ctx.log(`${name}: ${found.length} new for you: ${found.join('; ')}`);
+            else ctx.log(open === null ? `${name}: no job board that can be read; its careers page is linked` : `${name}: ${open} open for you, none new`);
+          },
+        });
+        ctx.log(`${summary.checked} companies checked, ${summary.found} new openings for you.`);
+        return summary;
+      },
+      { type: 'openings', ...params },
+    );
+
   const startFromBody = (body: JobBody) => {
     switch (body.type) {
       case 'discover':
@@ -1043,8 +1114,12 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         return startSend(body);
       case 'inbox':
         return startInbox();
+      case 'openings':
+        return startOpenings(body);
     }
   };
+
+  registerTargeting(app, startOpenings);
 
   app.post('/api/jobs', async (request, reply) => {
     const body = jobBody.parse(request.body ?? {});

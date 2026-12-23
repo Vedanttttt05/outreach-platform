@@ -219,6 +219,60 @@ model Company {
   @@index([companyType])
 }
 
+/// A company whose openings are checked every day (the Openings page): a website or job board you pasted, or
+/// one of your field's big companies, which are never emailed (Field.targeting.bigCompanies).
+model Watch {
+  id         Int       @id @default(autoincrement())
+  name       String
+  /// The website, or the job board's page when that's what you pasted.
+  url        String    @unique
+  /// Its website's domain, when known: ties it to the company in your list.
+  domain     String?
+  careersUrl String?
+  /// Where its openings are read ("greenhouse", "lever", "lever-eu" or "ashby") and its name there. Null when it
+  /// uses another board: that one you look at yourself.
+  board      String?
+  handle     String?
+  /// From your field's list rather than added by you.
+  builtIn    Boolean   @default(false)
+  /// Taken off the list (only for built-in ones; the ones you added are deleted).
+  removedAt  DateTime?
+  checkedAt  DateTime?
+  /// What went wrong at the last check, in words.
+  problem    String?
+  addedAt    DateTime  @default(now())
+
+  openings Opening[]
+
+  @@unique([board, handle])
+  @@index([domain])
+}
+
+/// A job for you on a watched company's board.
+model Opening {
+  id          Int       @id @default(autoincrement())
+  watchId     Int
+  /// The job's id on the board.
+  key         String
+  title       String
+  /// Where to apply.
+  url         String
+  location    String?
+  /// In your country or open to anyone ("here"), "elsewhere", or "unknown" (utils/jobPlace.ts).
+  place       String
+  postedAt    DateTime?
+  firstSeenAt DateTime  @default(now())
+  /// When the board stopped listing it.
+  closedAt    DateTime?
+  appliedAt   DateTime?
+  /// "Not for me" on the Openings page.
+  hiddenAt    DateTime?
+
+  watch Watch @relation(fields: [watchId], references: [id], onDelete: Cascade)
+
+  @@unique([watchId, key])
+}
+
 model Lead {
   id               Int         @id @default(autoincrement())
   companyId        Int?

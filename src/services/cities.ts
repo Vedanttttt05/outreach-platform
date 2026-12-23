@@ -6,6 +6,11 @@ import { geocodeCity, type GeocodeResult } from './geocoder.js';
 /** How far around the center sources search (km). Wide on purpose: membership rules do the filtering. */
 export const DEFAULT_RADIUS_KM = 25;
 
+/** A city filter: a saved city's id, or the companies outside all of them. */
+export const OUTSIDE = 'outside';
+export type CityFilter = number | typeof OUTSIDE;
+export const inCity = (city: CityFilter | undefined): Prisma.CompanyWhereInput => (city === undefined ? {} : { cityId: city === OUTSIDE ? null : city });
+
 /**
  * The name a city is stored under: the first comma-separated part of the query, so
  * `city:add -- "Pune, India"` (disambiguation for the geocoder) is saved as "Pune".

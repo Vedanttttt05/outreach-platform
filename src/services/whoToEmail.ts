@@ -107,6 +107,24 @@ export async function typeHoldNow(leadId: number): Promise<TypeHold | null> {
   return lead && typeHold(lead, who);
 }
 
+/**
+ * What "product" does to the companies you've approved: how many get their email, and how many wait because of
+ * what they are. Shown next to the setting, before you choose it.
+ */
+export async function approvedByType(): Promise<Record<TypeHold | 'emailed', number>> {
+  const counts = { emailed: 0, large: 0, agency: 0, unclear: 0, not_fit: 0 };
+  if (!activeField().targeting) return counts;
+  const leads = await prisma.lead.findMany({ where: { status: 'READY' }, select: { id: true, companyId: true, ...TYPE_HOLD_SELECT } });
+  const holds = new Map<string, TypeHold | null>();
+  for (const lead of leads) {
+    const company = lead.companyId === null ? `contact ${lead.id}` : `company ${lead.companyId}`;
+    // One contact who can be written to is enough.
+    if (holds.get(company) !== null) holds.set(company, typeHold(lead, 'product'));
+  }
+  for (const hold of holds.values()) counts[hold ?? 'emailed']++;
+  return counts;
+}
+
 const notFound = (id: number) => () => {
   throw new UserError(`Company #${id} not found`);
 };

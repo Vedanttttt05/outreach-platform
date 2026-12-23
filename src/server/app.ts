@@ -4,6 +4,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { env } from '../config/env.js';
 import { sendWindow } from '../services/outreach.js';
 import { loadProfile } from '../services/profile.js';
+import { watchesOpenings } from '../services/watchlist.js';
 import { keepAwake } from '../utils/awake.js';
 import { errorMessage } from '../utils/errors.js';
 import { onShutdown } from '../utils/lifecycle.js';
@@ -41,7 +42,7 @@ export async function startApp(host: string, port: number): Promise<void> {
   // The page says so when the database can't be reached; jobs read the profile again before they start.
   await loadProfile().catch((error: unknown) => logger.warn({ reason: errorMessage(error) }, "Couldn't read your profile yet"));
   const jobs = new JobRunner(fileJobStore(UNFINISHED_JOBS_FILE), keepAwake, loadProfile);
-  const autopilot = new Autopilot({ jobs, store: fileAutopilotStore(AUTOPILOT_FILE), window: sendWindow, tasks: env.AUTOPILOT_TASKS });
+  const autopilot = new Autopilot({ jobs, store: fileAutopilotStore(AUTOPILOT_FILE), window: sendWindow, tasks: env.AUTOPILOT_TASKS, watchesOpenings });
   const app = await buildApp(jobs, autopilot);
 
   const stop = new AbortController();

@@ -9,6 +9,8 @@ export const jobBody = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('discover'),
     city,
+    /** Search the map sources too, or not, whatever the setting on the Setup page. */
+    maps: z.boolean().optional(),
     source: z.string().refine(isSourceName, `Source must be one of: ${SOURCE_NAMES.join(', ')}`).optional(),
     /** An imported list (with source "list"): its name in data/imports only, so no other path is ever read. */
     file: z.string().regex(/^[\w.-]{1,120}\.csv$/).optional(),
@@ -46,6 +48,8 @@ export const jobBody = z.discriminatedUnion('type', [
   /** Gets a company you added ready for Review (its site, contacts and opening line). */
   z.object({ type: z.literal('pick'), companyId: z.number().int().positive() }),
   z.object({ type: z.literal('fitcheck'), city, limit, force: z.boolean().optional() }),
+  /** Reads the job boards of the companies you watch; `newOnly`: only those never checked. */
+  z.object({ type: z.literal('openings'), newOnly: z.boolean().optional() }),
 ]);
 
 export type JobBody = z.infer<typeof jobBody>;

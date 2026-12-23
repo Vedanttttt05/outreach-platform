@@ -81,6 +81,7 @@ const WORK_EXAMPLES: readonly string[] = [
 
 /** Backend, full-stack and internship openings, for someone starting out. */
 const OPENINGS: OpeningRules = {
+  about: 'backend, full-stack and intern roles',
   roles: [term('Backend', /\bback[\s-]?end\b/i), term('Full stack', /\bfull[\s-]?stack\b/i)],
   plainTitle: /^\s*(?:(?:founding|junior|jr\.?|associate|graduate)\s+)?(?:(?:software|product|founding|web)\s+(?:development\s+)?(?:engineer|developer)|sde|swe|engineer|developer)\b/i,
   internship: /\bintern(?:s|ships?)?\b/i,
