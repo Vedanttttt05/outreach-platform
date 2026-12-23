@@ -32,6 +32,20 @@ export const api = {
     if (!response.ok) throw new Error(data.error || `Upload failed (${response.status})`);
     return data;
   },
+  /** Who to email and the map sources' switch, in fields that tell their companies apart ({ available: false } elsewhere). */
+  targeting: () => request('GET', '/api/targeting'),
+  /** { whoToEmail: 'everyone' | 'product', searchMaps }, either of them. */
+  setTargeting: (patch) => request('PATCH', '/api/targeting', patch),
+  /** Your word on what a company is: 'PRODUCT', 'AGENCY', or null to take it back. */
+  setCompanyType: (id, type) => request('PATCH', `/api/companies/${id}/type`, { type }),
+  /** Email it although "Who to email" leaves its type out. */
+  setEmailAnyway: (id, anyway) => request('PATCH', `/api/companies/${id}/email-anyway`, { anyway }),
+  openings: () => request('GET', '/api/openings'),
+  /** Websites or job board links, as pasted ({ added, known, unread, job }). */
+  watchCompanies: (text) => request('POST', '/api/openings/watch', { text }),
+  unwatchCompany: (id) => request('DELETE', `/api/openings/watch/${id}`),
+  /** 'applied', 'hidden', or null to take either back. */
+  markOpening: (id, mark) => request('PATCH', `/api/openings/${id}`, { mark }),
   overview: () => request('GET', '/api/overview'),
   navCounts: () => request('GET', '/api/nav'),
   cities: () => request('GET', '/api/cities'),

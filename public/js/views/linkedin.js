@@ -1,7 +1,7 @@
 import { startJob } from '../actions.js';
 import { api } from '../api.js';
 import { confidencePill, emptyState, fmt, html, icon, loading, pagerBar, progressBar, scoreBadge, toast, withBusy } from '../ui.js';
-import { showCompany } from './companies.js';
+import { outsideOption, showCompany } from './companies.js';
 
 const DEFAULTS = { view: 'today', q: '', city: '', minFit: '3', email: 'any', found: '', showContacted: '', page: '1' };
 
@@ -131,7 +131,7 @@ function card(c, minScore) {
 
 export async function render(root, params) {
   const filters = readFilters(params);
-  const cities = await api.cities();
+  const [cities, targeting] = await Promise.all([api.cities(), api.targeting()]);
   const option = (value, label, current) => html`<option value="${value}" ${String(current) === String(value) ? 'selected' : ''}>${label}</option>`;
 
   root.innerHTML = html`
@@ -152,7 +152,7 @@ export async function render(root, params) {
       <div class="li-today" id="li-today" hidden></div>
       <div class="toolbar filters" ${filters.view === 'today' ? 'hidden' : ''}>
         <input type="search" name="q" placeholder="Search company or domain" value="${filters.q}">
-        <select name="city" title="City">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
+        <select name="city" title="City">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}${outsideOption(targeting, filters.city)}</select>
         <label title="The score without the email rules: your kind of work on their site is 3, interns or freshers on the careers page 2, related work 1">Fit at least <input type="number" name="minFit" value="${filters.minFit}"></label>
         <select name="email" title="Email">
           ${option('any', 'With or without email', filters.email)}${option('without', 'No email found', filters.email)}${option('with', 'Has an email too', filters.email)}

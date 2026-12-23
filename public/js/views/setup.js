@@ -77,6 +77,30 @@ function settingsCard(s) {
   </section>`;
 }
 
+/** Who gets a first email, and whether maps are searched. Only for fields that tell their companies apart. */
+function targetingCard(t) {
+  if (!t.available) return '';
+  const { emailed, agency, unclear, not_fit: other, large } = t.approved;
+  const some = (n, one, many) => (n ? `${fmt.number(n)} ${n === 1 ? one : many}` : '');
+  const waiting = [some(agency, 'agency', 'agencies'), some(unclear, 'unclear one', 'unclear ones'), some(other, 'in another business', 'in other businesses')].filter(Boolean);
+  const total = emailed + agency + unclear + other + large;
+  const radio = (value, label) => html`<label><input type="radio" name="whoToEmail" value="${value}" ${t.whoToEmail === value ? 'checked' : ''}> ${label}</label>`;
+  return html`<section class="card pick-form settings" id="targeting">
+    <div class="card-head"><div><h2>Who to email</h2><p>Saved as you choose. It counts for auto-approve, the autopilot and every first email.</p></div></div>
+    <fieldset class="field"><legend class="field-label">First emails go to</legend>
+      <div class="choice">${radio('product', 'Product companies, and others that are hiring')}${radio('everyone', 'Every company that qualifies')}</div>
+      <small>With the first choice, agencies never get one, even while they’re hiring, and a company that isn’t clear waits in Review until you say what it is. Companies you add yourself, and follow-ups to anyone you already wrote to, go out either way.</small>
+      ${total
+        ? html`<small>Of the ${fmt.number(total)} companies you’ve approved, ${t.whoToEmail === 'product' ? '' : 'it would email '}${fmt.number(emailed)}${t.whoToEmail === 'product' ? ' are the kind you email' : ''}${waiting.length ? html` and ${waiting.join(', ')} ${t.whoToEmail === 'product' ? 'wait' : 'would wait'}` : ''}.</small>`
+        : ''}
+    </fieldset>
+    <div class="field"><span class="field-label">Map listings</span>
+      <div><label class="switch-row"><span class="switch"><input type="checkbox" name="searchMaps" ${t.searchMaps ? 'checked' : ''}><span></span></span>Search maps too</label></div>
+      <small>Most of what maps list are agencies. Off, new companies come from YC, Hacker News, Wikidata and lists you import. Companies already found stay either way, and the Cities page can still search maps for one city.</small>
+    </div>
+  </section>`;
+}
+
 const sampleRow = (sample = {}) => html`
   <div class="sample" data-sample>
     <div class="sample-head"><strong>Work sample</strong><button type="button" class="btn btn-sm btn-ghost btn-danger" data-action="remove-sample">${icon('x')}Remove</button></div>
@@ -149,7 +173,7 @@ function form({ profile, fields }) {
 }
 
 export async function render(root) {
-  const [data, first] = await Promise.all([api.profile(), api.settings()]);
+  const [data, first, targeting] = await Promise.all([api.profile(), api.settings(), api.targeting()]);
   const { profile, fields, templates } = data;
   /** Templates you changed, by name. */
   const edited = { ...profile.templates };
@@ -162,7 +186,7 @@ export async function render(root) {
     </div>
     <div id="setup-steps">${checklist(first)}</div>
     <div class="setup-grid">
-      <div><div id="setup-settings">${settingsCard(first)}</div>${form(data)}</div>
+      <div><div id="setup-settings">${settingsCard(first)}</div><div id="setup-targeting">${targetingCard(targeting)}</div>${form(data)}</div>
       <aside class="card setup-preview">
         <div class="card-head"><div><h2>Your first email</h2><p>With a made-up company.</p></div></div>
         <div id="setup-preview"></div>
@@ -295,6 +319,20 @@ export async function render(root) {
     withBusy(button, async () => {
       show(await api.setLive(live));
       toast(live ? 'Real sending is on' : 'Real sending is off', 'success');
+    });
+  });
+
+  const targetingEl = root.querySelector('#setup-targeting');
+  targetingEl.addEventListener('change', (event) => {
+    const { name, value: chosen, checked } = event.target;
+    withBusy(null, async () => {
+      const saved = await api.setTargeting(name === 'searchMaps' ? { searchMaps: checked } : { whoToEmail: chosen });
+      targetingEl.innerHTML = targetingCard(saved).toString();
+      const said = name === 'searchMaps' ? (checked ? 'Maps are searched from now on' : 'Maps aren’t searched any more') : chosen === 'product' ? 'First emails go to product companies, and others that are hiring' : 'First emails go to every company that qualifies';
+      toast(said, 'success');
+    }).then(async (done) => {
+      // It wasn't saved: show what is.
+      if (done === undefined) targetingEl.innerHTML = targetingCard(await api.targeting().catch(() => targeting)).toString();
     });
   });
 

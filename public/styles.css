@@ -1877,6 +1877,12 @@ a.company-name:hover {
   box-shadow: inset 0 0 0 1px var(--good-border);
 }
 
+.badge-plain {
+  background: var(--panel-3);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
 .badge-hiring::before {
   content: '';
   width: 5px;
@@ -3588,4 +3594,62 @@ details.explain p {
 label.btn:focus-within {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* ─── Openings ───────────────────────────────────────────────────────────── */
+
+.openings-page {
+  display: grid;
+  gap: 18px;
+}
+
+.openings-page > .page-header,
+.openings-page > .card {
+  margin: 0;
+}
+
+.openings-page textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.openings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.opening {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 0;
+}
+
+.opening + .opening {
+  border-top: 1px solid var(--border);
+}
+
+.opening .grow {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.opening-company {
+  margin: 14px 0 0;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+
+.toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.toggles label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }

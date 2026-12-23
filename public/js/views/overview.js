@@ -7,7 +7,7 @@ const SOURCES = [
   ['overpass', 'OpenStreetMap', 'Overpass API, no key needed'],
   ['yc', 'YC startups', 'Open yc-oss directory of product companies'],
   ['wikidata', 'Wikidata', 'Tech companies in the open knowledge base, no key needed'],
-  ['hn', 'HN “Who is hiring”', 'Companies hiring in your cities, from Hacker News'],
+  ['hn', 'HN “Who is hiring”', 'Companies hiring, from the monthly Hacker News threads'],
   ['geoapify', 'Geoapify', 'GEOAPIFY_API_KEY'],
   ['foursquare', 'Foursquare', 'FOURSQUARE_API_KEY (service key)'],
   ['github', 'GitHub', 'GITHUB_TOKEN: a free token with no permissions, from github.com/settings/personal-access-tokens'],
@@ -122,6 +122,9 @@ function today(data, pilot) {
           review.toReview ? html`<a class="btn btn-sm ${review.toReview ? 'btn-primary' : ''}" href="#/review">Review</a>` : '',
         )}
         ${sendItem}
+        ${data.openings
+          ? item('briefcase', 'tone-good', `${plural(data.openings, 'new opening', 'new openings')} for you`, 'At companies you watch and ones too big for a cold email. You apply on their site.', html`<a class="btn btn-sm" href="#/openings">See</a>`)
+          : ''}
         ${linkedin.left
           ? item('userPlus', '', `${plural(linkedin.left, 'company', 'companies')} to write to on LinkedIn today`, 'Email can’t reach them. Each has a note ready to copy.', html`<a class="btn btn-sm" href="#/linkedin">LinkedIn</a>`)
           : ''}
@@ -148,6 +151,7 @@ function today(data, pilot) {
 }
 
 function pipeline(data, sent) {
+  const mapsOff = Object.values(data.config.sources).includes('maps off');
   const { totals, review, config } = data;
   const pending = totals.companies - totals.enriched;
   const none = totals.activeCities === 0;
@@ -164,7 +168,7 @@ function pipeline(data, sent) {
     },
     {
       title: 'Discover companies',
-      desc: `Map and business listings${data.config.sources.yc ? ', YC startups, Wikidata and Hacker News hiring posts' : ''} in every active city; new companies are scored next. You can also import a list of companies (CSV).`,
+      desc: `${mapsOff ? 'YC startups, Hacker News hiring posts and Wikidata' : `Map and business listings${data.config.sources.yc ? ', YC startups, Wikidata and Hacker News hiring posts' : ''}`} in every active city${data.outside?.country ? `, plus companies hiring remotely in ${data.outside.country}` : ''}; new companies are scored next. You can also import a list of companies (CSV).`,
       done: totals.companies > 0,
       actions: html`
         <button class="btn btn-sm" data-action="import-list" ${none ? 'disabled' : ''} title="A CSV with company name, website and city columns: the DPIIT (Startup India) list from dataful.in, an accelerator's portfolio...">${icon('plus')}Import a list</button>
@@ -283,6 +287,7 @@ function sourcesCard(config) {
           const on = config.sources[key];
           if (on === true) return row('on', name, hint.includes('_') ? 'Key set' : hint, 'On');
           if (key === 'list') return row('on', name, hint, 'Import');
+          if (on === 'maps off') return row('', name, 'Maps aren’t searched: switch them on on the Setup page', 'Off');
           if (typeof on === 'string') return row('', name, hint, 'CLI only');
           return row('', name, `Needs ${hint}`, 'Off');
         })}
@@ -297,7 +302,7 @@ function sourcesCard(config) {
     </div>`;
 }
 
-const JOB_ICONS = { discover: 'globe', enrich: 'target', fitcheck: 'sparkles', personalize: 'pencil', recalculate: 'refresh', send: 'send', inbox: 'inbox' };
+const JOB_ICONS = { discover: 'globe', enrich: 'target', fitcheck: 'sparkles', personalize: 'pencil', recalculate: 'refresh', send: 'send', inbox: 'inbox', openings: 'briefcase' };
 
 function recentJobs(jobs) {
   const items = [...jobs.running, ...jobs.queued, ...jobs.history].slice(0, 4);
@@ -317,7 +322,19 @@ function recentJobs(jobs) {
     </div>`;
 }
 
-function citiesCard(cities) {
+/** Companies outside your cities: "Remote / India". */
+function outsideRow({ country, companies, enriched, qualified, leads }) {
+  return html`<tr>
+    <td><a class="company-name" href="#/companies?city=outside">Remote${country ? ` / ${country}` : ''}</a><div class="sub-line">outside your cities, and ones you added</div></td>
+    <td class="num">${fmt.number(companies)}</td>
+    <td class="num"><div class="cell-progress">${fmt.number(enriched)}${progressBar(enriched, companies, enriched >= companies ? 'good' : '')}</div></td>
+    <td class="num"><strong>${fmt.number(qualified)}</strong></td>
+    <td class="num">${fmt.number(leads)}</td>
+    <td class="muted" colspan="2">searched with all your cities</td>
+  </tr>`;
+}
+
+function citiesCard(cities, outside) {
   return html`
     <div class="card flush">
       <div class="card-head"><div><h2>Cities</h2></div><a class="btn btn-sm btn-ghost" href="#/cities">Manage cities ${icon('arrowRight')}</a></div>
@@ -341,6 +358,7 @@ function citiesCard(cities) {
                     </div></td>
                   </tr>`,
                 )}
+            ${outside && cities.length > 0 ? outsideRow(outside) : ''}
           </tbody>
         </table>
       </div>
@@ -377,7 +395,7 @@ export async function render(root) {
       </div>
     </div>
 
-    ${citiesCard(data.cities)}
+    ${citiesCard(data.cities, data.outside)}
     ${sourcesCard(data.config)}`.toString();
 
   const fileInput = root.querySelector('input[name="list-file"]');

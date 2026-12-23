@@ -4,12 +4,13 @@ import * as cities from './views/cities.js';
 import * as companies from './views/companies.js';
 import * as jobs from './views/jobs.js';
 import * as linkedin from './views/linkedin.js';
+import * as openings from './views/openings.js';
 import * as outreach from './views/outreach.js';
 import * as overview from './views/overview.js';
 import * as review from './views/review.js';
 import * as setup from './views/setup.js';
 
-const VIEWS = { '': overview, cities, companies, review, linkedin, outreach, jobs, setup };
+const VIEWS = { '': overview, cities, companies, openings, review, linkedin, outreach, jobs, setup };
 const root = document.getElementById('view');
 let currentView = overview;
 
@@ -57,6 +58,9 @@ async function refreshNavCounts() {
     const counts = await api.navCounts();
     setCount('review', counts.review);
     setCount('replied', counts.replied);
+    setCount('openings', counts.openings);
+    // Null: your field doesn't look for openings.
+    document.querySelector('[data-nav="openings"]').hidden = counts.openings === null || counts.openings === undefined;
   } catch {
     // The poll below reports an unreachable server.
   }

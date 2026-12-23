@@ -1,7 +1,7 @@
 import { findContacts, startedJob, writeLines } from '../actions.js';
 import { api } from '../api.js';
 import { closeDrawer, confidencePill, drawerClose, emptyState, fmt, html, icon, loading, openDrawer, pagerBar, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
-import { appliedControl, companyBadges, showCompany, toggleApplied } from './companies.js';
+import { appliedControl, companyBadges, outsideOption, sayType, showCompany, toggleApplied } from './companies.js';
 
 const DEFAULTS = { view: 'review', city: '', minScore: '', q: '', lineSource: '', kind: 'all', send: 'any', page: '1' };
 const TABS = [
@@ -38,7 +38,29 @@ const HOLDS = {
   unconfirmed: ['Won’t be sent for now: their mail server doesn’t confirm this mailbox, and unconfirmed ones often bounce.', true],
   unchecked: ['This mailbox hasn’t been checked yet. The autopilot checks new contacts every day.', true],
 };
+/** Held for what the company is ("Who to email" on the Setup page), and the answers that let it go. */
+const TYPE_HOLDS = {
+  large: ['Too big to answer a cold email, so it never gets one. Apply on its site instead.', []],
+  agency: ['It builds software for clients, and you email product companies only.', ['product', 'anyway']],
+  unclear: ['Is this a product company? Its site doesn’t make that clear, so it waits for you.', ['product', 'agency', 'anyway']],
+  not_fit: ['It’s in another line of business and isn’t hiring, so it gets no email.', ['product', 'anyway']],
+};
+const TYPE_ANSWERS = {
+  product: (c) => html`<button class="btn btn-sm" data-action="type" data-type="PRODUCT" data-company="${c.id}">Product company</button>`,
+  agency: (c) => html`<button class="btn btn-sm" data-action="type" data-type="AGENCY" data-company="${c.id}">Agency</button>`,
+  anyway: (c) => html`<button class="btn btn-sm btn-ghost" data-action="email-anyway" data-value="true" data-company="${c.id}" title="This company only: it gets its email once approved, whatever it is">Email anyway</button>`,
+};
+const typeHoldNote = ([text, answers], c) =>
+  html`<div class="hold">${icon('building')}<span>${text}</span>${answers.length ? html`<span class="actions">${answers.map((answer) => TYPE_ANSWERS[answer](c))}</span>` : ''}</div>`;
+
+/** What you said about the company, with the way back. */
+function yourAnswer(c) {
+  const undo = (action, title) => html`<button class="btn btn-sm btn-ghost" data-action="${action}" data-company="${c.id}" data-type="" data-value="false" title="${title}">Undo</button>`;
+  return html`${c.typeByYou && c.type !== 'LARGE' ? html`<span class="fact">${icon('check')}You said it’s ${c.typeByYou === 'PRODUCT' ? 'a product company' : 'an agency'}${undo('type', 'Its site decides again')}</span>` : ''}${c.emailAnyway ? html`<span class="fact">${icon('mail')}You chose to email it anyway${undo('email-anyway', 'It waits like the others of its kind')}</span>` : ''}`;
+}
+
 const holdNote = (lead, c) => {
+  if (TYPE_HOLDS[lead.hold] && c.id) return typeHoldNote(TYPE_HOLDS[lead.hold], c);
   const hold = HOLDS[lead.hold];
   if (!hold || !c.id) return '';
   // A server that accepts any address can't confirm anyone else there either.
@@ -135,19 +157,20 @@ function tabs(status, filters) {
 }
 
 function filterBar(cities, filters, minScore, status) {
+  const { types } = status;
   const option = (value, label, current) => html`<option value="${value}" ${String(current) === String(value) ? 'selected' : ''}>${label}</option>`;
   return html`
     <div class="toolbar">
       <input type="search" name="q" placeholder="Search company, domain or email" value="${filters.q}">
-      <select name="city" title="City">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
+      <select name="city" title="City">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}${outsideOption(status, filters.city)}</select>
       <input type="number" name="minScore" placeholder="Min score (${minScore})" value="${filters.minScore}" style="width:140px">
       <select name="kind" title="Kind of company">
-        ${option('all', 'All companies', filters.kind)}${status.products ? option('product', 'Product companies', filters.kind) : ''}${option('hiring', 'Hiring now', filters.kind)}${option('picked', 'Added by you', filters.kind)}
+        ${option('all', 'All companies', filters.kind)}${status.products ? option('product', 'Product companies', filters.kind) : ''}${types ? html`${option('unclear', 'Unclear: you decide', filters.kind)}${option('agency', 'Agencies', filters.kind)}` : ''}${option('hiring', 'Hiring now', filters.kind)}${option('picked', 'Added by you', filters.kind)}
       </select>
       ${filters.view === 'rejected'
         ? ''
         : html`<select name="send" title="Whether the email goes out once approved">
-            ${option('any', 'Any mailbox', filters.send)}${option('now', 'Can be emailed now', filters.send)}${option('held', 'Can’t be emailed yet', filters.send)}
+            ${option('any', types ? 'Emailed or on hold' : 'Any mailbox', filters.send)}${option('now', 'Can be emailed now', filters.send)}${option('held', 'Can’t be emailed yet', filters.send)}
           </select>`}
       <select name="lineSource" title="Who wrote the opening line">
         ${option('', 'Any opening line', filters.lineSource)}${option('OLLAMA', 'Written by Ollama', filters.lineSource)}
@@ -208,6 +231,8 @@ function leadCard(lead, view, minScore) {
       ${c.id || keywords.length || lead.project || c.productName
         ? html`<div class="lead-facts">
             ${c.id ? pitchControl(c) : ''}
+            ${yourAnswer(c)}
+            ${c.openings?.length ? html`<span class="fact" title="${c.openings.map((o) => o.title).join(', ')}">${icon('target')}Hiring <strong>${c.openings[0].title}</strong>${c.openings.length > 1 ? ` and ${c.openings.length - 1} more` : ''}</span>` : ''}
             ${c.productName ? html`<span class="fact" title="Its own product, named by the AI check and backed up by its site">${icon('box')}Sells <strong>${c.productName}</strong></span>` : ''}
             ${lead.project
               ? html`<span class="fact" title="Picked from your work samples (Setup page) by the tools and topics on their site">${icon('folder')}Mentions <strong>${lead.project.name}</strong>${lead.project.because.length ? ` (matches ${lead.project.because.join(', ')})` : ''}</span>`
@@ -590,6 +615,16 @@ export async function render(root, params) {
     }
     withBusy(target, async () => {
       if (action === 'applied') await toggleApplied(target);
+      if (action === 'type' || action === 'email-anyway') {
+        await saveEdits(card);
+        if (action === 'type') await sayType(target.dataset.company, target.dataset.type || null);
+        else {
+          const anyway = target.dataset.value === 'true';
+          await api.setEmailAnyway(target.dataset.company, anyway);
+          toast(anyway ? 'It gets its email once approved' : 'It waits again', 'success');
+        }
+        await Promise.all([load(), refreshCounts()]);
+      }
       if (action === 'find-one') await findContacts({ companyId: Number(target.dataset.company) });
       if (action === 'people') await findContacts({ city: cityName() });
       if (action === 'write') await writeLines({ city: cityName() });
@@ -597,7 +632,7 @@ export async function render(root, params) {
       if (action === 'approve-all') {
         const min = Number(page.querySelector('input[name="bulkMin"]').value);
         if (!Number.isInteger(min)) throw new Error('Enter a whole-number score');
-        const { approved } = await api.approveAll(min, filters.city ? Number(filters.city) : undefined, page.querySelector('input[name="bulkSendable"]').checked);
+        const { approved } = await api.approveAll(min, filters.city === 'outside' ? 'outside' : filters.city ? Number(filters.city) : undefined, page.querySelector('input[name="bulkSendable"]').checked);
         toast(`Approved ${fmt.number(approved)} contacts at companies scoring ${min}+`, 'success');
         await Promise.all([load(), refreshCounts()]);
       }

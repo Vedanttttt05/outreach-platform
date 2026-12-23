@@ -24,6 +24,9 @@ function summary(job) {
   if (typeof r.qualifiedAfter === 'number') {
     return `${fmt.number(r.changed)} of ${fmt.number(r.checked)} changed; ${fmt.number(r.qualifiedAfter)} qualify (was ${fmt.number(r.qualifiedBefore)})`;
   }
+  if (typeof r.found === 'number' && typeof r.checked === 'number') {
+    return `${fmt.number(r.checked)} companies checked, ${fmt.number(r.found)} new openings for you`;
+  }
   if (typeof r.notFitting === 'number') {
     return `${fmt.number(r.checked)} checked: ${fmt.number(r.fitting)} in your field` +
       (r.products ? ` (${fmt.number(r.products)} with their own product)` : '') +
@@ -46,8 +49,9 @@ const LANE_LABEL = {
   inbox: 'mail',
   recalculate: 'web + AI',
   contacts: 'web',
+  openings: 'job boards',
 };
-const JOB_ICONS = { discover: 'globe', enrich: 'target', fitcheck: 'sparkles', personalize: 'pencil', recalculate: 'refresh', send: 'send', inbox: 'inbox', contacts: 'search' };
+const JOB_ICONS = { discover: 'globe', enrich: 'target', fitcheck: 'sparkles', personalize: 'pencil', recalculate: 'refresh', send: 'send', inbox: 'inbox', contacts: 'search', openings: 'briefcase' };
 
 const jobIcon = (job) => html`<span class="job-icon">${icon(JOB_ICONS[job.type] ?? 'activity')}</span>`;
 const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });

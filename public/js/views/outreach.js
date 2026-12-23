@@ -49,10 +49,11 @@ function banners(status, pilot) {
 
 /** Why approved contacts wait: a conversation with their company, or a mailbox nobody confirmed. */
 function waitingTitle(status) {
-  const busy = status.waiting - status.unconfirmed;
+  const busy = status.waiting - status.unconfirmed - status.wrongType;
   return [
     busy > 0 ? `${busy} because their company already has a conversation going` : '',
     status.unconfirmed ? `${status.unconfirmed} because their mail server didn’t confirm the mailbox (only confirmed ones get a first email)` : '',
+    status.wrongType ? `${status.wrongType} because of what they are: agencies, unclear or too big (“Who to email” on the Setup page)` : '',
   ].filter(Boolean).join('; ');
 }
 

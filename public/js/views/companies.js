@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import { closeDrawer, confidencePill, drawerClose, emptyState, fmt, html, icon, loading, openDrawer, pagerBar, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
 import { bindLinkedinBlocks, linkedinBlock } from './linkedin.js';
 
+/** Where the field has company types (software), the list comes in the order emails go out; see render. */
 const DEFAULTS = { q: '', city: '', source: '', status: 'all', kind: 'all', minScore: '', hasEmail: '', sort: 'score', page: '1' };
 const SOURCES = ['OVERTURE', 'OVERPASS', 'YC', 'WIKIDATA', 'HN', 'FOURSQUARE', 'GEOAPIFY', 'GITHUB', 'MCA', 'CSV', 'MANUAL'];
 const COLUMNS = 6;
@@ -29,13 +30,27 @@ function contactsCell(c) {
   return html`<span class="muted small">—</span>`;
 }
 
-/** YC startup or own product, hiring now, applied, LinkedIn found: small badges after the name. */
+/** The types worth a badge besides "Product"; most companies are unclear, so that one only shows where it matters. */
+const TYPE_BADGES = {
+  AGENCY: html`<span class="badge badge-plain" title="Builds software for clients">Agency</span>`,
+  LARGE: html`<span class="badge badge-plain" title="Too big for a cold email: apply on its site">Big company</span>`,
+};
+
+function hiringBadge(c) {
+  const openings = c.openings ?? [];
+  if (openings.length === 0) return c.hiring ? html`<span class="badge badge-hiring" title="Hiring now">Hiring</span>` : '';
+  return html`<span class="badge badge-hiring" title="Open for you: ${openings.map((o) => o.title).join(', ')}">${openings.length === 1 ? 'Opening' : `${openings.length} openings`}</span>`;
+}
+
+/** YC startup or own product, agency, hiring now, applied, LinkedIn found: small badges after the name. */
 export function companyBadges(c) {
   const yc = Boolean(c.yc ?? c.productCompany);
   // A product the AI check names and the site backs up (pricing, sign-up...); YC startups get their own badge.
-  const product = !yc && Boolean(c.productName);
-  if (!yc && !product && !c.hiring && !c.appliedAt && !c.hasLinkedin && !c.pickedAt) return '';
-  return html`<span class="badges">${c.pickedAt ? html`<span class="badge badge-picked" title="You added it yourself ${fmt.ago(c.pickedAt)}: it's queued whatever its score">Yours</span>` : ''}${yc ? html`<span class="badge badge-yc" title="A Y Combinator startup: builds its own product">YC</span>` : ''}${product ? html`<span class="badge badge-product" title="${c.productName ? `Sells its own product: ${c.productName}` : 'Builds its own product'}">Product</span>` : ''}${c.hiring ? html`<span class="badge badge-hiring" title="Hiring now">Hiring</span>` : ''}${c.appliedAt ? html`<span class="badge badge-applied" title="You applied ${fmt.ago(c.appliedAt)}">Applied</span>` : ''}${c.hasLinkedin ? html`<span class="li-mark" title="Its website links its LinkedIn page or people">in</span>` : ''}</span>`;
+  const product = !yc && (c.type ? c.type === 'PRODUCT' : Boolean(c.productName));
+  const type = TYPE_BADGES[c.type] ?? '';
+  const hiring = hiringBadge(c);
+  if (!yc && !product && !type && !hiring && !c.appliedAt && !c.hasLinkedin && !c.pickedAt) return '';
+  return html`<span class="badges">${c.pickedAt ? html`<span class="badge badge-picked" title="You added it yourself ${fmt.ago(c.pickedAt)}: it's queued whatever its score">Yours</span>` : ''}${yc ? html`<span class="badge badge-yc" title="A Y Combinator startup: builds its own product">YC</span>` : ''}${product ? html`<span class="badge badge-product" title="${c.productName ? `Sells its own product: ${c.productName}` : 'Builds its own product'}">Product</span>` : ''}${type}${hiring}${c.appliedAt ? html`<span class="badge badge-applied" title="You applied ${fmt.ago(c.appliedAt)}">Applied</span>` : ''}${c.hasLinkedin ? html`<span class="li-mark" title="Its website links its LinkedIn page or people">in</span>` : ''}</span>`;
 }
 
 /** "Mark applied" next to an Apply link, or when you applied with an undo. */
@@ -52,6 +67,10 @@ export async function toggleApplied(button) {
   holder.outerHTML = appliedControl({ id: Number(button.dataset.company), appliedAt }).toString();
   toast(appliedAt ? 'Marked as applied' : 'Applied mark removed', 'success');
 }
+
+/** Companies outside your cities ("Remote / India"), in fields that look for them; `outside` is your country. */
+export const outsideOption = ({ outside }, current) =>
+  outside ? html`<option value="outside" ${current === 'outside' ? 'selected' : ''} title="Outside your cities, and ones you added without a city">Remote / ${outside}</option>` : '';
 
 function rows(data) {
   if (data.items.length === 0) {
@@ -81,6 +100,45 @@ function fitNote(c) {
     ${verdict
       ? html`<p class="note">AI check by ${verdict.model} (${fmt.ago(verdict.checkedAt)}): ${verdict.label}${verdict.relevantWork ? `, with ${verdict.work}` : ''}. ${verdict.reason}</p>`
       : ''}`;
+}
+
+const TYPE_LABELS = {
+  PRODUCT: 'It sells its own product.',
+  AGENCY: 'It builds software for clients.',
+  OTHER: 'It’s in another line of business.',
+  LARGE: 'It’s too big to answer a cold email, so it never gets one. Apply on its site instead.',
+};
+
+/** What it is, with your say: a wrong guess is put right here, and counts at once. Null in fields without types. */
+function typeSection(c) {
+  if (!c.type) return '';
+  const say = (type, label) => html`<button class="btn btn-sm" data-action="type" data-type="${type}">${label}</button>`;
+  const label = TYPE_LABELS[c.type] ?? (c.productSignals ? 'Its site doesn’t say clearly whether it sells its own product or works for clients.' : 'Not clear yet: its site hasn’t been read for this.');
+  const yours = c.typeByYou && c.type !== 'LARGE';
+  return html`<section class="section">
+    <h3 class="section-title">What it is</h3>
+    <p>${label}${yours ? html` <span class="muted">You said so.</span>` : ''}${c.emailAnyway ? html` <span class="muted">You chose to email it anyway.</span>` : ''}</p>
+    ${c.type === 'LARGE'
+      ? ''
+      : html`<div class="actions">
+          ${c.type === 'PRODUCT' ? '' : say('PRODUCT', 'It’s a product company')}${c.type === 'AGENCY' ? '' : say('AGENCY', 'It’s an agency')}
+          ${yours ? html`<button class="btn btn-sm btn-ghost" data-action="type" data-type="">Undo my answer</button>` : ''}
+          ${c.emailAnyway ? html`<button class="btn btn-sm btn-ghost" data-action="email-anyway" data-value="false">Don’t email it anyway</button>` : ''}
+        </div>`}
+  </section>`;
+}
+
+/** The jobs there for you, each with its own link when the source gave one. */
+function openingsSection(c) {
+  if (!c.openings?.length) return '';
+  return html`<section class="section">
+    <h3 class="section-title">Openings for you</h3>
+    <ul class="openings">${c.openings.map((o) => {
+      const url = o.url ?? c.jobsUrl;
+      return html`<li class="opening"><div class="grow"><strong>${o.title}</strong>${o.location ? html`<div class="sub-line">${o.location}</div>` : ''}</div>
+        ${url ? html`<a class="btn btn-sm" href="${url}" target="_blank" rel="noopener">${icon('briefcase')}Apply</a>` : ''}</li>`;
+    })}</ul>
+  </section>`;
 }
 
 /** What the site shows of a product or of an agency, and the product the AI check named. */
@@ -139,6 +197,9 @@ function detail(c) {
     </div>
     ${c.enrichError ? html`<div class="banner banner-warn">${icon('alert')}<div>${c.enrichError}</div></div>` : ''}
 
+    ${openingsSection(c)}
+    ${typeSection(c)}
+
     <section class="section">
       <h3 class="section-title">Why this score</h3>
       ${breakdownList(c)}
@@ -189,33 +250,55 @@ export async function showCompany(id) {
     if (button.dataset.action === 'close') closeDrawer();
     if (button.dataset.action === 'rescore') withBusy(button, () => rescoreCompany(Number(button.dataset.id)));
     if (button.dataset.action === 'applied') withBusy(button, () => toggleApplied(button));
+    if (button.dataset.action === 'type') {
+      withBusy(button, async () => {
+        await sayType(id, button.dataset.type || null);
+        await showCompany(id);
+      });
+    }
+    if (button.dataset.action === 'email-anyway') {
+      withBusy(button, async () => {
+        await api.setEmailAnyway(id, button.dataset.value === 'true');
+        window.dispatchEvent(new CustomEvent('leads:changed'));
+        await showCompany(id);
+      });
+    }
   };
 }
 
+/** Your word on what a company is (null takes it back): its score and its place in the order follow at once. */
+export async function sayType(id, type) {
+  await api.setCompanyType(id, type);
+  toast({ PRODUCT: 'Noted: a product company', AGENCY: 'Noted: an agency' }[type] ?? 'Taken back: its site decides again', 'success');
+  window.dispatchEvent(new CustomEvent('leads:changed'));
+}
+
 export async function render(root, params) {
+  const [cities, targeting] = await Promise.all([api.cities(), api.targeting()]);
+  const types = targeting.available;
+  DEFAULTS.sort = types ? 'best' : 'score';
   const filters = readFilters(params);
-  const cities = await api.cities();
 
   const option = (value, label, current) => html`<option value="${value}" ${String(current) === String(value) ? 'selected' : ''}>${label}</option>`;
   root.innerHTML = html`
     <div class="page-header">
       <div>
         <h1>Companies</h1>
-        <p>Highest score first. Click a company to see why it scored that way and who to contact.</p>
+        <p>${types ? 'In the order they’d be emailed: yours, then product companies, then by score.' : 'Highest score first.'} Click a company to see why it scored that way and who to contact.</p>
       </div>
     </div>
     <div class="toolbar filters">
       <input type="search" name="q" placeholder="Search name, domain, locality or tech" value="${filters.q}">
-      <select name="city" title="City">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
+      <select name="city" title="City">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}${outsideOption(targeting, filters.city)}</select>
       <select name="status" title="Status">
         ${option('all', 'Any status', filters.status)}${option('qualified', 'Qualified', filters.status)}${option('scored', 'Scored', filters.status)}
         ${option('below', 'Below min score', filters.status)}${option('pending', 'Not scored yet', filters.status)}
       </select>
-      <select name="kind" title="Kind of company">${option('all', 'All kinds', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}${option('applied', 'Applied', filters.kind)}${option('picked', 'Added by you', filters.kind)}</select>
+      <select name="kind" title="Kind of company">${option('all', 'All kinds', filters.kind)}${option('product', 'Product companies', filters.kind)}${types ? html`${option('agency', 'Agencies', filters.kind)}${option('unclear', 'Unclear', filters.kind)}` : ''}${option('hiring', 'Hiring now', filters.kind)}${types ? option('openings', 'With an opening for you', filters.kind) : ''}${option('applied', 'Applied', filters.kind)}${option('picked', 'Added by you', filters.kind)}</select>
       <select name="source" title="Found via">${option('', 'All sources', filters.source)}${SOURCES.map((s) => option(s, s.toLowerCase(), filters.source))}</select>
       <input type="number" name="minScore" placeholder="Min score" value="${filters.minScore}" style="width:104px">
       <label><input type="checkbox" name="hasEmail" ${filters.hasEmail === 'true' ? 'checked' : ''}> Has email</label>
-      <select name="sort" title="Sort">${option('score', 'Sort: score', filters.sort)}${option('name', 'Sort: name', filters.sort)}${option('newest', 'Sort: newest', filters.sort)}</select>
+      <select name="sort" title="Sort">${types ? option('best', 'Sort: best first', filters.sort) : ''}${option('score', 'Sort: score', filters.sort)}${option('name', 'Sort: name', filters.sort)}${option('newest', 'Sort: newest', filters.sort)}</select>
     </div>
     <div class="card flush">
       <div class="table-wrap">

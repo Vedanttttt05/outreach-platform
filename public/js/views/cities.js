@@ -1,8 +1,9 @@
-import { discoverCity, scoreCity } from '../actions.js';
+import { discoverCity, scoreCity, searchMapsIn } from '../actions.js';
 import { api } from '../api.js';
 import { emptyState, fmt, html, icon, loading, progressBar, toast, withBusy } from '../ui.js';
 
-function cityRows(cities) {
+/** `maps`: maps are off for the usual search, so each city has its own button for them. */
+function cityRows(cities, maps) {
   if (cities.length === 0) {
     return html`<tr><td colspan="8">${emptyState('mapPin', 'No cities yet', 'Add one above. Try “Bengaluru”, “Pune” or “Delhi”.')}</td></tr>`;
   }
@@ -17,6 +18,7 @@ function cityRows(cities) {
       <td class="muted">${fmt.ago(c.lastDiscoveredAt)}</td>
       <td class="actions-cell"><div class="actions">
         <button class="btn btn-sm" data-action="discover" data-city="${c.name}" ${c.active ? '' : 'disabled'}>Discover</button>
+        ${maps ? html`<button class="btn btn-sm btn-ghost" data-action="maps" data-city="${c.name}" ${c.active ? '' : 'disabled'} title="Searches the map listings here too, this once: many more companies, most of them agencies">With maps</button>` : ''}
         <button class="btn btn-sm" data-action="score" data-city="${c.name}" ${c.companies - c.enriched > 0 ? '' : 'disabled'}>Score</button>
         ${c.companies === 0 ? html`<button class="btn btn-sm btn-ghost btn-danger" data-action="remove" data-id="${c.id}" data-name="${c.name}">Remove</button>` : ''}
       </div></td>
@@ -25,11 +27,13 @@ function cityRows(cities) {
 }
 
 export async function render(root) {
+  const targeting = await api.targeting();
+  const mapsOff = targeting.available && !targeting.searchMaps;
   root.innerHTML = html`
     <div class="page-header">
       <div>
         <h1>Cities</h1>
-        <p>Discovery searches around each active city. Satellite towns count as part of their city (Pimpri-Chinchwad for Pune, Secunderabad for Hyderabad...).</p>
+        <p>Discovery searches around each active city. Satellite towns count as part of their city (Pimpri-Chinchwad for Pune, Secunderabad for Hyderabad...).${mapsOff ? ' Maps aren’t searched, since most of what they list are agencies. For a new city, “With maps” searches them once.' : ''}</p>
       </div>
     </div>
 
@@ -53,7 +57,7 @@ export async function render(root) {
 
   const rows = root.querySelector('#city-rows');
   const refresh = async () => {
-    rows.innerHTML = html`${cityRows(await api.cities())}`.toString();
+    rows.innerHTML = html`${cityRows(await api.cities(), mapsOff)}`.toString();
   };
   await refresh();
 
@@ -88,12 +92,13 @@ export async function render(root) {
       if (action === 'cancel-add') result.innerHTML = '';
       if (action === 'confirm-add') {
         const created = await api.addCity(query);
-        toast(`Added ${created.name}. Next: Discover.`, 'success');
+        toast(mapsOff ? `Added ${created.name}. Next: Discover, or “With maps” for a fuller first look.` : `Added ${created.name}. Next: Discover.`, 'success');
         result.innerHTML = '';
         root.querySelector('#city-query').value = '';
         await refresh();
       }
       if (action === 'discover') await discoverCity(city);
+      if (action === 'maps') await searchMapsIn(city);
       if (action === 'score') await scoreCity(city);
       if (action === 'remove' && confirm(`Remove ${name}?`)) {
         await api.deleteCity(id);

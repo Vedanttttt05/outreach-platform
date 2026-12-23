@@ -24,6 +24,8 @@ function announceJob(job) {
 }
 
 export const discoverCity = (city) => startJob({ type: 'discover', city });
+/** The usual search plus the map listings, this once. */
+export const searchMapsIn = (city) => startJob({ type: 'discover', city, maps: true });
 export const scoreCity = (city, limit) => startJob({ type: 'enrich', city, limit });
 export const rescoreCompany = (companyId) => startJob({ type: 'enrich', companyId, force: true });
 export const writeLines = (options = {}) => startJob({ type: 'personalize', ...options });
