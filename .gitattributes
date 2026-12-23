@@ -1,2 +1,5 @@
 * text=auto eol=lf
 *.pdf binary
+
+# Left out of diffs and language statistics.
+package-lock.json linguist-generated=true
