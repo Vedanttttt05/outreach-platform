@@ -33,6 +33,22 @@ describe('JobRunner', () => {
     expect(runner.list().history.map((job) => [job.label, job.status])).toEqual([['Score · Pune', 'done']]);
   });
 
+  it('keeps the PC awake from the first job starting until the last one ends', async () => {
+    const calls: boolean[] = [];
+    const runner = new JobRunner(null, (on) => calls.push(on));
+    const score = gate();
+    const check = gate();
+    runner.start('enrich', 'Score · Pune', score.run);
+    runner.start('fitcheck', 'AI check · Pune', check.run);
+    expect(calls).toEqual([true]);
+    score.finish();
+    await tick();
+    expect(calls).toEqual([true]);
+    check.finish();
+    await tick();
+    expect(calls).toEqual([true, false]);
+  });
+
   it('lets no job pass an earlier one in its lane, and runs recalculation alone', async () => {
     const runner = new JobRunner();
     const score = gate();

@@ -124,7 +124,13 @@ export class JobRunner {
   private interrupted: JobSpec[];
   private stopping = false;
 
-  constructor(private readonly store: JobStore | null = null) {
+  private awake = false;
+
+  constructor(
+    private readonly store: JobStore | null = null,
+    /** Told true when the first job starts and false when the last one ends (to keep the PC from sleeping). */
+    private readonly keepAwake: ((on: boolean) => void) | null = null,
+  ) {
     this.interrupted = store?.load() ?? [];
   }
 
@@ -194,6 +200,7 @@ export class JobRunner {
 
     log.info(`Job started: ${job.label}`);
     ctx.log(`Started: ${job.label}`);
+    this.syncAwake();
     void entry
       .run(ctx)
       .then((result) => {
@@ -211,9 +218,17 @@ export class JobRunner {
         job.finishedAt = now();
         this.running.splice(this.running.indexOf(entry), 1);
         this.remember(job);
-        this.pump();
+        if (!this.stopping) this.pump();
+        this.syncAwake();
         this.persist();
       });
+  }
+
+  private syncAwake(): void {
+    const busy = this.running.length > 0;
+    if (busy === this.awake) return;
+    this.awake = busy;
+    this.keepAwake?.(busy);
   }
 
   /** Writes down what's unfinished: interrupted jobs not dealt with yet, then running and queued ones. */
