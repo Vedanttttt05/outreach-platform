@@ -116,11 +116,24 @@ export interface Facts {
   aiProblem: string | null;
   /** Paused on the Outreach page (kept in the database: it applies to every computer). */
   sendingPaused: boolean;
+  /**
+   * Companies you added have their own daily limit: emails waiting for them (counted in readyToSend and
+   * followupsDue too), sent today, and the limit.
+   */
+  picksWaiting: number;
+  picksSentToday: number;
+  picksDailyLimit: number;
 }
 
-/** Real emails can go out, and some are waiting within today's limit. */
-const canSend = (facts: Facts): boolean =>
-  !facts.sendingPaused && !facts.dryRun && !facts.blocked && facts.readyToSend + facts.followupsDue > 0 && facts.sentToday < facts.dailyLimit;
+const foundFull = (facts: Facts) => facts.sentToday >= facts.dailyLimit;
+const picksFull = (facts: Facts) => facts.picksSentToday >= facts.picksDailyLimit;
+
+/** Real emails can go out, and some are waiting within today's limit for them. */
+function canSend(facts: Facts): boolean {
+  if (facts.sendingPaused || facts.dryRun || facts.blocked) return false;
+  const foundWaiting = facts.readyToSend + facts.followupsDue - facts.picksWaiting;
+  return (foundWaiting > 0 && !foundFull(facts)) || (facts.picksWaiting > 0 && !picksFull(facts));
+}
 
 async function loadFacts(): Promise<Facts> {
   const [status, ollama, paused] = await Promise.all([outreachStatus(), ollamaStatus(), sendingPaused()]);
@@ -136,6 +149,9 @@ async function loadFacts(): Promise<Facts> {
     dailyLimit: status.dailyLimit,
     aiProblem: ollama.problem,
     sendingPaused: paused,
+    picksWaiting: status.picks.readyToSend + status.picks.followupsDue,
+    picksSentToday: status.picks.sentToday,
+    picksDailyLimit: status.picks.dailyLimit,
   };
 }
 
@@ -293,9 +309,10 @@ export class Autopilot {
         sending = true; // a sending run checks the inbox first
         this.state.lastSendAt = at;
         this.state.lastInboxAt = at;
+        const yours = facts.picksWaiting || facts.picksSentToday ? `; ${facts.picksSentToday} of ${facts.picksDailyLimit} to companies you added` : '';
         this.event(
           `Sending: ${facts.followupsDue} follow-ups due and ${facts.readyToSend} approved emails ` +
-            `(${facts.sentToday} of today's ${facts.dailyLimit} sent so far).`,
+            `(${facts.sentToday} of today's ${facts.dailyLimit} sent so far${yours}).`,
         );
       } else {
         this.queueCheckedAt = now;
@@ -355,7 +372,10 @@ export class Autopilot {
     if (facts.readyToSend + facts.followupsDue === 0) {
       return 'Nothing approved to send: approve emails on the Review page and they go out on the next run.';
     }
-    return facts.sentToday >= facts.dailyLimit ? `Today's ${facts.dailyLimit} emails are sent; the rest go out on the next sending day.` : null;
+    if (!foundFull(facts)) return null;
+    return picksFull(facts) || facts.picksWaiting === 0
+      ? `Today's ${facts.dailyLimit} emails are sent; the rest go out on the next sending day.`
+      : `Today's ${facts.dailyLimit} emails are sent; emails to companies you added still go out (up to ${facts.picksDailyLimit} a day).`;
   }
 
   async status() {
@@ -377,6 +397,9 @@ export class Autopilot {
         followupsDue: facts.followupsDue,
         sentToday: facts.sentToday,
         dailyLimit: facts.dailyLimit,
+        picksWaiting: facts.picksWaiting,
+        picksSentToday: facts.picksSentToday,
+        picksDailyLimit: facts.picksDailyLimit,
         lastAt: this.state.lastSendAt,
       },
       inbox: {

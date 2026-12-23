@@ -4,7 +4,7 @@ import { closeDrawer, confidencePill, drawerClose, emptyState, fmt, html, icon, 
 import { bindLinkedinBlocks, linkedinBlock } from './linkedin.js';
 
 const DEFAULTS = { q: '', city: '', source: '', status: 'all', kind: 'all', minScore: '', hasEmail: '', sort: 'score', page: '1' };
-const SOURCES = ['OVERTURE', 'OVERPASS', 'YC', 'WIKIDATA', 'HN', 'FOURSQUARE', 'GEOAPIFY', 'GITHUB', 'MCA', 'CSV'];
+const SOURCES = ['OVERTURE', 'OVERPASS', 'YC', 'WIKIDATA', 'HN', 'FOURSQUARE', 'GEOAPIFY', 'GITHUB', 'MCA', 'CSV', 'MANUAL'];
 const COLUMNS = 6;
 
 function readFilters(params) {
@@ -34,8 +34,8 @@ export function companyBadges(c) {
   const yc = Boolean(c.yc ?? c.productCompany);
   // A product the AI check names and the site backs up (pricing, sign-up...); YC startups get their own badge.
   const product = !yc && Boolean(c.productName);
-  if (!yc && !product && !c.hiring && !c.appliedAt && !c.hasLinkedin) return '';
-  return html`<span class="badges">${yc ? html`<span class="badge badge-yc" title="A Y Combinator startup: builds its own product">YC</span>` : ''}${product ? html`<span class="badge badge-product" title="${c.productName ? `Sells its own product: ${c.productName}` : 'Builds its own product'}">Product</span>` : ''}${c.hiring ? html`<span class="badge badge-hiring" title="Hiring now">Hiring</span>` : ''}${c.appliedAt ? html`<span class="badge badge-applied" title="You applied ${fmt.ago(c.appliedAt)}">Applied</span>` : ''}${c.hasLinkedin ? html`<span class="li-mark" title="Its website links its LinkedIn page or people">in</span>` : ''}</span>`;
+  if (!yc && !product && !c.hiring && !c.appliedAt && !c.hasLinkedin && !c.pickedAt) return '';
+  return html`<span class="badges">${c.pickedAt ? html`<span class="badge badge-picked" title="You added it yourself ${fmt.ago(c.pickedAt)}: it's queued whatever its score">Yours</span>` : ''}${yc ? html`<span class="badge badge-yc" title="A Y Combinator startup: builds its own product">YC</span>` : ''}${product ? html`<span class="badge badge-product" title="${c.productName ? `Sells its own product: ${c.productName}` : 'Builds its own product'}">Product</span>` : ''}${c.hiring ? html`<span class="badge badge-hiring" title="Hiring now">Hiring</span>` : ''}${c.appliedAt ? html`<span class="badge badge-applied" title="You applied ${fmt.ago(c.appliedAt)}">Applied</span>` : ''}${c.hasLinkedin ? html`<span class="li-mark" title="Its website links its LinkedIn page or people">in</span>` : ''}</span>`;
 }
 
 /** "Mark applied" next to an Apply link, or when you applied with an undo. */
@@ -222,7 +222,7 @@ export async function render(root, params) {
         ${option('all', 'Any status', filters.status)}${option('qualified', 'Qualified', filters.status)}${option('scored', 'Scored', filters.status)}
         ${option('below', 'Below min score', filters.status)}${option('pending', 'Not scored yet', filters.status)}
       </select>
-      <select name="kind" title="Kind of company">${option('all', 'All kinds', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}${option('applied', 'Applied', filters.kind)}</select>
+      <select name="kind" title="Kind of company">${option('all', 'All kinds', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}${option('applied', 'Applied', filters.kind)}${option('picked', 'Added by you', filters.kind)}</select>
       <select name="source" title="Found via">${option('', 'All sources', filters.source)}${SOURCES.map((s) => option(s, s.toLowerCase(), filters.source))}</select>
       <input type="number" name="minScore" placeholder="Min score" value="${filters.minScore}" style="width:104px">
       <label><input type="checkbox" name="hasEmail" ${filters.hasEmail === 'true' ? 'checked' : ''}> Has email</label>

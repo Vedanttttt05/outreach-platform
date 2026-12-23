@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { closeDrawer, emptyState, fmt, html, icon, progressBar, toast } from './ui.js';
+import { closeDrawer, drawerOpen, emptyState, fmt, html, icon, progressBar, toast } from './ui.js';
 import * as cities from './views/cities.js';
 import * as companies from './views/companies.js';
 import * as jobs from './views/jobs.js';
@@ -88,6 +88,24 @@ function renderWidget(running, queued, interrupted = []) {
     </a>`.toString();
 }
 
+/** A job finished while the page couldn't be redrawn (a drawer open, a field being typed in). */
+let stale = false;
+
+/** Redraws the page with what a finished job changed, unless that would close an open drawer or throw away
+ * what is being typed: then it waits until the drawer closes. */
+function showNewData() {
+  if (drawerOpen() || isEditing()) {
+    stale = true;
+    return;
+  }
+  stale = false;
+  renderRoute();
+}
+
+window.addEventListener('drawer:closed', () => {
+  if (stale) showNewData();
+});
+
 /** Re-rendering the page would throw away what the user is typing. */
 const isEditing = () => {
   const element = document.activeElement;
@@ -113,7 +131,7 @@ async function poll() {
     activeIds = nowActive;
     if (finishedAny) refreshNavCounts();
     if (currentView === jobs) jobs.update(root, { running, queued, interrupted });
-    else if (finishedAny && !isEditing()) renderRoute(); // show the new data
+    else if (finishedAny) showNewData();
   } catch {
     widget.innerHTML = html`<div class="job-widget-error">${icon('alert')}Server not reachable</div>`.toString();
   }

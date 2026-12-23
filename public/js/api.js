@@ -27,6 +27,12 @@ export const api = {
   linkedin: (params) => request('GET', `/api/linkedin${query(params)}`),
   setLinkedinContacted: (id, contacted) => request('PATCH', `/api/companies/${id}/linkedin`, { contacted }),
   setApplied: (id, applied) => request('PATCH', `/api/companies/${id}/applied`, { applied }),
+  /** What the first email asks for: { pitch: 'job' | 'internship', role }. */
+  setPitch: (id, pitch, role) => request('PATCH', `/api/companies/${id}/pitch`, { pitch, role }),
+  /** What can be found out from a website, job post or email before adding the company. */
+  lookupPick: (body) => request('POST', '/api/picks/lookup', body),
+  /** Adds a company yourself; its site is read in the background ({ companyId, name, notes, job }). */
+  addPick: (body) => request('POST', '/api/picks', body),
   reviewStatus: (city) => request('GET', `/api/review/status${query({ city })}`),
   leads: (params) => request('GET', `/api/leads${query(params)}`),
   updateLead: (id, patch) => request('PATCH', `/api/leads/${id}`, patch),

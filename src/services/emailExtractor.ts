@@ -219,6 +219,7 @@ function isCompanyMailbox(email: string): boolean {
 const CONFIDENCE_RANK: Record<Confidence, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };
 const KIND_RANK: Record<EmailKind, number> = { person: 0, leader: 1, hiring: 2, generic: 3, guess: 4 };
 const SOURCE_RANK: Record<EmailSource, number> = {
+  MANUAL: -1,
   SCRAPED_SITE: 0,
   LISTING: 1,
   GITHUB_PROFILE: 2,

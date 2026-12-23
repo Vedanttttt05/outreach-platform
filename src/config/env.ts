@@ -45,9 +45,16 @@ const envSchema = z
     GMAIL_APP_PASSWORD: optionalString.transform((v) => v?.replace(/\s+/g, '')),
     SENDER_NAME: optionalString,
     RESUME_PATH: optionalString,
+    /** A resume for full-time job emails (companies you add and ask for a job); RESUME_PATH when not set. */
+    JOB_RESUME_PATH: optionalString,
+    /** When you graduate ("May 2027"), for job emails: {{graduation}} in templates/job-initial.md. */
+    GRADUATION: optionalString,
     GITHUB_PROFILE_URL: z.preprocess(blankToUndefined, z.url().optional()),
 
+    /** Emails a day to the companies found for you (first emails and follow-ups). */
     DAILY_LIMIT: intWithDefault(25).pipe(z.number().min(1)),
+    /** Emails a day to companies you added yourself, on top of DAILY_LIMIT; they go out first. */
+    PICKS_DAILY_LIMIT: intWithDefault(10).pipe(z.number().min(1)),
     /** Days without a reply before follow-up 1, and between follow-up 1 and 2. */
     FOLLOWUP_1_DAYS: intWithDefault(4).pipe(z.number().min(1)),
     FOLLOWUP_2_DAYS: intWithDefault(7).pipe(z.number().min(1)),

@@ -136,9 +136,14 @@ export function openDrawer(content) {
 }
 
 export function closeDrawer() {
-  document.getElementById('drawer').hidden = true;
+  const drawer = document.getElementById('drawer');
+  const wasOpen = !drawer.hidden;
+  drawer.hidden = true;
   document.getElementById('drawer-backdrop').hidden = true;
+  if (wasOpen) window.dispatchEvent(new CustomEvent('drawer:closed'));
 }
+
+export const drawerOpen = () => !document.getElementById('drawer').hidden;
 
 /** The autopilot's on/off switch (Overview and Outreach); its input has data-action="autopilot". */
 export const autopilotSwitch = (on) =>

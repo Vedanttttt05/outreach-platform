@@ -25,6 +25,7 @@ const EMAIL_SOURCE: Record<EmailSource, string> = {
   PATTERN_GUESS: 'guessed',
   NAME_PATTERN: 'named on the site, address confirmed',
   CSV: 'imported',
+  MANUAL: 'typed in by you',
 };
 
 async function loadQueue(cityName: string | undefined, minScore: number | undefined) {

@@ -3,8 +3,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UserError } from '../utils/errors.js';
 
-export const TEMPLATE_NAMES = ['initial', 'followup1', 'followup2', 'linkedin'] as const;
+/** job-*: the same emails for companies you asked for a full-time job (Company.pitch "job"). */
+export const TEMPLATE_NAMES = ['initial', 'followup1', 'followup2', 'linkedin', 'job-initial', 'job-followup1', 'job-followup2'] as const;
 export type TemplateName = (typeof TEMPLATE_NAMES)[number];
+/** First emails: the only ones with a subject (follow-ups reply in the same thread). */
+export const FIRST_EMAILS: readonly TemplateName[] = ['initial', 'job-initial'];
 
 /** templates/ at the project root, whichever directory the command runs from. */
 export const TEMPLATE_DIR = fileURLToPath(new URL('../../templates/', import.meta.url));
@@ -16,7 +19,7 @@ export class TemplateError extends UserError {
 
 export interface Template {
   name: TemplateName;
-  /** Only the initial email has one; follow-ups reply as "Re: <original subject>". */
+  /** Only first emails have one; follow-ups reply as "Re: <original subject>". */
   subject: string | null;
   body: string;
 }
@@ -41,11 +44,11 @@ export function parseTemplate(name: TemplateName, source: string): Template {
   }
   const body = lines.join('\n').trim();
 
-  if (name === 'initial' && !subject) throw new TemplateError(`${fileOf(name)} must start with a "Subject: ..." line`);
+  if (FIRST_EMAILS.includes(name) && !subject) throw new TemplateError(`${fileOf(name)} must start with a "Subject: ..." line`);
   if (name === 'linkedin' && subject !== null) {
     throw new TemplateError(`${fileOf(name)} is a LinkedIn connection note, which has no subject: remove its Subject line`);
   }
-  if (name !== 'initial' && subject !== null) {
+  if (!FIRST_EMAILS.includes(name) && subject !== null) {
     throw new TemplateError(`${fileOf(name)}: follow-ups reply in the same thread as "Re: <original subject>", so remove its Subject line`);
   }
   if (!body) throw new TemplateError(`${fileOf(name)} has no body`);

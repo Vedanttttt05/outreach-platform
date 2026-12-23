@@ -3,7 +3,7 @@ import { prisma, type Confidence, type EmailSource, type Prisma } from '../db/cl
 import { classifyEmail } from './emailExtractor.js';
 import { ownProduct, parseStoredVerdict, withFitVerdict } from './fitCheck.js';
 import { parseStoredSignals } from './productSignals.js';
-import { repriceBreakdown, scoreTotals, withContactItems, withProductItem, withSizeItem, type ScoreItem, type ScoreTotals } from './scorer.js';
+import { repriceBreakdown, scoreTotals, withContactItems, withPickItem, withProductItem, withSizeItem, type ScoreItem, type ScoreTotals } from './scorer.js';
 
 /** Leads nobody has acted on: their status follows the company's score. */
 export const untouchedLeads = (companyId: number): Prisma.LeadWhereInput => ({
@@ -39,9 +39,11 @@ const nameFromMailbox = (name: string, email: string) =>
 
 /**
  * A stored contact graded with today's rules (services/emailExtractor.ts). A department or branch
- * mailbox loses the "name" read off it, so the email doesn't open with "Hi Mumbai,".
+ * mailbox loses the "name" read off it, so the email doesn't open with "Hi Mumbai,". An address you typed in
+ * keeps its grade: you chose it.
  */
 export function regradeContact(contact: StoredContact, companyName: string): { confidence: Confidence; name: string | null } {
+  if (contact.emailSource === 'MANUAL') return { confidence: contact.confidence, name: contact.name };
   const graded = classifyEmail({ email: contact.email, source: contact.emailSource, name: contact.name, role: contact.role }, companyName);
   const name = graded.confidence === 'LOW' && contact.name && nameFromMailbox(contact.name, contact.email) ? null : contact.name;
   return { confidence: graded.confidence, name };
@@ -122,6 +124,7 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
         productName: true,
         productSignals: true,
         domain: true,
+        pickedAt: true,
       },
       orderBy: { id: 'asc' },
       take: BATCH,
@@ -152,6 +155,7 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
         }
         breakdown = withContactItems(breakdown, graded.map((g) => g.confidence));
       }
+      breakdown = withPickItem(breakdown, company.pickedAt !== null);
       const totals = scoreTotals(breakdown);
       if (company.score >= env.MIN_SCORE) summary.qualifiedBefore++;
       if (totals.score >= env.MIN_SCORE) summary.qualifiedAfter++;

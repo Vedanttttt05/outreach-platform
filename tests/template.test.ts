@@ -13,6 +13,8 @@ describe('parseTemplate', () => {
   it('requires a subject on the initial email and forbids one on follow-ups', () => {
     expect(() => parseTemplate('initial', 'Hi there')).toThrow(/must start with a "Subject: ..." line/);
     expect(() => parseTemplate('followup1', 'Subject: Bump\n\nHi')).toThrow(/remove its Subject line/);
+    expect(() => parseTemplate('job-initial', 'Hi there')).toThrow(/must start with a "Subject: ..." line/);
+    expect(() => parseTemplate('job-followup2', 'Subject: Bump\n\nHi')).toThrow(/remove its Subject line/);
     expect(() => parseTemplate('followup2', '\n\n')).toThrow(/has no body/);
   });
 });
@@ -55,13 +57,32 @@ describe('textToHtml', () => {
 describe('shipped templates', () => {
   it.each(TEMPLATE_NAMES)('templates/%s.md renders with the standard values', async (name) => {
     const template = await loadTemplate(name);
-    const email = renderTemplate(template, { ...values, githubUrl: 'https://github.com/your-username', topic: 'Node.js and Django', projectLine: 'I built a thing.' });
+    const email = renderTemplate(template, {
+      ...values,
+      githubUrl: 'https://github.com/your-username',
+      topic: 'Node.js and Django',
+      projectLine: 'I built a thing.',
+      role: 'Backend Engineer',
+      roleWanted: 'Backend Engineer role',
+      roleLine: "I'd like to apply for the Backend Engineer role.",
+      graduation: 'May 2027',
+    });
     expect(email.text).not.toMatch(/[{}]/);
     if (name === 'initial') {
       expect(email.subject).toBeTruthy();
       // Who you are, then why this company.
       expect(email.text.split('\n')[2]).toMatch(/^I'm Vedant, .+ I saw that Acme builds fleet software\.$/);
     }
+    if (name === 'job-initial') {
+      expect(email.subject).toBe('Backend Engineer role at Acme');
+      // Who you are and when you graduate, why this company, then the role.
+      expect(email.text.split('\n')[2]).toBe(
+        "I'm Vedant, a final-year Computer Engineering student graduating in May 2027. " +
+          "I saw that Acme builds fleet software. I'd like to apply for the Backend Engineer role.",
+      );
+    }
+    // Follow-ups to a job email don't fall back to asking for an internship.
+    if (name === 'job-followup1' || name === 'job-followup2') expect(email.text).not.toContain('intern');
     if (name === 'linkedin') {
       // A long company name and topic still fit a free account's note.
       const long = renderTemplate(template, { ...values, firstName: 'Tanveer', company: 'Bluebenz Digitizations', topic: 'Python and MongoDB' });

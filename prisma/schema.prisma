@@ -36,6 +36,8 @@ enum EmailSource {
   CSV
   /// A person the company names, at the address its mail server confirmed (services/people.ts).
   NAME_PATTERN
+  /// An address you typed in when adding the company yourself (services/picks.ts).
+  MANUAL
 }
 
 enum Confidence {
@@ -158,6 +160,13 @@ model Company {
   jobsUrl             String?
   /// Hiring right now, when a source says so (YC).
   hiring              Boolean?
+  /// When you added it yourself ("Add a company"). Your pick outweighs the automatic rules: it gets
+  /// SCORE_POINTS.addedByYou and none of the penalties (withPickItem in services/scorer.ts).
+  pickedAt            DateTime?
+  /// What its emails ask for: "job" (a full-time role, templates/job-*.md) or "internship"; null is an internship.
+  pitch               String?
+  /// The role it's hiring for, as its job post names it ("Backend Engineer"), for job emails.
+  openRole            String?
   /// Emails seen during discovery (OSM tags, GitHub org profile). Enrichment filters and ranks them.
   discoveredEmails    String[]      @default([])
   score               Int           @default(0)

@@ -36,6 +36,8 @@ export const jobBody = z.discriminatedUnion('type', [
   z.object({ type: z.literal('inbox') }),
   /** `force`: look again at companies checked in the last month. */
   z.object({ type: z.literal('contacts'), city, limit, force: z.boolean().optional() }),
+  /** Gets a company you added ready for Review (its site, contacts and opening line). */
+  z.object({ type: z.literal('pick'), companyId: z.number().int().positive() }),
   z.object({ type: z.literal('fitcheck'), city, limit, force: z.boolean().optional() }),
 ]);
 

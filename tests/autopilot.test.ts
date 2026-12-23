@@ -29,6 +29,9 @@ const READY: Facts = {
   dailyLimit: 10,
   aiProblem: null,
   sendingPaused: false,
+  picksWaiting: 0,
+  picksSentToday: 0,
+  picksDailyLimit: 0,
 };
 
 /** A time in October 2026 (the 16th is a Friday, the 19th a Monday), in India. */
@@ -127,6 +130,16 @@ describe('Autopilot sending', () => {
     expect((await h.pilot.status()).send.problem).toMatch(/^Sending is paused/);
     await h.pilot.setSendingPaused(false);
     expect(await h.tick()).toEqual(['send']);
+  });
+
+  it('gives companies you added their own limit', async () => {
+    const run = (facts: Partial<Facts>) => harness(ist(19, 11), { ...READY, ...facts }).tick();
+    // The 10 found are sent, but 3 emails to companies you added wait and have room: send.
+    expect(await run({ sentToday: 10, picksWaiting: 3, picksDailyLimit: 5 })).toEqual(['send']);
+    // Both limits reached: nothing.
+    expect(await run({ sentToday: 10, picksWaiting: 3, picksSentToday: 5, picksDailyLimit: 5 })).toEqual([]);
+    // Only your companies wait, and their limit is reached, while the others have room: nothing.
+    expect(await run({ readyToSend: 3, picksWaiting: 3, picksSentToday: 5, picksDailyLimit: 5 })).toEqual([]);
   });
 
   it('runs only the tasks of this computer', async () => {

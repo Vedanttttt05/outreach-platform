@@ -35,12 +35,57 @@ export const EMAIL_COMPANY_SELECT = {
   matchedKeywords: true,
   description: true,
   homepageText: true,
+  pitch: true,
+  openRole: true,
 } satisfies Prisma.CompanySelect;
 
 export interface EmailParts {
   lead: Pick<Lead, 'name' | 'personalizedLine'>;
-  company: (Pick<Company, 'name'> & Partial<ProjectCompany>) | null;
+  company: (Pick<Company, 'name'> & Partial<ProjectCompany & AskedFor>) | null;
 }
+
+// ─── What the email asks for ────────────────────────────────────────────────
+
+/** An internship (templates/initial.md...) or a full-time job (templates/job-*.md). */
+export const PITCHES = ['job', 'internship'] as const;
+export type Pitch = (typeof PITCHES)[number];
+
+/** What a company is asked for, and the opening it posted. */
+type AskedFor = Pick<Company, 'pitch' | 'openRole'>;
+type MaybeCompany<K extends keyof AskedFor> = Partial<Pick<AskedFor, K>> | null | undefined;
+
+/** The role a job email names when the company's opening isn't known. */
+export const DEFAULT_ROLE = 'Backend engineer';
+/** A job email's subject without a posted opening: "Backend engineering roles at Acme", not a role they never posted. */
+const DEFAULT_ROLE_WANTED = 'Backend engineering roles';
+
+const JOB_TEMPLATES: Partial<Record<TemplateName, TemplateName>> = {
+  initial: 'job-initial',
+  followup1: 'job-followup1',
+  followup2: 'job-followup2',
+};
+
+const asksForJob = (company: MaybeCompany<'pitch'>): boolean => company?.pitch === 'job';
+
+/** The template of this step for this company: templates/job-*.md when you asked it for a job. */
+export const templateFor = (type: TemplateName, company: MaybeCompany<'pitch'>): TemplateName =>
+  (asksForJob(company) && JOB_TEMPLATES[type]) || type;
+
+const openRole = (company: MaybeCompany<'openRole'>): string | null => company?.openRole?.trim() || null;
+
+/** The sentence of a job email about the role: the opening it posted, or the work you're after. */
+export function roleLine(company: MaybeCompany<'openRole'>): string {
+  const role = openRole(company);
+  return role ? `I'd like to apply for the ${role} role.` : "I'd like to join your team as a backend engineer.";
+}
+
+/** What a job email's subject asks about: "Backend Engineer (Node.js) role", or the work you're after. */
+export function roleWanted(company: MaybeCompany<'openRole'>): string {
+  const role = openRole(company);
+  return role ? `${role} role` : DEFAULT_ROLE_WANTED;
+}
+
+// ─── Values ─────────────────────────────────────────────────────────────────
 
 const projectFacts = (company: EmailParts['company']): ProjectCompany => ({
   techStack: company?.techStack ?? [],
@@ -67,6 +112,10 @@ export function templateValues({ lead, company }: EmailParts, projects: readonly
     company: company ? shortCompanyName(company.name) : null,
     personalizedLine: lead.personalizedLine,
     projectLine: projects ? projectLine(projectFor(company, projects)) : null,
+    role: openRole(company) ?? DEFAULT_ROLE,
+    roleWanted: roleWanted(company),
+    roleLine: roleLine(company),
+    graduation: env.GRADUATION ?? null,
     ...senderValues(),
   };
 }
@@ -78,14 +127,15 @@ const HINTS: Record<string, string> = {
   senderName: 'set SENDER_NAME in .env',
   senderFirstName: 'set SENDER_NAME in .env',
   githubUrl: 'set GITHUB_PROFILE_URL in .env',
+  graduation: 'set GRADUATION in .env, e.g. "May 2027"',
 };
 
 export const usesPlaceholder = (template: Template, name: string): boolean =>
   new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`).test(`${template.subject ?? ''}\n${template.body}`);
 
-/** Renders one of the templates for a lead; throws a TemplateError naming what's missing. */
+/** Renders this step's template for a lead (its job version when you asked the company for a job); throws a TemplateError naming what's missing. */
 export async function composeEmail(type: TemplateName, parts: EmailParts): Promise<RenderedTemplate> {
-  const template = await loadTemplate(type);
+  const template = await loadTemplate(templateFor(type, parts.company));
   const projects = usesPlaceholder(template, 'projectLine') ? await loadProjects() : null;
   return renderTemplate(template, templateValues(parts, projects), HINTS);
 }
@@ -142,9 +192,13 @@ export function linkedinNote(template: Template, company: LinkedinNoteCompany, p
   return renderTemplate(template, values, HINTS).text.replace(/\s*\n\s*/g, ' ');
 }
 
-/** Absolute path of the resume to attach, or null when RESUME_PATH isn't set or the file isn't there. */
-export function resumeFile(): string | null {
-  const file = env.RESUME_PATH ? resolve(env.RESUME_PATH) : null;
+/**
+ * Absolute path of the resume to attach, or null when RESUME_PATH isn't set or the file isn't there. A job
+ * email attaches JOB_RESUME_PATH when it's set.
+ */
+export function resumeFile(company?: MaybeCompany<'pitch'>): string | null {
+  const setting = (asksForJob(company) ? env.JOB_RESUME_PATH : undefined) ?? env.RESUME_PATH;
+  const file = setting ? resolve(setting) : null;
   return file && existsSync(file) ? file : null;
 }
 
@@ -158,11 +212,9 @@ export function resumeFileName(senderName: string | null | undefined, resumePath
   return `${name.replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '')}_Resume${extname(resumePath) || '.pdf'}`;
 }
 
-export const resumeName = (): string | null => (env.RESUME_PATH ? resumeFileName(env.SENDER_NAME, env.RESUME_PATH) : null);
-
 /** The resume to attach to first emails: where it is and the name it's sent under (null without one). */
-export function resumeAttachment(): { path: string; filename: string } | null {
-  const path = resumeFile();
+export function resumeAttachment(company?: MaybeCompany<'pitch'>): { path: string; filename: string } | null {
+  const path = resumeFile(company);
   return path ? { path, filename: resumeFileName(env.SENDER_NAME, path) } : null;
 }
 
@@ -183,6 +235,8 @@ export async function sendingSetupIssues(): Promise<string[]> {
       issues.push((error as Error).message);
     }
   }
+  if (env.JOB_RESUME_PATH && !resumeFile({ pitch: 'job' })) issues.push(`No resume at JOB_RESUME_PATH (${env.JOB_RESUME_PATH}): add it there, or remove the setting to attach RESUME_PATH's.`);
+  if (!env.GRADUATION) issues.push('GRADUATION is not set in .env (e.g. "May 2027"); job emails to companies you add need it.');
   const missingMail = (['GMAIL_USER', 'GMAIL_APP_PASSWORD'] as const).filter((key) => !env[key]);
   if (env.GMAIL_USER === EXAMPLE_GMAIL_USER) issues.push('GMAIL_USER in .env is still the example address.');
   if (missingMail.length > 0) issues.push(`${missingMail.join(' and ')} not set in .env (only needed to send).`);

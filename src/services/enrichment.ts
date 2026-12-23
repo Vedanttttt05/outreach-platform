@@ -24,7 +24,7 @@ import type { MailboxCheck, MailboxChecker } from './mailboxCheck.js';
 import { findPersonContacts, fromLinkedin, mergePeople, parseStoredCompanyPeople, personFor, type Person } from './people.js';
 import { detectProductSignals } from './productSignals.js';
 import { MAILBOX_NOT_GONE, untouchedLeads } from './rescore.js';
-import { scoreCompany, scoreTotals, withSizeItem, type ScoreResult } from './scorer.js';
+import { scoreCompany, scoreTotals, withPickItem, withSizeItem, type ScoreResult } from './scorer.js';
 import { resolveWebsite } from './websiteResolver.js';
 
 const log = createLogger('enrich');
@@ -121,9 +121,10 @@ function peopleOf(company: Company, pages: readonly CrawledPage[], linkedinPeopl
   return mergePeople(onPages, fromLinkedin(linkedinPeople), parseStoredCompanyPeople(company.people));
 }
 
-function scorePages(pages: readonly CrawledPage[], emailConfidences: readonly Confidence[], productCompany: boolean): ScoreResult {
-  return scoreCompany({
-    productCompany,
+/** The score the pages give the company; one you added yourself has your pick's points and no penalties. */
+function scorePages(pages: readonly CrawledPage[], emailConfidences: readonly Confidence[], company: Company): ScoreResult {
+  const result = scoreCompany({
+    productCompany: company.productCompany,
     text: pages
       .filter((p) => SCORED_PAGES.includes(p.kind))
       .map((p) => p.text)
@@ -134,6 +135,8 @@ function scorePages(pages: readonly CrawledPage[], emailConfidences: readonly Co
       .join('\n'),
     emailConfidences,
   });
+  const breakdown = withPickItem(result.breakdown, company.pickedAt !== null);
+  return { ...result, breakdown, ...scoreTotals(breakdown) };
 }
 
 const confidences = (emails: readonly ClassifiedEmail[]) => emails.map((e) => e.confidence);
@@ -228,13 +231,13 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
   let people = peopleOf(company, pages, linkedinPeople);
 
   const usable = async (found: readonly EmailCandidate[]) => namedPeople(await deliverableOnly(classifyAll(found, domain, company.name), company.name), people);
-  const score = () => scorePages(pages, confidences(emails), company.productCompany);
+  const score = () => scorePages(pages, confidences(emails), company);
   const { checker } = options;
   let emails = await usable(candidates);
   /** What the mail server said about each address asked about. */
   const checks = new Map<string, MailboxCheck>();
   const hasNamedContact = () => emails.some((e) => e.confidence === 'HIGH');
-  const scoreWithNamedContact = scorePages(pages, ['HIGH'], company.productCompany).score;
+  const scoreWithNamedContact = scorePages(pages, ['HIGH'], company).score;
 
   // Most sites publish only a shared inbox but name their founders: find the address of the people the
   // company names (a YC startup's founders are on its YC page), confirmed by its mail server.
@@ -289,7 +292,7 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
         signals,
       )
     : null;
-  const breakdown = withSizeItem(withFitVerdict(result.breakdown, fitCheck, signals), domain);
+  const breakdown = withPickItem(withSizeItem(withFitVerdict(result.breakdown, fitCheck, signals), domain), company.pickedAt !== null);
   const totals = scoreTotals(breakdown);
 
   const qualified = totals.score >= env.MIN_SCORE;
@@ -303,6 +306,7 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
         status: { in: ['NEW', 'REJECTED'] },
         personalizedLine: null,
         reviewedAt: null,
+        emailSource: { not: 'MANUAL' }, // typed in by you
         emailLogs: { none: {} },
       },
     });

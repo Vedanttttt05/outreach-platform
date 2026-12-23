@@ -610,6 +610,9 @@ export const SCORE_POINTS = {
   aiNotSoftwareCompany: -4,
   // On EXCLUDED_COMPANY_DOMAINS, but stored before it was listed there: out of the queue, not out of sight.
   largeEmployer: -10,
+  // A company you added yourself ("Add a company"): it qualifies whatever its site says, and the penalties
+  // don't apply to it (withPickItem in services/scorer.ts).
+  addedByYou: 10,
 } as const;
 
 export type ScoreRule = keyof typeof SCORE_POINTS;
@@ -629,6 +632,7 @@ export const SCORE_RULE_LABELS: Readonly<Record<ScoreRule, string>> = {
   aiBuildsSoftware: 'AI check: builds software',
   aiNotSoftwareCompany: 'AI check: not a software company',
   largeEmployer: 'Large employer: apply on their careers page instead',
+  addedByYou: 'Added by you',
 };
 
 /** Rules about the contacts found, not the company. The fit score (Company.fitScore) leaves them out. */

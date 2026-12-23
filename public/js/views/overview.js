@@ -92,7 +92,7 @@ function today(data, pilot) {
             'send',
             'tone-accent',
             html`Next emails ${send.nextLabel} <span class="muted small">(${until(send.nextAt)})</span>`,
-            `Up to ${send.dailyLimit} that day: ${fmt.number(send.followupsDue)} follow-ups due and ${fmt.number(send.readyToSend)} approved${days > 1 ? `, about ${days} sending days’ worth` : ''}. ${send.note ?? ''}`,
+            `Up to ${send.dailyLimit} that day${send.picksWaiting ? `, plus ${send.picksDailyLimit} to companies you added` : ''}: ${fmt.number(send.followupsDue)} follow-ups due and ${fmt.number(send.readyToSend)} approved${days > 1 ? `, about ${days} sending days’ worth` : ''}. ${send.note ?? ''}`,
           );
   return html`
     <div class="card today">

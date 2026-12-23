@@ -128,6 +128,7 @@ if (isMainModule(import.meta.url)) {
           failed: summary.failed,
           waiting: summary.waiting,
           today: `${summary.sentToday}/${summary.dailyLimit}`,
+          yours: `${summary.picksSentToday}/${summary.picksDailyLimit}`,
           seconds: summary.durationSec,
         },
       ])}`,

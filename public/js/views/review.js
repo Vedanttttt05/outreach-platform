@@ -1,4 +1,4 @@
-import { findContacts, writeLines } from '../actions.js';
+import { findContacts, startedJob, writeLines } from '../actions.js';
 import { api } from '../api.js';
 import { closeDrawer, confidencePill, drawerClose, emptyState, fmt, html, icon, loading, openDrawer, pagerBar, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
 import { appliedControl, companyBadges, showCompany, toggleApplied } from './companies.js';
@@ -23,16 +23,27 @@ const EMAIL_SOURCES = {
   PATTERN_GUESS: 'a guess',
   CSV: 'your import',
   NAME_PATTERN: 'their name on the site',
+  MANUAL: 'you',
 };
 /** What the company's mail server said about the mailbox. */
 const MAILBOX_NOTES = {
-  valid: ['mailbox exists', 'conf-high', 'Their mail server accepts this address and turns down a made-up one'],
-  catch_all: ['can’t be confirmed', 'conf-low', 'Their mail server accepts any address, so this one can’t be confirmed. It gets no first email unless SEND_UNCONFIRMED=true (1 in 6 of these bounced)'],
-  unknown: ['not confirmed', 'conf-low', 'Their mail server wouldn’t say whether this address exists. It gets no first email until it does, unless SEND_UNCONFIRMED=true (1 in 6 of these bounced)'],
+  valid: ['mailbox exists', 'conf-high', 'Their mail server accepts this address and turns down a made-up one.', ''],
+  catch_all: ['can’t be confirmed', 'conf-low', 'Their mail server accepts any address, so this one can’t be confirmed.', 'It gets no first email unless SEND_UNCONFIRMED=true (1 in 6 of these bounced).'],
+  unknown: ['not confirmed', 'conf-low', 'Their mail server wouldn’t say whether this address exists.', 'It gets no first email until it does, unless SEND_UNCONFIRMED=true (1 in 6 of these bounced).'],
 };
-const mailboxNote = (lead) => {
+/** Addresses made up from a name or a pattern: only the mail server can vouch for them. */
+const GUESSED = new Set(['PATTERN_GUESS', 'NAME_PATTERN']);
+/** Why an unconfirmed address still gets its first email (outreach.chosen_by_you), or ''. */
+const chosenBecause = (lead, company) => {
+  if (lead.emailSource === 'MANUAL') return 'you typed it in';
+  return company?.pickedAt && !GUESSED.has(lead.emailSource) ? 'you added this company yourself' : '';
+};
+const mailboxNote = (lead, company) => {
   const note = MAILBOX_NOTES[lead.mailboxCheck];
-  return note ? html`<span>·</span><span class="pill ${note[1]}" title="${note[2]}">${note[0]}</span>` : '';
+  if (!note) return '';
+  const because = note[3] && chosenBecause(lead, company);
+  const rule = because ? `It still gets its first email, since ${because}.` : note[3];
+  return html`<span>·</span><span class="pill ${note[1]}" title="${`${note[2]} ${rule}`.trim()}">${note[0]}</span>`;
 };
 
 const EMPTY = {
@@ -55,7 +66,7 @@ function writeFilters(filters) {
 function banners(status) {
   const { ollama, setupIssues, templateError, counts } = status;
   return html`
-    ${templateError ? html`<div class="banner banner-error">${icon('alert')}<div><strong>templates/initial.md can't be used:</strong> ${templateError}</div></div>` : ''}
+    ${templateError ? html`<div class="banner banner-error">${icon('alert')}<div><strong>An email template can't be used:</strong> ${templateError}</div></div>` : ''}
     ${ollama.problem
       ? html`<div class="banner banner-warn">${icon('alert')}<div>
           <strong>Opening lines will be rule-based</strong> ("I saw that X works on Y projects."), which is fine but generic.
@@ -87,6 +98,7 @@ function header(status) {
         <p>Check each email's opening line, fix the greeting if needed, and approve what you want sent. Nothing is sent from this page${dryRun ? ', and dry run is on' : ''}.</p>
       </div>
       <div class="actions">
+        <button class="btn" data-action="add-company" title="A startup you found yourself (on Wellfound, say): its site is read, its founders' addresses looked for, and it shows up here">${icon('plus')}Add a company</button>
         <button class="btn" data-action="people" title="Checks queued contacts with their mail servers and finds the address of the people each company names. Nothing is sent.">${icon('search')}Find people</button>
         ${canRedo ? html`<button class="btn" data-action="redo" title="Runs in the background with ${ollama.model}">${icon('refresh')}Rewrite ${fmt.number(counts.ruleBased)} rule-based</button>` : ''}
         <button class="btn btn-primary" data-action="write" ${counts.withoutLine > 0 ? '' : 'disabled'}
@@ -115,7 +127,7 @@ function filterBar(cities, filters, minScore, status) {
       <select name="city" title="City">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
       <input type="number" name="minScore" placeholder="Min score (${minScore})" value="${filters.minScore}" style="width:140px">
       <select name="kind" title="Kind of company">
-        ${option('all', 'All companies', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}
+        ${option('all', 'All companies', filters.kind)}${option('product', 'Product companies', filters.kind)}${option('hiring', 'Hiring now', filters.kind)}${option('picked', 'Added by you', filters.kind)}
       </select>
       <select name="lineSource" title="Who wrote the opening line">
         ${option('', 'Any opening line', filters.lineSource)}${option('OLLAMA', 'Written by Ollama', filters.lineSource)}
@@ -156,7 +168,7 @@ function leadCard(lead, view, minScore) {
                 ${[lead, ...lead.alternates].map((l) => html`<option value="${l.id}" ${l.id === lead.id ? 'selected' : ''}>${l.email} (${String(l.confidence).toLowerCase()})</option>`)}
               </select>`
             : html`<div class="to">${icon('mail')}<strong>${lead.email}</strong></div>`}
-          <div class="meta">${who ? html`<span>${who}</span><span>·</span>` : ''}${confidencePill(lead.confidence)}<span>via ${EMAIL_SOURCES[lead.emailSource] ?? lead.emailSource}</span>${mailboxNote(lead)}</div>
+          <div class="meta">${who ? html`<span>${who}</span><span>·</span>` : ''}${confidencePill(lead.confidence)}<span>via ${EMAIL_SOURCES[lead.emailSource] ?? lead.emailSource}</span>${mailboxNote(lead, c)}</div>
         </div>
       </header>
       <div class="draft" title="The start of the email; “Preview” shows all of it">
@@ -165,8 +177,9 @@ function leadCard(lead, view, minScore) {
         <textarea name="line" rows="1" aria-label="Opening line" placeholder="No opening line yet. Write one, or use “Write opening lines” above.">${lead.personalizedLine ?? ''}</textarea>
         ${lead.context?.after ? html`<p class="draft-text after">${lead.context.after}</p>` : ''}
       </div>
-      ${keywords.length || lead.project || c.productName
+      ${c.id || keywords.length || lead.project || c.productName
         ? html`<div class="lead-facts">
+            ${c.id ? pitchControl(c) : ''}
             ${c.productName ? html`<span class="fact" title="Its own product, named by the AI check and backed up by its site">${icon('box')}Sells <strong>${c.productName}</strong></span>` : ''}
             ${lead.project
               ? html`<span class="fact" title="Picked from templates/projects.json by the tech and topics on their site">${icon('folder')}Mentions <strong>${lead.project.name}</strong>${lead.project.because.length ? ` (matches ${lead.project.because.join(', ')})` : ''}</span>`
@@ -192,12 +205,137 @@ function leadCard(lead, view, minScore) {
     </article>`;
 }
 
+/** What the company's first email asks for, and the role for a job; changing it rewrites the email around the line. */
+function pitchControl(c) {
+  const job = c.pitch === 'job';
+  return html`<span class="fact pitch" title="What the first email asks for. A job email says when you graduate and names the role (templates/job-initial.md).">${icon('briefcase')}Asks for
+    <select name="pitch" data-company="${c.id}" aria-label="What the email asks for">
+      <option value="internship" ${job ? '' : 'selected'}>an internship</option>
+      <option value="job" ${job ? 'selected' : ''}>a full-time job</option>
+    </select>
+    ${job ? html`<input type="text" name="role" data-company="${c.id}" value="${c.openRole ?? ''}" placeholder="Role: Backend engineer" maxlength="120" aria-label="The role they're hiring for">` : ''}</span>`;
+}
+
+function addDrawer() {
+  return html`
+    ${drawerClose()}
+    <div class="drawer-head"><div class="grow">
+      <h1>Add a company</h1>
+      <div class="sub-line">A startup you found yourself, on Wellfound say. Its site is read, the founders' addresses are looked for, and it shows up in Review for you to approve. It's queued whatever its score: you picked it.</div>
+    </div></div>
+    <form class="pick-form" id="pick-form" autocomplete="off" novalidate>
+      <label class="field"><span class="field-label">Website</span>
+        <input type="text" name="website" placeholder="acme.io" spellcheck="false">
+      </label>
+      <label class="field"><span class="field-label">Job post <em>optional</em></span>
+        <input type="text" name="jobUrl" placeholder="A Wellfound, Lever, Greenhouse, Ashby or YC link" spellcheck="false">
+        <small>The role is read from it, and it becomes the company's Apply link. A job link alone is enough when the company's site can be found from it.</small>
+      </label>
+      <label class="field"><span class="field-label">Email <em>optional</em></span>
+        <input type="text" name="email" placeholder="founder@acme.io" spellcheck="false">
+        <small>Someone there you want to write to. Leave it empty and their site is searched for the founders.</small>
+      </label>
+      <fieldset class="field"><legend class="field-label">Ask for</legend>
+        <div class="choice">
+          <label><input type="radio" name="pitch" value="job" checked> A full-time job</label>
+          <label><input type="radio" name="pitch" value="internship"> An internship</label>
+        </div>
+      </fieldset>
+      <label class="field" data-role-field><span class="field-label">Role <em>optional</em></span>
+        <input type="text" name="role" placeholder="Backend Engineer" maxlength="120">
+        <small>As their post names it: “I'd like to apply for the Backend Engineer role.” Left empty: “I'd like to join your team as a backend engineer.”</small>
+      </label>
+      <div class="pick-found" id="pick-found" hidden></div>
+      <div class="actions"><button class="btn btn-primary" type="submit">${icon('plus')}Add</button></div>
+    </form>
+    <div class="pick-added" id="pick-added"></div>`;
+}
+
+/** What the lookup found, under the form: the company, and anything to check. */
+function foundNote(found) {
+  const existing = found.existing
+    ? html`<div class="small muted">${found.existing.picked ? 'Already added' : 'Already in your list'} as <strong>${found.existing.name}</strong>; adding it again makes it yours with these choices.</div>`
+    : '';
+  return html`<div class="pick-found-head">${icon('globe')}<strong>${found.name ?? found.domain}</strong><a href="${found.website}" target="_blank" rel="noopener" class="muted small">${found.domain} ↗</a></div>
+    ${existing}
+    ${found.notes.length ? html`<ul class="small">${found.notes.map((note) => html`<li>${note}</li>`)}</ul>` : ''}`;
+}
+
+/** The add-company drawer's behaviour: look up what was pasted, then add, and stay open for the next one. */
+function wireAddDrawer() {
+  const drawer = document.getElementById('drawer');
+  const form = drawer.querySelector('#pick-form');
+  const found = drawer.querySelector('#pick-found');
+  const added = drawer.querySelector('#pick-added');
+  const roleInput = form.elements.role;
+  let roleEdited = false;
+  let lookupId = 0;
+  const value = (name) => form.elements[name].value.trim();
+
+  const lookUp = async () => {
+    const body = { website: value('website'), jobUrl: value('jobUrl'), email: value('email') };
+    if (!body.website && !body.jobUrl && !body.email) {
+      found.hidden = true;
+      return;
+    }
+    const current = ++lookupId;
+    found.hidden = false;
+    found.innerHTML = loading('Looking it up…').toString();
+    try {
+      const result = await api.lookupPick(body);
+      if (current !== lookupId) return;
+      found.innerHTML = foundNote(result).toString();
+      if (result.role && !roleEdited) roleInput.value = result.role;
+    } catch (error) {
+      if (current !== lookupId) return;
+      found.innerHTML = html`<div class="warn-text small">${error.message}</div>`.toString();
+    }
+  };
+
+  form.addEventListener('change', (event) => {
+    if (event.target.name === 'pitch') {
+      form.querySelector('[data-role-field]').hidden = form.elements.pitch.value !== 'job';
+      return;
+    }
+    if (['website', 'jobUrl', 'email'].includes(event.target.name)) lookUp();
+  });
+  roleInput.addEventListener('input', () => {
+    roleEdited = true;
+  });
+
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"]');
+    withBusy(button, async () => {
+      const pitch = form.elements.pitch.value;
+      const result = await api.addPick({
+        website: value('website'),
+        jobUrl: value('jobUrl'),
+        email: value('email'),
+        role: pitch === 'job' ? value('role') : '',
+        pitch,
+      });
+      startedJob(result.job);
+      added.insertAdjacentHTML(
+        'afterbegin',
+        html`<div class="pick-added-item">${icon('check')}<div><strong>${result.name}</strong> ${result.created ? 'added' : 'is yours now'}: reading its site and looking for the founders. It shows up in Review in a minute${result.email ? html`, with <strong>${result.email}</strong>` : ''}.
+          ${result.notes.length ? html`<ul class="small">${result.notes.map((note) => html`<li>${note}</li>`)}</ul>` : ''}</div></div>`.toString(),
+      );
+      for (const name of ['website', 'jobUrl', 'email', 'role']) form.elements[name].value = '';
+      roleEdited = false;
+      found.hidden = true;
+      form.elements.website.focus();
+    });
+  };
+  form.elements.website.focus();
+}
+
 function previewDrawer(preview) {
   return html`
     ${drawerClose()}
     <div class="drawer-head"><div class="grow">
       <h1>Email preview</h1>
-      <div class="sub-line">Exactly what this contact would receive. Change the wording in <code>templates/initial.md</code>.</div>
+      <div class="sub-line">Exactly what this contact would receive. Change the wording in <code>${preview.template ?? 'templates/initial.md'}</code>.</div>
     </div></div>
     ${preview.setupIssues.length
       ? html`<div class="banner banner-warn" style="margin-top:16px">${icon('alert')}<div><strong>Fix before sending:</strong><ul>${preview.setupIssues.map((i) => html`<li>${i}</li>`)}</ul></div></div>`
@@ -320,11 +458,27 @@ export async function render(root, params) {
     card.outerHTML = leadCard(chosen, filters.view, minScore).toString();
   };
 
+  /** Saves what a company's email asks for, then redraws the list: the email around each line changes. */
+  const savePitch = async (element) => {
+    const card = element.closest('.lead-card');
+    const select = card.querySelector('select[name="pitch"]');
+    const role = card.querySelector('input[name="role"]');
+    await saveEdits(card);
+    await api.setPitch(element.dataset.company, select.value, role?.value ?? null);
+    toast(select.value === 'job' ? 'This email now asks for a full-time job' : 'This email now asks for an internship', 'success');
+    await load();
+  };
+
   page.oninput = (event) => {
     if (event.target.matches('select[name="contact"]')) {
       withBusy(null, () => switchContact(event.target));
       return;
     }
+    if (event.target.matches('select[name="pitch"]')) {
+      withBusy(null, () => savePitch(event.target));
+      return;
+    }
+    if (event.target.matches('input[name="role"]')) return;
     const { name, value, type, checked } = event.target;
     if (event.target.matches('textarea[name="line"]')) {
       const card = event.target.closest('.lead-card');
@@ -346,6 +500,10 @@ export async function render(root, params) {
   // Edits are saved when the field loses focus.
   page.addEventListener('focusout', (event) => {
     const card = event.target.closest('.lead-card');
+    if (card && event.target.matches('input[name="role"]') && event.target.value !== event.target.defaultValue) {
+      withBusy(null, () => savePitch(event.target));
+      return;
+    }
     if (!card || !event.target.matches('textarea[name="line"], input[name="name"]')) return;
     saveEdits(card).catch((error) => toast(error.message, 'error'));
   });
@@ -375,6 +533,14 @@ export async function render(root, params) {
     if (action === 'company') {
       event.preventDefault();
       withBusy(null, () => showCompany(target.dataset.company));
+      return;
+    }
+    if (action === 'add-company') {
+      openDrawer(addDrawer());
+      wireAddDrawer();
+      document.getElementById('drawer').onclick = (e) => {
+        if (e.target.closest('[data-action="close"]')) closeDrawer();
+      };
       return;
     }
     withBusy(target, async () => {

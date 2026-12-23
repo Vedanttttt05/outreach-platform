@@ -22,9 +22,12 @@ const CONFIDENCE_RANK: Record<Confidence, number> = { HIGH: 0, MEDIUM: 1, LOW: 2
 /** Guessed addresses last: they bounce the most. */
 const guessed = (lead: Pick<RankedLead, 'emailSource'>) => Number(lead.emailSource === 'PATTERN_GUESS');
 
-/** A company's contacts, most direct first: a named person or leader, then HR, then generic or guessed. */
+/** Addresses you typed in yourself first: you chose who to write to. */
+const typed = (lead: Pick<RankedLead, 'emailSource'>) => Number(lead.emailSource === 'MANUAL');
+
+/** A company's contacts, most direct first: the one you typed in, a named person or leader, then HR, then generic or guessed. */
 export function compareContacts(a: RankedLead, b: RankedLead): number {
-  return CONFIDENCE_RANK[a.confidence] - CONFIDENCE_RANK[b.confidence] || guessed(a) - guessed(b) || a.id - b.id;
+  return typed(b) - typed(a) || CONFIDENCE_RANK[a.confidence] - CONFIDENCE_RANK[b.confidence] || guessed(a) - guessed(b) || a.id - b.id;
 }
 
 /**

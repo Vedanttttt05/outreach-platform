@@ -19,7 +19,7 @@ import {
 import { OLLAMA_OUTAGE_WAIT_MS, ollamaStatus, waitForOllama } from '../services/ollama.js';
 import { parseStoredSignals } from '../services/productSignals.js';
 import { parseBreakdown, saveScore } from '../services/rescore.js';
-import { scoreTotals, withSizeItem } from '../services/scorer.js';
+import { scoreTotals, withPickItem, withSizeItem } from '../services/scorer.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
@@ -151,7 +151,10 @@ export async function fitCheck(options: FitCheckOptions = {}): Promise<FitCheckS
       const before = company.score;
       const signals = parseStoredSignals(company.productSignals);
       const columns = verdictColumns(verdict, signals);
-      const breakdown = withSizeItem(withFitVerdict(parseBreakdown(company.scoreBreakdown), verdict, signals), company.domain);
+      const breakdown = withPickItem(
+        withSizeItem(withFitVerdict(parseBreakdown(company.scoreBreakdown), verdict, signals), company.domain),
+        company.pickedAt !== null,
+      );
       const { score } = await saveScore(company.id, breakdown, { fitCheck: verdict as unknown as Prisma.InputJsonValue, ...columns });
       summary.checked++;
       if (SOFTWARE_KINDS.includes(verdict.kind)) summary.software++;

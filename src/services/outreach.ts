@@ -1,6 +1,6 @@
 import { env, requireMailConfig } from '../config/env.js';
 import { BOUNCE_GUARD, WARMUP_DAILY_LIMITS } from '../config/sending.js';
-import { prisma, type EmailType, type Lead, type LeadStatus, type Prisma } from '../db/client.js';
+import { prisma, type EmailSource, type EmailType, type Lead, type LeadStatus, type Prisma } from '../db/client.js';
 import { randomDelayMs, sleep } from '../utils/delay.js';
 import { mailDeliverability } from '../utils/dns.js';
 import { errorMessage, UserError } from '../utils/errors.js';
@@ -40,7 +40,7 @@ const STEPS: Record<EmailType, { template: TemplateName; status: LeadStatus }> =
 const MAX_CONSECUTIVE_FAILURES = 3;
 
 export const OUTREACH_LEAD_INCLUDE = {
-  company: { select: { id: true, score: true, ...EMAIL_COMPANY_SELECT } },
+  company: { select: { id: true, score: true, pickedAt: true, ...EMAIL_COMPANY_SELECT } },
   emailLogs: { select: { type: true, messageId: true, subject: true, sentAt: true }, orderBy: { sentAt: 'asc' } },
 } satisfies Prisma.LeadInclude;
 
@@ -63,9 +63,34 @@ export function followupDue(lead: Pick<Lead, 'status' | 'lastContactedAt'>, now 
   return lead.status === 'SENT' ? 'FOLLOWUP_1' : 'FOLLOWUP_2';
 }
 
-/** Emails sent today (first emails and follow-ups), in TIMEZONE. */
-export function sentToday(now = new Date()): Promise<number> {
-  return prisma.emailLog.count({ where: { sentAt: { gte: startOfDay(now, env.TIMEZONE) } } });
+// ─── Companies you added ────────────────────────────────────────────────────
+
+/** Leads at companies you added yourself: their emails count toward PICKS_DAILY_LIMIT, not DAILY_LIMIT. */
+const AT_YOUR_COMPANIES = { company: { pickedAt: { not: null } } } satisfies Prisma.LeadWhereInput;
+
+type WithCompany = { company: { pickedAt: Date | null } | null };
+const addedByYou = (lead: WithCompany): boolean => Boolean(lead.company?.pickedAt);
+
+/** Addresses made up from a name or a common pattern, not read anywhere: only their mail server can vouch for them. */
+const GUESSED_SOURCES: EmailSource[] = ['PATTERN_GUESS', 'NAME_PATTERN'];
+
+/**
+ * You typed the address in, or it's one the app found (not guessed) at a company you added and approved
+ * yourself. Either way you know where it's from; the bounces came from guesses at companies found in bulk.
+ */
+export const chosenByYou = (lead: Pick<Lead, 'emailSource'> & WithCompany): boolean =>
+  lead.emailSource === 'MANUAL' || (addedByYou(lead) && !GUESSED_SOURCES.includes(lead.emailSource));
+
+// ─── Limits ─────────────────────────────────────────────────────────────────
+
+/** Whose emails: those to companies you added, or to the ones found for you. Each has its own daily limit. */
+type Lane = 'yours' | 'found';
+const laneOf = (lead: WithCompany): Lane => (addedByYou(lead) ? 'yours' : 'found');
+
+/** Emails sent today (first emails and follow-ups) in this lane, in TIMEZONE. */
+export function sentToday(lane: Lane, now = new Date()): Promise<number> {
+  const yours: Prisma.EmailLogWhereInput = { lead: AT_YOUR_COMPANIES };
+  return prisma.emailLog.count({ where: { sentAt: { gte: startOfDay(now, env.TIMEZONE) }, ...(lane === 'yours' ? yours : { NOT: yours }) } });
 }
 
 export interface DailyLimit {
@@ -191,18 +216,29 @@ export interface InitialQueue {
   unconfirmed: number;
 }
 
+/** The approved leads that may get a first email (mayGetFirstEmail and chosenByYou, for the database). */
+const mayGetFirstEmailWhere = (confirmedOnly: boolean): Prisma.LeadWhereInput =>
+  confirmedOnly
+    ? {
+        OR: [
+          { mailboxCheck: 'valid' },
+          { AND: [MAILBOX_NOT_GONE, { OR: [{ emailSource: 'MANUAL' }, { ...AT_YOUR_COMPANIES, emailSource: { notIn: GUESSED_SOURCES } }] }] },
+        ],
+      }
+    : MAILBOX_NOT_GONE;
+
 /** First emails go only to confirmed mailboxes: SEND_UNCONFIRMED is off, or too many bounced lately. */
 const confirmedOnlyNow = (bounces: BounceState) => !env.SEND_UNCONFIRMED || bounces.note !== null;
 
 /**
  * Approved leads to email, one per company: the best contact of each company we aren't already
  * talking to, best company first (services/priority.ts). With `confirmedOnly`, only contacts whose mail
- * server confirmed the mailbox.
+ * server confirmed the mailbox, or whose address you chose yourself.
  */
 export async function initialQueue(confirmedOnly: boolean): Promise<InitialQueue> {
   const [approved, ready] = await Promise.all([
     prisma.lead.count({ where: { status: 'READY' } }),
-    prisma.lead.findMany({ where: { status: 'READY', ...(confirmedOnly ? { mailboxCheck: 'valid' } : MAILBOX_NOT_GONE) }, select: RANKED_LEAD_SELECT }),
+    prisma.lead.findMany({ where: { status: 'READY', ...mayGetFirstEmailWhere(confirmedOnly) }, select: RANKED_LEAD_SELECT }),
   ]);
   const companyIds = [...new Set(ready.map((l) => l.companyId).filter((id): id is number => id !== null))];
   const inTouch = new Set(
@@ -218,6 +254,25 @@ export async function initialQueue(confirmedOnly: boolean): Promise<InitialQueue
   );
   const queue = picked.map((l) => leads.get(l.id)).filter((lead): lead is OutreachLead => lead !== undefined);
   return { queue, waiting: approved - queue.length, unconfirmed: approved - ready.length };
+}
+
+/**
+ * The emails of a run, in order: those to companies you added first (up to what PICKS_DAILY_LIMIT leaves
+ * today), then the others (up to what DAILY_LIMIT leaves). In each, due follow-ups come before first
+ * emails. `limit` caps the whole run.
+ */
+export function planEmails<T extends Pick<Lead, 'status' | 'lastContactedAt'> & WithCompany>(
+  due: readonly T[],
+  queue: readonly T[],
+  left: Readonly<Record<Lane, number>>,
+  limit?: number,
+): Array<[T, EmailType]> {
+  const emails = [
+    ...due.map((lead): [T, EmailType] => [lead, followupDue(lead) ?? 'FOLLOWUP_1']),
+    ...queue.map((lead): [T, EmailType] => [lead, 'INITIAL']),
+  ];
+  const inLane = (lane: Lane) => emails.filter(([lead]) => laneOf(lead) === lane).slice(0, left[lane]);
+  return [...inLane('yours'), ...inLane('found')].slice(0, limit);
 }
 
 // ─── Sending one email ──────────────────────────────────────────────────────
@@ -241,7 +296,7 @@ export function buildEmail(lead: OutreachLead, type: EmailType, rendered: { subj
     // Follow-ups answer the last email and reference the whole thread, so they stay in one conversation.
     inReplyTo: type === 'INITIAL' ? null : (lead.lastMessageId ?? initial?.messageId ?? null),
     references: type === 'INITIAL' ? [] : lead.emailLogs.map((l) => l.messageId),
-    attachment: type === 'INITIAL' ? resumeAttachment() : null,
+    attachment: type === 'INITIAL' ? resumeAttachment(lead.company) : null,
   };
 }
 
@@ -264,9 +319,12 @@ async function markBounced(leadId: number, reason: string): Promise<void> {
 /** A mailbox confirmed this recently isn't asked about again before its first email. */
 const MAILBOX_CHECK_FRESH_DAYS = 14;
 
-/** A first email may go to this contact ("invalid" never is: sendStep records it as bounced instead). */
-export const mayGetFirstEmail = (mailboxCheck: string | null, confirmedOnly: boolean): boolean =>
-  confirmedOnly ? mailboxCheck === 'valid' : mailboxCheck !== 'invalid';
+/**
+ * A first email may go to this contact: its mail server confirmed the mailbox, or unconfirmed ones are
+ * allowed, or you chose the address yourself. "invalid" never is (sendStep records it as bounced instead).
+ */
+export const mayGetFirstEmail = (mailboxCheck: string | null, confirmedOnly: boolean, chosen = false): boolean =>
+  confirmedOnly && !chosen ? mailboxCheck === 'valid' : mailboxCheck !== 'invalid';
 
 /**
  * Why this contact's first email would bounce (its mail server says the mailbox doesn't exist), or null.
@@ -325,7 +383,7 @@ export async function sendStep(
       await markBounced(lead.id, gone);
       return { status: 'bounced', lead, type, reason: gone };
     }
-    if (!mayGetFirstEmail(lead.mailboxCheck, confirmedOnly)) {
+    if (!mayGetFirstEmail(lead.mailboxCheck, confirmedOnly, chosenByYou(lead))) {
       return { status: 'skipped', lead, type, reason: `its mail server didn't confirm ${lead.email}; it stays approved until it does` };
     }
   }
@@ -412,8 +470,12 @@ export interface OutreachSummary {
   skipped: number;
   /** Approved contacts held back: a conversation is going with their company, or their mailbox isn't confirmed. */
   waiting: number;
+  /** Sent today to the companies found for you, of DAILY_LIMIT. */
   sentToday: number;
   dailyLimit: number;
+  /** Sent today to companies you added, of PICKS_DAILY_LIMIT. */
+  picksSentToday: number;
+  picksDailyLimit: number;
   inbox: InboxSummary | null;
   stoppedBecause: string | null;
   durationSec: number;
@@ -421,7 +483,8 @@ export interface OutreachSummary {
 
 /**
  * The daily routine: check the inbox (replies and bounces stop sequences), send due follow-ups, then
- * first emails to approved leads, within DAILY_LIMIT and with a random pause between emails.
+ * first emails to approved leads, with a random pause between emails. Companies you added go first, within
+ * PICKS_DAILY_LIMIT; the others share DAILY_LIMIT.
  */
 export async function runOutreach(options: OutreachOptions = {}): Promise<OutreachSummary> {
   const started = Date.now();
@@ -437,6 +500,8 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
     waiting: 0,
     sentToday: 0,
     dailyLimit: env.DAILY_LIMIT,
+    picksSentToday: 0,
+    picksDailyLimit: env.PICKS_DAILY_LIMIT,
     inbox: null,
     stoppedBecause: null,
     durationSec: 0,
@@ -447,7 +512,7 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
     log.warn(reason);
   };
   const finish = async () => {
-    summary.sentToday = await sentToday();
+    [summary.sentToday, summary.picksSentToday] = await Promise.all([sentToday('found'), sentToday('yours')]);
     summary.durationSec = Math.round((Date.now() - started) / 1000);
     return summary;
   };
@@ -488,23 +553,27 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
 
   const { limit: dailyLimit, warmup } = await todaysLimit();
   summary.dailyLimit = dailyLimit;
-  const limitReached = `Today's limit is reached (${dailyLimit}${warmup ? ' during the warm-up' : ''}). The rest goes out tomorrow.`;
-  const leftToday = Math.max(0, dailyLimit - (await sentToday()));
-  const budget = Math.min(leftToday, options.limit ?? Number.POSITIVE_INFINITY);
+  const limits: Record<Lane, number> = { yours: env.PICKS_DAILY_LIMIT, found: dailyLimit };
+  const limitReached: Record<Lane, string> = {
+    yours: `Today's ${limits.yours} emails to companies you added are sent (PICKS_DAILY_LIMIT). The rest goes out tomorrow.`,
+    found: `Today's limit is reached (${dailyLimit}${warmup ? ' during the warm-up' : ''}). The rest goes out tomorrow.`,
+  };
+  const leftIn = async (lane: Lane) => Math.max(0, limits[lane] - (await sentToday(lane)));
+  const left: Record<Lane, number> = { yours: await leftIn('yours'), found: await leftIn('found') };
   const followups = options.followups !== false && (inboxChecked || dryRun) ? await dueFollowups() : [];
   const { queue, waiting, unconfirmed }: InitialQueue =
     options.initial !== false ? await initialQueue(confirmedOnly) : { queue: [], waiting: 0, unconfirmed: 0 };
   summary.waiting = waiting;
-  const plan: Array<[OutreachLead, EmailType]> = [
-    ...followups.map((lead): [OutreachLead, EmailType] => [lead, followupDue(lead) ?? 'FOLLOWUP_1']),
-    ...queue.map((lead): [OutreachLead, EmailType] => [lead, 'INITIAL']),
-  ].slice(0, budget);
-  emit({ type: 'plan', dryRun, followups: followups.length, initial: queue.length, waiting, unconfirmed, leftToday, total: plan.length });
-  if (budget <= 0) {
-    stop(limitReached);
+  const plan = planEmails(followups, queue, left, options.limit);
+  emit({ type: 'plan', dryRun, followups: followups.length, initial: queue.length, waiting, unconfirmed, leftToday: left.yours + left.found, total: plan.length });
+  // Limits that hold emails back today: said when the run ends.
+  const held = new Set<Lane>((['yours', 'found'] as const).filter((lane) => left[lane] === 0 && [...followups, ...queue].some((lead) => laneOf(lead) === lane)));
+  const stopForLimits = () => stop([...held].map((lane) => limitReached[lane]).join(' '));
+  if (plan.length === 0) {
+    if (left.yours + left.found === 0) held.add('found');
+    if (held.size > 0) stopForLimits();
     return finish();
   }
-  if (plan.length === 0) return finish();
 
   const config = dryRun ? null : requireMailConfig();
   const fromAddress = config?.user ?? env.GMAIL_USER ?? 'you@gmail.com';
@@ -518,9 +587,10 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
         stop('Sending is paused on the Outreach page; the rest goes out after you resume.');
         break;
       }
-      if (!dryRun && (await sentToday()) >= dailyLimit) {
-        stop(limitReached);
-        break;
+      // Counted before every email: another computer sharing the database may have sent some.
+      if (!dryRun && (await leftIn(laneOf(lead))) === 0) {
+        held.add(laneOf(lead));
+        continue;
       }
       const closedNow = checkWindow ? outsideSendWindow() : null;
       if (closedNow) {
@@ -564,6 +634,7 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
   } finally {
     mailer.close();
   }
+  if (held.size > 0 && !summary.stoppedBecause && !options.signal?.aborted) stopForLimits();
   return finish();
 }
 
@@ -575,8 +646,9 @@ const EXAMPLE_GMAIL_USER = 'you@gmail.com';
 export async function outreachStatus() {
   const bounces = await bounceState();
   const confirmedOnly = confirmedOnlyNow(bounces);
-  const [today, limit, setupIssues, queue, followups, byStatus] = await Promise.all([
-    sentToday(),
+  const [today, picksToday, limit, setupIssues, queue, followups, byStatus] = await Promise.all([
+    sentToday('found'),
+    sentToday('yours'),
     todaysLimit(),
     sendingSetupIssues(),
     initialQueue(confirmedOnly),
@@ -587,9 +659,17 @@ export async function outreachStatus() {
     dryRun: env.DRY_RUN,
     mailConfigured: Boolean(env.GMAIL_USER && env.GMAIL_APP_PASSWORD && env.GMAIL_USER !== EXAMPLE_GMAIL_USER),
     sender: env.GMAIL_USER ?? null,
+    // Of the companies found for you: DAILY_LIMIT, warm-up included.
     dailyLimit: limit.limit,
     warmup: limit.warmup,
     sentToday: today,
+    // Companies you added: their own daily limit, on top. readyToSend and followupsDue count them too.
+    picks: {
+      dailyLimit: env.PICKS_DAILY_LIMIT,
+      sentToday: picksToday,
+      readyToSend: queue.queue.filter(addedByYou).length,
+      followupsDue: followups.filter(addedByYou).length,
+    },
     delaySec: [env.MIN_DELAY_SEC, env.MAX_DELAY_SEC],
     sendWindow: { label: describeSendWindow(sendWindow()), closed: outsideSendWindow() },
     followupDays: [env.FOLLOWUP_1_DAYS, env.FOLLOWUP_2_DAYS],

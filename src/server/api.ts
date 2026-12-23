@@ -12,6 +12,7 @@ import { discover, type DiscoverResult } from '../jobs/discover.js';
 import { enrich, recalculate, type EnrichSummary } from '../jobs/enrich.js';
 import { fitCheck, kindLabel, type FitCheckSummary } from '../jobs/fitcheck.js';
 import { personalize, type PersonalizeSummary } from '../jobs/personalize.js';
+import { preparePick } from '../jobs/pick.js';
 import { describeOutreachEvent } from '../jobs/send.js';
 import { sendingPaused } from '../services/appSettings.js';
 import {
@@ -29,8 +30,10 @@ import {
   LINKEDIN_NOTE_LIMIT,
   lineContext,
   linkedinNote,
+  PITCHES,
   projectFor,
   sendingSetupIssues,
+  templateFor,
   type LinkedinNoteCompany,
 } from '../services/composer.js';
 import { RETRY_UNREACHABLE_WHERE } from '../services/enrichment.js';
@@ -40,6 +43,7 @@ import { checkInbox, type InboxSummary } from '../services/inbox.js';
 import { linkedinSearchLinks, parseStoredPeople } from '../services/linkedin.js';
 import { ollamaStatus } from '../services/ollama.js';
 import { markReplied, nextFollowupAt, outreachResults, outreachStatus, runOutreach, sendTestEmail, type OutreachSummary } from '../services/outreach.js';
+import { addPick, lookUp, setPitch } from '../services/picks.js';
 import { loadProjects } from '../services/projects.js';
 import { quotaUsed } from '../services/quota.js';
 import type { RecalculateSummary } from '../services/rescore.js';
@@ -55,7 +59,7 @@ import {
   reviewGroups,
   setLeadStatus,
 } from '../services/review.js';
-import { loadTemplate } from '../services/template.js';
+import { FIRST_EMAILS, loadTemplate } from '../services/template.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { parseBoundary } from '../utils/geo.js';
 import { createLogger } from '../utils/logger.js';
@@ -78,7 +82,7 @@ const companyQuery = z.object({
   status: z.enum(['all', 'pending', 'scored', 'qualified', 'below']).default('all'),
   minScore: z.coerce.number().int().optional(),
   hasEmail: z.stringbool().optional(),
-  kind: z.enum(['all', 'product', 'hiring', 'applied']).default('all'),
+  kind: z.enum(['all', 'product', 'hiring', 'applied', 'picked']).default('all'),
   sort: z.enum(['score', 'name', 'newest']).default('score'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
@@ -90,7 +94,7 @@ const leadQuery = z.object({
   minScore: z.coerce.number().int().optional(),
   q: z.string().trim().optional(),
   lineSource: z.enum(['OLLAMA', 'FALLBACK', 'MANUAL', 'NONE']).optional(),
-  kind: z.enum(['all', 'product', 'hiring']).default('all'),
+  kind: z.enum(['all', 'product', 'hiring', 'picked']).default('all'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -100,6 +104,15 @@ const leadPatch = z.object({
   name: z.string().max(120).nullable().optional(),
   status: z.enum(['READY', 'NEW', 'REJECTED']).optional(),
 });
+
+/** Optional text: trimmed, and empty is null. */
+const optionalText = (max: number) =>
+  z.preprocess((value) => (typeof value === 'string' ? value.trim() || null : value), z.string().max(max).nullish());
+
+/** What you pasted to add a company: its website, a job post, someone's address there. */
+const pickLookupBody = z.object({ website: optionalText(1000), jobUrl: optionalText(1000), email: optionalText(254) });
+const pickBody = pickLookupBody.extend({ role: optionalText(254), name: optionalText(254), pitch: z.enum(PITCHES).default('job') });
+const pitchBody = z.object({ pitch: z.enum(PITCHES), role: optionalText(254) });
 
 /** Outreach page tabs. */
 const OUTREACH_VIEWS = {
@@ -225,6 +238,7 @@ function companyWhere(q: z.infer<typeof companyQuery>): Prisma.CompanyWhereInput
   if (q.kind === 'product') and.push(PRODUCT_COMPANY_WHERE);
   if (q.kind === 'hiring') and.push({ hiring: true });
   if (q.kind === 'applied') and.push({ appliedAt: { not: null } });
+  if (q.kind === 'picked') and.push({ pickedAt: { not: null } });
   return { AND: and };
 }
 
@@ -414,6 +428,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         hiring: c.hiring,
         jobsUrl: c.jobsUrl,
         appliedAt: c.appliedAt,
+        pickedAt: c.pickedAt,
       })),
     };
   });
@@ -449,6 +464,22 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         throw new NotFoundError('Company not found');
       });
     return { appliedAt: company.appliedAt };
+  });
+
+  app.patch('/api/companies/:id/pitch', async (request) => {
+    const { id } = idParam.parse(request.params);
+    const { pitch, role } = pitchBody.parse(request.body);
+    return setPitch(id, pitch, role ?? null);
+  });
+
+  // ─── Companies you add ────────────────────────────────────────────────────
+
+  app.post('/api/picks/lookup', async (request) => lookUp(pickLookupBody.parse(request.body)));
+
+  app.post('/api/picks', async (request, reply) => {
+    const picked = await addPick(pickBody.parse(request.body));
+    const job = startPick({ companyId: picked.companyId }, picked.name);
+    return reply.status(201).send({ ...picked, job: { ...job, waitingFor: jobs.waitingFor(job.id) } });
   });
 
   // ─── LinkedIn ─────────────────────────────────────────────────────────────
@@ -508,7 +539,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
     const [counts, ollama, templateError] = await Promise.all([
       reviewCounts(city),
       ollamaStatus(),
-      loadTemplate('initial').then(
+      Promise.all(FIRST_EMAILS.map(loadTemplate)).then(
         () => null,
         (error: Error) => error.message,
       ),
@@ -532,14 +563,16 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
     const q = leadQuery.parse(request.query);
     const where = leadWhere(q);
     const include = { company: { select: { ...LEAD_COMPANY_SELECT, homepageText: true } } } satisfies Prisma.LeadInclude;
-    const [projects, template] = await Promise.all([
+    const [projects, internship, job] = await Promise.all([
       // A broken projects.json or template shows up in the email preview; the list still loads.
       loadProjects().catch(() => null),
-      loadTemplate('initial').catch(() => null),
+      loadTemplate(templateFor('initial', null)).catch(() => null),
+      loadTemplate(templateFor('initial', { pitch: 'job' })).catch(() => null),
     ]);
     type LeadRow = Prisma.LeadGetPayload<{ include: typeof include }>;
     const view = ({ company, ...lead }: LeadRow) => {
       const match = projects ? projectFor(company, projects) : null;
+      const template = [internship, job].find((t) => t?.name === templateFor('initial', company));
       const { homepageText: _text, fitCheck: _verdict, ...companyFields } = company ?? { homepageText: null, fitCheck: null };
       return {
         ...lead,
@@ -854,6 +887,19 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
     }, { type: 'contacts', ...params });
   };
 
+  const startPick = (params: JobBodyOf<'pick'>, name = `company #${params.companyId}`) =>
+    jobs.start(
+      'pick',
+      `Add · ${name}`,
+      async (ctx) => {
+        ctx.progress(0, 1);
+        const summary = await preparePick(params.companyId, ctx);
+        ctx.progress(1, 1);
+        return summary;
+      },
+      { type: 'pick', ...params },
+    );
+
   const startSend = (params: JobBodyOf<'send'>) => {
     const what = params.followupsOnly ? 'follow-ups' : 'follow-ups and first emails';
     const label = `${env.DRY_RUN ? 'Dry run' : 'Send'} · ${what}${params.limit ? ` (up to ${params.limit})` : ''}`;
@@ -917,6 +963,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         return startScore(body);
       case 'contacts':
         return startContacts(body);
+      case 'pick':
+        return startPick(body);
       case 'fitcheck':
         return startFitcheck(body);
       case 'personalize':

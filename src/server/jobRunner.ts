@@ -10,7 +10,7 @@ const log = createLogger('jobs');
 const MAX_EVENTS = 400;
 const MAX_HISTORY = 25;
 
-export type JobType = 'discover' | 'enrich' | 'recalculate' | 'fitcheck' | 'personalize' | 'send' | 'inbox' | 'contacts';
+export type JobType = 'discover' | 'enrich' | 'recalculate' | 'fitcheck' | 'personalize' | 'send' | 'inbox' | 'contacts' | 'pick';
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
 /**
@@ -18,7 +18,7 @@ export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
  * started; jobs in different lanes run at the same time (scoring one city while the AI checks another,
  * or while emails go out).
  */
-export type JobLane = 'web' | 'ai' | 'mail';
+export type JobLane = 'web' | 'ai' | 'mail' | 'pick';
 
 export const JOB_LANES: Record<JobType, readonly JobLane[]> = {
   discover: ['web'],
@@ -31,6 +31,8 @@ export const JOB_LANES: Record<JobType, readonly JobLane[]> = {
   contacts: ['web'],
   // Rewrites every score from the stored breakdowns: not while scoring or AI checks change them.
   recalculate: ['web', 'ai'],
+  // A company you just added: a few seconds' work that never waits behind an hour of bulk scoring.
+  pick: ['pick'],
 };
 
 export interface JobEvent {

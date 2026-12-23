@@ -127,6 +127,17 @@ export function withSizeItem(breakdown: readonly ScoreItem[], domain: string | n
 }
 
 /**
+ * The breakdown of a company you added yourself: the "added by you" item first, and none of the penalties,
+ * since your pick outweighs what the rules guessed from its site (a marketing-heavy homepage, the AI check
+ * calling it something else, a big employer, only a shared inbox). Applied last, after every other item is
+ * in place. Other companies lose the item.
+ */
+export function withPickItem(breakdown: readonly ScoreItem[], picked: boolean): ScoreItem[] {
+  const rest = breakdown.filter((item) => ruleOf(item) !== 'addedByYou');
+  return picked ? [scoreItem('addedByYou'), ...rest.filter((item) => item.points >= 0)] : rest;
+}
+
+/**
  * Scores how good a fit a company is for a backend internship (default points, see SCORE_POINTS):
  *   +3 backend tech or role mentioned     +1 app/product development
  *   +2 careers page mentions interns       +2 a named/leader email (HIGH confidence)

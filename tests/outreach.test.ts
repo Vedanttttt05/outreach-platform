@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifySmtpError, describeEmail, MailAccountError, RecipientRejectedError } from '../src/services/mailer.js';
-import { buildEmail, dailyLimitFor, followupDue, nextFollowupAt, outsideSendWindow, type OutreachLead, mayGetFirstEmail, tooManyBounces } from '../src/services/outreach.js';
+import { buildEmail, dailyLimitFor, followupDue, nextFollowupAt, outsideSendWindow, type OutreachLead, chosenByYou, mayGetFirstEmail, planEmails, tooManyBounces } from '../src/services/outreach.js';
 import { describeSendWindow, formatLocal, inSendWindow, nextSendWindow, startOfDay, type SendWindow } from '../src/utils/time.js';
 
 const day = (iso: string) => new Date(iso);
@@ -20,6 +20,55 @@ describe('follow-up schedule (FOLLOWUP_1_DAYS=4, FOLLOWUP_2_DAYS=7)', () => {
       expect(nextFollowupAt({ status, lastContactedAt: sent })).toBeNull();
       expect(followupDue({ status, lastContactedAt: sent }, day('2027-01-01T00:00:00Z'))).toBeNull();
     }
+  });
+});
+
+describe('planEmails (companies you added have their own limit, and go first)', () => {
+  const lead = (name: string, picked: boolean, status: 'READY' | 'SENT' | 'FOLLOWUP_1' = 'READY') => ({
+    name,
+    status,
+    lastContactedAt: day('2026-10-01T05:00:00Z'),
+    company: { pickedAt: picked ? day('2026-10-01T05:00:00Z') : null },
+  });
+  const names = (plan: ReturnType<typeof planEmails<ReturnType<typeof lead>>>) => plan.map(([l, type]) => `${l.name}:${type}`);
+
+  it('sends yours first, each within its own limit', () => {
+    const due = [lead('found-due', false, 'SENT'), lead('yours-due', true, 'FOLLOWUP_1')];
+    const queue = [lead('found-1', false), lead('found-2', false), lead('yours-1', true), lead('yours-2', true)];
+    expect(names(planEmails(due, queue, { yours: 2, found: 2 }))).toEqual([
+      'yours-due:FOLLOWUP_2',
+      'yours-1:INITIAL',
+      'found-due:FOLLOWUP_1',
+      'found-1:INITIAL',
+    ]);
+  });
+
+  it('holds back only the emails whose limit is full, and caps the whole run', () => {
+    const queue = [lead('found-1', false), lead('yours-1', true), lead('yours-2', true)];
+    expect(names(planEmails([], queue, { yours: 3, found: 0 }))).toEqual(['yours-1:INITIAL', 'yours-2:INITIAL']);
+    expect(names(planEmails([], queue, { yours: 0, found: 3 }))).toEqual(['found-1:INITIAL']);
+    expect(names(planEmails([], queue, { yours: 5, found: 5 }, 2))).toEqual(['yours-1:INITIAL', 'yours-2:INITIAL']);
+  });
+});
+
+describe('addresses you chose', () => {
+  it('get their first email unless their server says they do not exist', () => {
+    for (const check of ['catch_all', 'unknown', null]) {
+      expect(mayGetFirstEmail(check, true)).toBe(false);
+      expect(mayGetFirstEmail(check, true, true)).toBe(true);
+    }
+    expect(mayGetFirstEmail('invalid', true, true)).toBe(false);
+  });
+
+  it('are the ones you typed, and the ones found (not guessed) at companies you added', () => {
+    const yours = { pickedAt: day('2026-12-18T00:00:00Z') };
+    const found = { pickedAt: null };
+    expect(chosenByYou({ emailSource: 'MANUAL', company: found })).toBe(true);
+    for (const emailSource of ['HUNTER', 'SCRAPED_SITE', 'LISTING'] as const) {
+      expect(chosenByYou({ emailSource, company: yours })).toBe(true);
+      expect(chosenByYou({ emailSource, company: found })).toBe(false);
+    }
+    for (const emailSource of ['PATTERN_GUESS', 'NAME_PATTERN'] as const) expect(chosenByYou({ emailSource, company: yours })).toBe(false);
   });
 });
 

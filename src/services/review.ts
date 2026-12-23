@@ -1,7 +1,7 @@
 import { env, placeKey } from '../config/env.js';
 import { prisma, type LeadStatus, type Prisma } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
-import { composeEmail, EMAIL_COMPANY_SELECT, resumeFile, resumeName, sendingSetupIssues } from './composer.js';
+import { composeEmail, EMAIL_COMPANY_SELECT, resumeAttachment, sendingSetupIssues, templateFor } from './composer.js';
 import { isDepartmentMailbox, isFreeEmail } from './emailExtractor.js';
 import { PRODUCT_COMPANY_WHERE } from './fitCheck.js';
 import { MAILBOX_NOT_GONE } from './rescore.js';
@@ -21,15 +21,18 @@ export interface LeadFilters {
   q?: string;
   /** Only leads whose opening line was written this way. */
   lineSource?: 'OLLAMA' | 'FALLBACK' | 'MANUAL' | 'NONE';
-  /** Only product companies, or companies hiring now. */
-  kind?: 'all' | 'product' | 'hiring';
+  /** Only product companies, companies hiring now, or the ones you added yourself. */
+  kind?: 'all' | 'product' | 'hiring' | 'picked';
 }
 
 /**
  * Contacts worth an email: not a mailbox its mail server says doesn't exist, and (unless SHARED_INBOXES)
- * not a shared inbox like info@ or support@, which nobody who hires reads.
+ * not a shared inbox like info@ or support@, which nobody who hires reads. At a company you added yourself
+ * you see every contact, shared inboxes too, and decide.
  */
-const reachableContact = (): Prisma.LeadWhereInput => ({ ...MAILBOX_NOT_GONE, ...(env.SHARED_INBOXES ? {} : { confidence: { not: 'LOW' } }) });
+const reachableContact = (): Prisma.LeadWhereInput => ({
+  AND: [MAILBOX_NOT_GONE, env.SHARED_INBOXES ? {} : { OR: [{ confidence: { not: 'LOW' } }, { company: { pickedAt: { not: null } } }] }],
+});
 
 /**
  * review   NEW leads of companies scoring MIN_SCORE+ with a contact worth emailing (the queue)
@@ -45,6 +48,7 @@ export function leadWhere(filters: LeadFilters): Prisma.LeadWhereInput {
   if (filters.minScore !== undefined) and.push({ company: { score: { gte: filters.minScore } } });
   if (filters.kind === 'product') and.push({ company: PRODUCT_COMPANY_WHERE });
   if (filters.kind === 'hiring') and.push({ company: { hiring: true } });
+  if (filters.kind === 'picked') and.push({ company: { pickedAt: { not: null } } });
   if (filters.lineSource === 'NONE') and.push({ personalizedLine: null });
   else if (filters.lineSource) and.push({ lineSource: filters.lineSource });
   if (filters.q) {
@@ -85,6 +89,9 @@ export const LEAD_COMPANY_SELECT = {
   jobsUrl: true,
   hiring: true,
   appliedAt: true,
+  pickedAt: true,
+  pitch: true,
+  openRole: true,
   city: { select: { name: true } },
 } satisfies Prisma.CompanySelect;
 
@@ -183,7 +190,8 @@ export const inAutoApproveArea = (city: string | null, locality: string | null, 
  * AUTO_APPROVE_MIN_SCORE: queued leads with a HIGH-confidence contact and an opening line, at companies
  * scoring at least that, become READY without a review. Contacts that don't look like a person's own
  * mailbox (autoApproveProblem), or whose mail server didn't confirm the mailbox (unless SEND_UNCONFIRMED),
- * stay in Review. Returns how many (0 when disabled).
+ * stay in Review, as do companies you added yourself (you'll want to read what they get). Returns how many
+ * (0 when disabled).
  */
 export async function autoApprove(): Promise<number> {
   if (env.AUTO_APPROVE_MIN_SCORE === undefined) return 0;
@@ -193,6 +201,7 @@ export async function autoApprove(): Promise<number> {
         leadWhere({ view: 'review', minScore: env.AUTO_APPROVE_MIN_SCORE }),
         { confidence: 'HIGH' },
         HAS_LINE,
+        { company: { pickedAt: null } },
         // Unconfirmed mailboxes get no first email (SEND_UNCONFIRMED), so they wait in Review.
         env.SEND_UNCONFIRMED ? {} : { mailboxCheck: 'valid' },
       ],
@@ -212,6 +221,8 @@ export interface EmailPreview {
   subject: string;
   text: string;
   html: string;
+  /** Where its wording comes from (the job email for companies you asked for a job). */
+  template: string;
   /** File name of the resume that would be attached, or null when there's no file to attach. */
   attachment: string | null;
   /** Things to fix before sending for real (example .env values, missing resume...). */
@@ -229,7 +240,8 @@ export async function previewEmail(id: number): Promise<EmailPreview> {
     subject: email.subject ?? '',
     text: email.text,
     html: email.html,
-    attachment: resumeFile() ? resumeName() : null,
+    template: `templates/${templateFor('initial', lead.company)}.md`,
+    attachment: resumeAttachment(lead.company)?.filename ?? null,
     setupIssues: await sendingSetupIssues(),
   };
 }
