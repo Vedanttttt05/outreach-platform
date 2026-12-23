@@ -79,6 +79,36 @@ export interface RecalculateSummary {
   contactsRegraded: number;
 }
 
+/** The stored facts a company's score comes from. */
+export const RESCORE_SELECT = {
+  scoreBreakdown: true,
+  fitCheck: true,
+  productCompany: true,
+  productName: true,
+  productSignals: true,
+  domain: true,
+  pickedAt: true,
+} satisfies Prisma.CompanySelect;
+export type RescorableCompany = Prisma.CompanyGetPayload<{ select: typeof RESCORE_SELECT }>;
+
+/**
+ * A company's breakdown with today's points and rules, from what was stored when its site was read.
+ * `confidences` are its contacts' grades; without contacts, the contact items stay as they are.
+ */
+export function rescored(company: RescorableCompany, confidences: readonly Confidence[]): { breakdown: ScoreItem[]; productName: string | null } {
+  const verdict = parseStoredVerdict(company.fitCheck);
+  const signals = parseStoredSignals(company.productSignals);
+  // Product companies found by a later discovery (YC) get their points without a re-crawl, before
+  // the verdict's items (a listed company needs no product item of its own).
+  const listed = withProductItem(repriceBreakdown(parseBreakdown(company.scoreBreakdown)), company.productCompany);
+  let breakdown = withSizeItem(verdict ? withFitVerdict(listed, verdict, signals) : listed, company.domain);
+  if (confidences.length > 0) breakdown = withContactItems(breakdown, confidences);
+  return {
+    breakdown: withPickItem(breakdown, company.pickedAt !== null),
+    productName: verdict ? ownProduct(verdict, signals) : company.productName,
+  };
+}
+
 const BATCH = 1_000;
 const UPDATE_CHUNK = 500;
 
@@ -113,19 +143,7 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
   for (let cursor = 0; ; ) {
     const batch = await prisma.company.findMany({
       where: { ...scope, id: { gt: cursor } },
-      select: {
-        id: true,
-        name: true,
-        score: true,
-        fitScore: true,
-        scoreBreakdown: true,
-        fitCheck: true,
-        productCompany: true,
-        productName: true,
-        productSignals: true,
-        domain: true,
-        pickedAt: true,
-      },
+      select: { id: true, name: true, score: true, fitScore: true, ...RESCORE_SELECT },
       orderBy: { id: 'asc' },
       take: BATCH,
     });
@@ -140,22 +158,12 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
     for (const company of batch) {
       summary.checked++;
       const stored = parseBreakdown(company.scoreBreakdown);
-      const verdict = parseStoredVerdict(company.fitCheck);
-      const signals = parseStoredSignals(company.productSignals);
-      // Product companies found by a later discovery (YC) get their points without a re-crawl, before
-      // the verdict's items (a listed company needs no product item of its own).
-      const listed = withProductItem(repriceBreakdown(stored), company.productCompany);
-      let breakdown = withSizeItem(verdict ? withFitVerdict(listed, verdict, signals) : listed, company.domain);
-      const productName = verdict ? ownProduct(verdict, signals) : company.productName;
       const own = contactsOf.get(company.id) ?? [];
-      if (own.length > 0) {
-        const graded = own.map((contact) => ({ contact, ...regradeContact(contact, company.name) }));
-        for (const { contact, confidence, name } of graded) {
-          if (confidence !== contact.confidence || name !== contact.name) contactUpdates.push({ id: contact.id, confidence, name });
-        }
-        breakdown = withContactItems(breakdown, graded.map((g) => g.confidence));
+      const graded = own.map((contact) => ({ contact, ...regradeContact(contact, company.name) }));
+      for (const { contact, confidence, name } of graded) {
+        if (confidence !== contact.confidence || name !== contact.name) contactUpdates.push({ id: contact.id, confidence, name });
       }
-      breakdown = withPickItem(breakdown, company.pickedAt !== null);
+      const { breakdown, productName } = rescored(company, graded.map((g) => g.confidence));
       const totals = scoreTotals(breakdown);
       if (company.score >= env.MIN_SCORE) summary.qualifiedBefore++;
       if (totals.score >= env.MIN_SCORE) summary.qualifiedAfter++;

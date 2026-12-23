@@ -66,7 +66,8 @@ async function resolveCities(cityName: string | undefined): Promise<City[]> {
   return cities;
 }
 
-function selectSources(options: DiscoverOptions, activeCities: readonly City[]): Source[] {
+/** The enabled sources that list companies of your field, in the order they run. */
+export function selectSources(options: DiscoverOptions, activeCities: readonly City[]): Source[] {
   const sources = createSources({ cities: activeCities, mcaFile: options.mcaFile, listFile: options.listFile, listProduct: options.listProduct });
   if (options.source) {
     const source = sources.find((s) => s.name === options.source)!;
