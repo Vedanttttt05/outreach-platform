@@ -667,11 +667,11 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
     const view = ({ company, ...lead }: LeadRow) => {
       const match = projects ? projectFor(company, projects) : null;
       const template = [internship, job].find((t) => t?.name === templateFor('initial', company));
-      const { homepageText: _text, fitCheck: _verdict, ...companyFields } = company ?? { homepageText: null, fitCheck: null };
+      const { homepageText: _text, fitCheck: _verdict, productSignals, ...companyFields } = company ?? { homepageText: null, fitCheck: null, productSignals: null };
       return {
         ...lead,
         greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK,
-        company: company && { ...companyFields, pitch: company.pitch ?? profile().ask, city: company.city?.name ?? null, product: isProduct(company), hiring: isHiringNow(company), ...typeView(company) },
+        company: company && { ...companyFields, pitch: company.pitch ?? profile().ask, city: company.city?.name ?? null, product: isProduct(company), hiring: isHiringNow(company), ...typeView(company), signsRead: productSignals !== null },
         project: match && { name: match.project.name, because: match.sharedTech.length ? match.sharedTech : match.topics },
         // The email around the opening line, so the card reads like the email it edits.
         context: template ? lineContext(template, { lead, company }, projects) : null,

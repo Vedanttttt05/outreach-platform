@@ -99,7 +99,9 @@ describe('the lists', () => {
     for (const c of [near, remote]) await contact(c, { status: 'NEW' });
     expect(await names('/api/companies?city=outside')).toEqual(['Remote']);
     expect(await names(`/api/companies?city=${pune.id}`)).toEqual(['Near']);
-    expect((await get('/api/leads?city=outside')).items.map((lead: any) => lead.company.name)).toEqual(['Remote']);
+    const { items } = await get('/api/leads?city=outside');
+    expect(items).toMatchObject([{ company: { name: 'Remote', type: 'PRODUCT', signsRead: false } }]);
+    expect(items[0].company).not.toHaveProperty('productSignals');
     expect((await get('/api/review/status?city=outside')).counts).toMatchObject({ toReview: 1 });
     expect(await get('/api/overview')).toMatchObject({ outside: { country: 'India', companies: 1, qualified: 1, leads: 1 }, totals: { companies: 2, leads: 2 }, cities: [{ name: 'Pune', companies: 1 }] });
     expect((await ask('POST', '/api/leads/approve-all', { minScore: 5, city: 'outside' })).body).toEqual({ approved: 1 });

@@ -284,7 +284,7 @@ export async function render(root, params) {
     <div class="page-header">
       <div>
         <h1>Companies</h1>
-        <p>${types ? 'In the order they’d be emailed: yours, then product companies, then by score.' : 'Highest score first.'} Click a company to see why it scored that way and who to contact.</p>
+        <p>${types ? 'Yours come first, then product companies by score, and agencies last.' : 'Highest score first.'} Click a company to see why it scored that way and who to contact.</p>
       </div>
     </div>
     <div class="toolbar filters">

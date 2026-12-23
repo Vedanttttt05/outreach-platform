@@ -123,6 +123,7 @@ export const LEAD_COMPANY_SELECT = {
   typeByYou: true,
   emailAnywayAt: true,
   openings: true,
+  productSignals: true,
   appliedAt: true,
   pickedAt: true,
   pitch: true,

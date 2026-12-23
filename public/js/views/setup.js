@@ -82,8 +82,14 @@ function targetingCard(t) {
   if (!t.available) return '';
   const { emailed, agency, unclear, not_fit: other, large } = t.approved;
   const some = (n, one, many) => (n ? `${fmt.number(n)} ${n === 1 ? one : many}` : '');
-  const waiting = [some(agency, 'agency', 'agencies'), some(unclear, 'unclear one', 'unclear ones'), some(other, 'in another business', 'in other businesses')].filter(Boolean);
+  const waiting = [
+    some(agency, 'agency', 'agencies'),
+    some(unclear, 'unclear one', 'unclear ones'),
+    some(other, 'in another line of business', 'in other lines of business'),
+    some(large, 'too big for a cold email', 'too big for a cold email'),
+  ].filter(Boolean);
   const total = emailed + agency + unclear + other + large;
+  const chosen = t.whoToEmail === 'product';
   const radio = (value, label) => html`<label><input type="radio" name="whoToEmail" value="${value}" ${t.whoToEmail === value ? 'checked' : ''}> ${label}</label>`;
   return html`<section class="card pick-form settings" id="targeting">
     <div class="card-head"><div><h2>Who to email</h2><p>Saved as you choose. It counts for auto-approve, the autopilot and every first email.</p></div></div>
@@ -91,7 +97,7 @@ function targetingCard(t) {
       <div class="choice">${radio('product', 'Product companies, and others that are hiring')}${radio('everyone', 'Every company that qualifies')}</div>
       <small>With the first choice, agencies never get one, even while they’re hiring, and a company that isn’t clear waits in Review until you say what it is. Companies you add yourself, and follow-ups to anyone you already wrote to, go out either way.</small>
       ${total
-        ? html`<small>Of the ${fmt.number(total)} companies you’ve approved, ${t.whoToEmail === 'product' ? '' : 'it would email '}${fmt.number(emailed)}${t.whoToEmail === 'product' ? ' are the kind you email' : ''}${waiting.length ? html` and ${waiting.join(', ')} ${t.whoToEmail === 'product' ? 'wait' : 'would wait'}` : ''}.</small>`
+        ? html`<small>Of the ${fmt.number(total)} companies you’ve approved, ${fmt.number(emailed)} ${chosen ? 'are of that kind' : 'would still get their email'}.${waiting.length ? ` ${chosen ? 'These wait' : 'These would wait'}: ${waiting.join(', ')}.` : ''}</small>`
         : ''}
     </fieldset>
     <div class="field"><span class="field-label">Map listings</span>

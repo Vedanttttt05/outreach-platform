@@ -40,10 +40,13 @@ const HOLDS = {
 };
 /** Held for what the company is ("Who to email" on the Setup page), and the answers that let it go. */
 const TYPE_HOLDS = {
-  large: ['Too big to answer a cold email, so it never gets one. Apply on its site instead.', []],
-  agency: ['It builds software for clients, and you email product companies only.', ['product', 'anyway']],
-  unclear: ['Is this a product company? Its site doesn’t make that clear, so it waits for you.', ['product', 'agency', 'anyway']],
-  not_fit: ['It’s in another line of business and isn’t hiring, so it gets no email.', ['product', 'anyway']],
+  large: () => ['Too big to answer a cold email, so it never gets one. Apply on its site instead.', []],
+  agency: () => ['It builds software for clients, and you email product companies only.', ['product', 'anyway']],
+  unclear: (c) => [
+    `Is this a product company? Its site ${c.signsRead ? 'doesn’t make that clear' : 'hasn’t been checked for that yet'}, so it waits for you.`,
+    ['product', 'agency', 'anyway'],
+  ],
+  not_fit: () => ['It’s in another line of business and isn’t hiring, so it gets no email.', ['product', 'anyway']],
 };
 const TYPE_ANSWERS = {
   product: (c) => html`<button class="btn btn-sm" data-action="type" data-type="PRODUCT" data-company="${c.id}">Product company</button>`,
@@ -60,7 +63,7 @@ function yourAnswer(c) {
 }
 
 const holdNote = (lead, c) => {
-  if (TYPE_HOLDS[lead.hold] && c.id) return typeHoldNote(TYPE_HOLDS[lead.hold], c);
+  if (TYPE_HOLDS[lead.hold] && c.id) return typeHoldNote(TYPE_HOLDS[lead.hold](c), c);
   const hold = HOLDS[lead.hold];
   if (!hold || !c.id) return '';
   // A server that accepts any address can't confirm anyone else there either.
@@ -444,7 +447,7 @@ export async function render(root, params) {
     const el = page.querySelector('#review-held');
     el.hidden = filters.view !== 'ready' || !counts.held;
     el.innerHTML = html`${icon('clock')}<div><strong>${fmt.number(counts.held)} of ${fmt.number(counts.readyCompanies)} approved companies get no email for now.</strong>
-      Each says why. Look for someone else there, or write to them on LinkedIn: the <a href="#/linkedin">LinkedIn page</a> has a few for each day.</div>`.toString();
+      Each says why, and what you can do. The <a href="#/linkedin">LinkedIn page</a> has a few to write to each day.</div>`.toString();
   };
 
   const refreshCounts = async () => {

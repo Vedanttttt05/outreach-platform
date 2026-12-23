@@ -279,11 +279,12 @@ function sourcesCard(config) {
   const row = (state, name, hint, label) =>
     html`<li><span class="dot ${state}"></span><div class="name">${name}</div><span class="source-state ${state}">${label}</span><div class="hint">${hint}</div></li>`;
   const { hunter, ollama } = config;
+  const mapsLast = (key) => Number(config.sources[key] === 'maps off');
   return html`
     <div class="card">
       <div class="card-head"><div><h2>Sources and services</h2><p>Keys live in <code>.env</code>; restart the UI after changing them.</p></div></div>
       <ul class="source-grid">
-        ${SOURCES.filter(([key]) => key in config.sources).map(([key, name, hint]) => {
+        ${SOURCES.filter(([key]) => key in config.sources).sort(([a], [b]) => mapsLast(a) - mapsLast(b)).map(([key, name, hint]) => {
           const on = config.sources[key];
           if (on === true) return row('on', name, hint.includes('_') ? 'Key set' : hint, 'On');
           if (key === 'list') return row('on', name, hint, 'Import');
