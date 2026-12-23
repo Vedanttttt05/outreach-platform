@@ -1,7 +1,7 @@
 {
   "name": "outreach-platform",
   "version": "0.1.0",
-  "description": "Cold-email automation for backend internship outreach: discover, enrich, score, personalize, review, send, follow up.",
+  "description": "Cold-email automation for finding an internship or a job in any field: discover, enrich, score, personalize, review, send, follow up.",
   "private": true,
   "type": "module",
   "engines": {

@@ -67,7 +67,7 @@ export const GENERIC_LINE_WORDS: readonly string[] = [
 ];
 
 /**
- * {{projectLine}}: one of your projects from templates/projects.json, picked per company.
+ * {{projectLine}}: one of your work samples (Setup page), picked per company.
  * {{tech}} is the tech you share with the company (or your project's tech when none is shared),
  * {{topic}} a project topic found on their site, {{pitch}} the project's pitch (starting with a capital)
  * with its link.

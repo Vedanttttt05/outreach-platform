@@ -1,7 +1,7 @@
 # How outreach-platform works
 
-A self-hosted pipeline that finds small software companies, product startups among them, in the cities
-you choose, scores how well each fits a backend internship, writes the start of a personal email, and sends
+A self-hosted pipeline that finds small companies in your line of work, in the cities you choose, scores how
+well each fits the internship or job you want, writes the start of a personal email, and sends
 approved emails with follow-ups, while tracking replies and bounces. An autopilot does the daily routine
 while the UI runs, so your part is approving emails and answering replies. Everything runs on your machine:
 the data in Postgres, the AI in a local [Ollama](https://ollama.com) model, the email through your own
@@ -33,6 +33,33 @@ flowchart LR
 | Email | Nodemailer over Gmail SMTP; ImapFlow and mailparser for the inbox |
 | Config, logs, tests | Zod-validated `.env`, Pino, Vitest |
 
+## Fields and the profile
+
+Two things decide who the app writes to and what it says:
+
+- **A field** (`src/config/fields/`, one file each) is everything about a line of work: the words in company
+  names, map categories, which sources apply, scoring words and rule labels, the AI prompts, and who to look for
+  on LinkedIn.
+- **The profile** (`src/services/profile.ts`, stored in `AppSetting`) is you: the field, the role, who you
+  are, links, work samples and edited templates.
+
+The profile is read from the database when the server starts, before every job and in each command, so all
+machines sharing a database agree. The rest of the code asks `activeField()` and `profile()`
+(`src/services/activeProfile.ts`) for the current one. AI verdicts record their field and are ignored in
+another. Changing fields pauses sending, returns approved emails to Review and rescores every company; sent
+threads are never touched.
+
+The stages below describe the software field. The others work the same with their own words.
+
+### Adding a field
+
+1. Copy `src/config/fields/marketing.ts`, the shortest complete example, and fill in each part.
+   `FieldSpec` in `types.ts` explains them.
+2. Add its key to `FIELD_KEYS` in `types.ts` and the field to `FIELDS` in `index.ts`.
+3. Run `npm test`: `tests/fields.test.ts` checks every field.
+4. Discover a city with `DRY_RUN=true` and read 20 to 30 of its emails as the person receiving them. Keep
+   `experimental: true` until they read well.
+
 ## The stages
 
 ### 1. Cities
@@ -56,7 +83,7 @@ All sources run at the same time for each active city:
 - Geoapify and Foursquare when you add keys; GitHub organisations, the MCA company register and startup
   lists (CSV, such as the DPIIT list of recognised startups) on request.
 
-A place is kept only if it looks like a software company and belongs to the city: the address wins
+A place is kept only if it looks like a company in your field and belongs to the city: the address wins
 over map coordinates (listings are often pinned in the wrong place), then the boundary. Companies are
 de-duplicated by domain and normalised name, and saved in batches.
 
@@ -220,7 +247,8 @@ erDiagram
 | `src/jobs/` | The jobs (discover, enrich, fitcheck, contacts, personalize, pick, send, inbox), most also runnable from the CLI |
 | `src/server/` | The API, the job queue and the autopilot |
 | `src/cli/` | City and review commands, and running the UI without a terminal |
-| `src/config/` | Validated settings, scoring words and points, prompts, sending rules |
+| `src/config/fields/` | One file per line of work: what to search for, scoring words, prompts |
+| `src/config/` | Validated settings, points, words every field shares, sending rules |
 | `public/` | The web UI |
-| `templates/` | Email templates, the LinkedIn note, your projects |
+| `templates/` | Email templates and the LinkedIn note, as shipped |
 | `prisma/` | Schema and migrations |

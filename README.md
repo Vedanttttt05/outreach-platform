@@ -2,13 +2,17 @@
 
 [![CI](https://github.com/Vedanttttt05/outreach-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Vedanttttt05/outreach-platform/actions/workflows/ci.yml)
 
-A self-hosted cold-email pipeline for backend internship outreach:
+A self-hosted cold-email pipeline for finding an internship or a job, in any line of work:
 
 ```
 discover companies → enrich (website, emails, LinkedIn, tech stack) → score → personalize
   → review/approve → send → check replies → follow up → stats
                    ↘ LinkedIn: company pages, people, HR/founder searches, connection notes
 ```
+
+Pick a field on the Setup page (software, design, marketing, finance and accounting, core engineering, or
+your own) and say who you are. The companies it searches for, how they're scored and what the emails say
+follow from that. Everyone runs their own copy, with their own database and Gmail account.
 
 Built with Node.js, TypeScript, PostgreSQL and Prisma, with a local web UI. It deliberately avoids
 Google APIs, Google Maps scraping, LinkedIn scraping and cloud LLMs. Discovery uses OpenStreetMap and
@@ -58,6 +62,45 @@ npm run db:migrate
 ```bash
 npm run ui        # then open http://localhost:3000
 ```
+
+A new install opens on the Setup page.
+
+## Your field and profile
+
+The **Setup** page holds everything that is about you rather than about the machine:
+
+- **Field:** the kind of company to look for.
+- **What you want:** an internship or a job, the kind of work ("graphic design"), and the job title.
+- **About you:** who you are in a few words ("a final-year BBA student"), when you graduate, and your links.
+- **Your work:** samples the emails can mention. Each email picks the one closest to that company; with
+  none, emails skip that part.
+- **Email wording:** the templates, if you want to change them.
+
+A sample email next to the form updates as you type. The profile is stored in the database, so a laptop and
+a server sharing one use the same. Your name, Gmail login and resume file stay in `.env`.
+
+| Field | Looks for | Sources |
+|---|---|---|
+| Software | software, web and app companies, product startups | all of them |
+| Design | design studios | maps, MCA, your own lists |
+| Marketing | marketing and advertising agencies | maps, MCA, your own lists |
+| Finance and accounting | CA firms, accountants, finance companies | maps, MCA, your own lists |
+| Core engineering | mechanical, civil and electrical companies | maps, MCA, your own lists |
+| Something else | what you describe: words in the companies' names and on their websites | maps, MCA, your own lists |
+
+The Setup page says which fields are new: read their first emails closely before approving them.
+
+**Changing fields** later starts scoring over, after asking you: sending pauses until you resume it, approved
+emails that haven't gone out return to Review, and discovery and scoring run again. Emails already sent,
+and their replies, stay as they are.
+
+```bash
+npm run profile                            # show it
+npm run profile -- --export profile.json   # back it up
+npm run profile -- --import profile.json   # restore it, or set up without the UI
+```
+
+To add a field to the list, see [Adding a field](docs/ARCHITECTURE.md#adding-a-field).
 
 ### Without a terminal
 
@@ -169,7 +212,8 @@ npm run discover -- --source overpass                 # one source
 npm run discover -- --source mca --file data/mca.csv  # import a data.gov.in company master CSV
 ```
 
-The target is small IT, software, web and app development companies and agencies. Each source
+The target is small companies in your field. This section and the next describe the software field; the
+others use the same steps with their own words, categories and sources. Each source
 returns raw companies. These are cleaned and de-duplicated, then stored without overwriting anything
 already known. Re-running discovery is safe: existing companies only get their empty fields filled in.
 
@@ -257,7 +301,7 @@ values are never overwritten.
 
 ### What gets filtered out
 
-Most of these live in [`src/config/keywords.ts`](src/config/keywords.ts), so you can tune them:
+Most of these live in [`src/config/keywords.ts`](src/config/keywords.ts) and your field's file in [`src/config/fields/`](src/config/fields/), so you can tune them:
 
 - **Not employers:** shops and repair counters (computer, laptop and printer-ink shops are often called "...Infotech"), bus stops,
   roads, IT parks ("Rajiv Gandhi Infotech Park"), building wings and tech-city complexes ("A Wing,
@@ -376,7 +420,7 @@ The training penalty exists because course sellers list every stack they teach p
 so they'd otherwise look like perfect fits. A company with backend work and a named contact scores 5 and
 qualifies with the default `MIN_SCORE=5`. One whose only email is `info@` loses a point and isn't
 emailed at all unless a named person's address is found for it. Tune the
-points in `SCORE_POINTS` and the keyword lists in [`src/config/keywords.ts`](src/config/keywords.ts),
+points in `SCORE_POINTS` and your field's words in [`src/config/fields/`](src/config/fields/),
 and `MIN_SCORE` in `.env`, then run `npm run enrich -- --recalculate` (or **Recalculate scores** on the
 Overview page): every stored breakdown is re-priced in seconds, no site is read again, and contacts nobody
 reviewed move in or out of the review queue. The UI's score distribution helps pick a threshold. Every
@@ -401,7 +445,7 @@ companies "product" companies otherwise. The verdict and its one-line reason sho
 the company's details; it's stored with a hash of the site text, so re-scoring an unchanged site doesn't
 ask again, and `--recalculate` re-applies stored verdicts when these rules change. Companies scored before
 Ollama was running are caught up with `npm run fitcheck` (or **AI check** on the Overview page). The
-prompt and kinds are in [`src/config/fitCheck.ts`](src/config/fitCheck.ts).
+prompt and kinds are in each field's file in [`src/config/fields/`](src/config/fields/).
 
 ### Product companies
 
@@ -508,7 +552,7 @@ terminal (`--city`, `--min-score`):
 - Edit the opening line, or the name used in "Hi <name>," (empty means "Hi there,"). Edits save when
   you leave the field.
 - **Preview** shows the full email exactly as it would be sent, plus anything in `.env` still to
-  fix: sender name, GitHub URL, resume file, Gmail app password. **Send me a test** mails that exact
+  fix: sender name, Setup page, resume file, Gmail app password. **Send me a test** mails that exact
   email, with the resume, to your own address.
 - **Approve** (needs an opening line), **reject**, or approve every company scoring at least N. Only a
   company's best approved contact is emailed; its other contacts are used only if that one bounces.
@@ -555,14 +599,13 @@ email and the job email, and edit the role.
 ### Job emails
 
 A company asked for a job gets `templates/job-initial.md`, `job-followup1.md` and `job-followup2.md`.
-They say when you graduate (`GRADUATION`, e.g. "May 2027") and that you can start full-time then, or
+They say when you graduate, if you filled that in ("May 2027"), and that you can start full-time then, or
 earlier as an intern. Set `JOB_RESUME_PATH` to attach a resume written for full-time roles. A resume
 whose summary says "seeking an internship" doesn't fit a job email. Left empty, `RESUME_PATH` is used.
 
 ## Email templates
 
-`templates/initial.md`, `followup1.md` and `followup2.md` are yours to edit (and the `job-*.md`
-versions, above). The first line of
+Change the wording under **Email wording** on the Setup page. The files in `templates/` are the originals it starts from. The first line of
 `initial.md` is the subject (`Subject: ...`). Follow-ups reply in the same thread as
 "Re: &lt;subject&gt;", so they have no subject line. `linkedin.md` is the LinkedIn connection note.
 
@@ -571,56 +614,38 @@ versions, above). The first line of
 | `{{firstName}}` | the contact's first name, or "there" when it isn't known |
 | `{{company}}` | the company's short name ("Grras Solutions", not "Grras Solutions Pvt. Ltd.") |
 | `{{personalizedLine}}` | the reviewed opening line |
-| `{{projectLine}}` | the one of your projects that fits this company best (below) |
+| `{{projectLine}}` | the one of your work samples that fits this company best (below); with no samples, its paragraph is left out |
 | `{{topic}}` | `linkedin.md` only: the most specific tech or service on their site ("Django and Node.js") |
 | `{{senderName}}` | `SENDER_NAME` |
 | `{{senderFirstName}}` | the first word of `SENDER_NAME` ("I'm Vedant, ...") |
-| `{{githubUrl}}` | `GITHUB_PROFILE_URL` |
-| `{{graduation}}` | job emails: `GRADUATION` ("May 2027") |
-| `{{roleWanted}}` | job emails: "Backend Engineer (Node.js) role", or "Backend engineering roles" when no role is set |
-| `{{roleLine}}` | job emails: "I'd like to apply for the Backend Engineer role.", or "I'd like to join your team as a backend engineer." |
-| `{{role}}` | job emails: the role you set, or "Backend engineer" |
+| `{{intro}}` | who you are: "a final-year BBA student" |
+| `{{roleName}}`, `{{roleTitle}}` | the kind of work ("marketing"), and with a capital |
+| `{{linksLine}}` | your portfolio, GitHub and LinkedIn links in a sentence; left out when you have none |
+| `{{graduation}}` | when you graduate ("May 2027") |
+| `{{roleWanted}}` | job emails: "Marketing Manager role", or your own kind of role when the company has none set |
+| `{{roleLine}}` | job emails: "I'd like to apply for the Marketing Manager role.", or "I'd like to join your team as a marketing executive." |
+| `{{role}}` | job emails: the role set for the company, or your job title |
 
 An unknown placeholder, an empty value or a typo like `{company}` stops with a message saying what to
 fix, instead of sending a broken email. The first email ends with a one-line opt-out ("If now isn't a
 good time, just reply and I won't follow up."). It's polite and keeps spam complaints down; delete it
 if you prefer.
 
-### Your projects (`{{projectLine}}`)
+### Your work samples (`{{projectLine}}`)
 
-Describe what you've built in [`templates/projects.json`](templates/projects.json):
+Add them on the Setup page: one sentence each, the tools used, and the kinds of company they suit.
 
-```json
-{
-  "projects": [
-    {
-      "name": "Backtesting platform and trading engine",
-      "pitch": "During an internship I built a backtesting platform that processes 2.2M+ market data records",
-      "tech": ["Node.js", "TypeScript", "PostgreSQL"],
-      "topics": ["fintech", "trading", "stock market"],
-      "url": "https://github.com/you/backtester"
-    }
-  ]
-}
-```
-
-For each email the project sharing the most specific tech with the company wins (Node.js, Django,
+For each email the sample sharing the most specific tech with the company wins (Node.js, Django,
 Spring Boot... count more than "REST API"; MERN and MEAN count as their parts), then one whose
 `topics` appear on the company's site, then the first one listed. The sentences say why:
 
 - Shared tech: "Like your team, I work with Node.js and PostgreSQL. During an internship I built …"
 - A topic: "During an internship I built …, which is close to your fintech work."
 - Nothing in common: "Most of my work is in Node.js, Express.js and PostgreSQL. During my internship I built …",
-  naming the specific tech used in most of your projects.
+  naming the specific tech used in most of your samples.
 
-List the project to mention when nothing matches first. Frontend or mobile tech (React Native) reads
-better as a topic than as tech: "…, which is close to your app development work" instead of "Like your
-team, I work with React Native" in an email asking for a backend internship.
-
-Write `pitch` as a sentence without the full stop. `url` is optional; when set it follows the pitch in
-brackets. The wording is in `PROJECT_LINE` in
-[`src/config/personalization.ts`](src/config/personalization.ts). Two or three projects in different
-stacks (say a Node.js API and a Django one) make this work much better than one.
+The wording is in `PROJECT_LINE` in [`src/config/personalization.ts`](src/config/personalization.ts). Two or
+three different samples work much better than one.
 
 ## LinkedIn
 
@@ -654,7 +679,7 @@ filters companies without any email ("No email found"), which is where LinkedIn 
 1. Turn on 2-Step Verification for the Google account, then create an App Password
    (Google Account → Security → 2-Step Verification → App passwords).
 2. In `.env`: `GMAIL_USER` (your address), `GMAIL_APP_PASSWORD` (the 16 characters; spaces are
-   ignored), `SENDER_NAME`, `GITHUB_PROFILE_URL`, and your resume at `RESUME_PATH` (default `./resume.pdf`,
+   ignored), `SENDER_NAME`, and your resume at `RESUME_PATH` (default `./resume.pdf`,
    git-ignored). The Review and Outreach pages list whatever is still missing.
 3. Keep `DRY_RUN=true` for a first run: every email is written to `logs/dry-run.log` and nothing is sent
    or changed. Read them, use **Send me a test** on a preview, then set `DRY_RUN=false` and restart the UI.
@@ -713,12 +738,13 @@ All configuration comes from `.env` and is validated on startup with zod. Invali
 with a list of what is wrong. See [`.env.example`](.env.example) for every option. Optional API keys can
 stay empty; those sources are skipped and logged.
 
-Sending: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `SENDER_NAME`, `RESUME_PATH`, `JOB_RESUME_PATH`, `GRADUATION`, `GITHUB_PROFILE_URL`,
+Sending: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `SENDER_NAME`, `RESUME_PATH`, `JOB_RESUME_PATH`,
 `DAILY_LIMIT` (25), `PICKS_DAILY_LIMIT` (10, companies you added), `SEND_WARMUP` (true), `MIN_DELAY_SEC`/`MAX_DELAY_SEC` (120/300), `FOLLOWUP_1_DAYS`/`FOLLOWUP_2_DAYS` (4/7),
 `SEND_HOURS` (10-17), `SEND_WEEKENDS` (false), `DRY_RUN` (true) and `TIMEZONE` (Asia/Kolkata).
 
-Targeting rules live in [`src/config/keywords.ts`](src/config/keywords.ts): the company-name
-keywords, OSM tags, API categories and queries, exclusion lists and city aliases. Website host rules
+Each field's targeting (name keywords, map categories, scoring words, prompts) is one file in
+[`src/config/fields/`](src/config/fields/). What all fields share, such as city aliases and large employers, is in
+[`src/config/keywords.ts`](src/config/keywords.ts). Website host rules
 are in [`src/config/domains.ts`](src/config/domains.ts). Tune either without touching logic.
 
 ## Logs
@@ -761,7 +787,7 @@ src/
                          (desktop.ts: autostart, desktop shortcut)
   utils/                 logger, HTTP, retry/backoff, rate limiter, normalization, city matching,
                          DNS checks, time zones, keeping the PC awake, lifecycle
-templates/               email templates (initial, followups, job-*), LinkedIn note, projects.json
+templates/               email templates (initial, followups, job-*), LinkedIn note
 deploy/                  running the sending on a Linux server
 docs/                    ARCHITECTURE.md: how the whole pipeline works
 public/                  web UI (plain HTML/CSS/JS modules, no build step)

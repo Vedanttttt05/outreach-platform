@@ -12,7 +12,7 @@ const MAX_RETRY_AFTER_MS = 60_000;
 /** Descriptive User-Agent so site owners and API operators can tell who is calling. */
 export const USER_AGENT = [
   'cold-email-outreach/0.1',
-  `(small-scale internship outreach research tool${env.GITHUB_PROFILE_URL ? `; +${env.GITHUB_PROFILE_URL}` : ''})`,
+  `(small-scale job outreach research tool${env.GITHUB_PROFILE_URL ? `; +${env.GITHUB_PROFILE_URL}` : ''})`,
 ].join(' ');
 
 const SECRET_PARAM = /key|token|secret|password|auth/i;
