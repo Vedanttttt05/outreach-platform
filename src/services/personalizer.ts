@@ -1,9 +1,5 @@
-import { DEV_SERVICE_TERMS } from '../config/keywords.js';
 import {
   BANNED_PATTERNS,
-  FALLBACK_TOPIC_PRIORITY,
-  FALLBACK_TOPIC_WORDING,
-  FALLBACK_WORK,
   GENERIC_LINE_WORDS,
   MAX_LINE_WORDS,
   MAX_WORK_WORDS,
@@ -11,14 +7,12 @@ import {
   MIN_WORK_WORDS,
   OPENING_LINE,
   PROMPT_HOMEPAGE_CHARS,
-  SYSTEM_PROMPT,
   WORK_BANNED_PATTERNS,
-  WORK_EXAMPLES,
-  WORK_VERBS,
 } from '../config/personalization.js';
 import type { Company } from '../db/client.js';
 import { errorMessage } from '../utils/errors.js';
 import { shortCompanyName } from '../utils/normalize.js';
+import { activeField } from './activeProfile.js';
 import { generate } from './ollama.js';
 
 /** What the model (and the fallback) may use about a company. */
@@ -140,14 +134,15 @@ export function validateLine(line: string, facts: CompanyFacts): Validation {
 /** The one or two most specific technologies (or a development service) found on the company's site. */
 export function topServiceOrTech(facts: CompanyFacts): string {
   const found = new Set([...facts.techStack, ...facts.matchedKeywords]);
-  const topics = FALLBACK_TOPIC_PRIORITY.filter((label) => found.has(label))
+  const { line, scoring } = activeField();
+  const topics = line.topicPriority.filter((label) => found.has(label))
     .slice(0, 2)
-    .map((label) => FALLBACK_TOPIC_WORDING[label] ?? label);
+    .map((label) => line.topicWording[label] ?? label);
   if (topics.length > 0) return topics.join(' and ');
   const text = `${facts.description ?? ''}\n${facts.homepageText ?? ''}`;
-  const service = DEV_SERVICE_TERMS.find((t) => t.pattern.test(text));
-  if (!service) return 'software';
-  return service.label === 'ERP/CRM development' ? 'ERP and CRM' : service.label.toLowerCase();
+  const service = scoring.redeeming.find((t) => t.pattern.test(text));
+  if (!service) return line.fallbackTopic;
+  return line.serviceWording[service.label] ?? service.label.toLowerCase();
 }
 
 /** OPENING_LINE for a company: "I saw that Acme builds ERP software for manufacturers." */
@@ -155,12 +150,16 @@ export function openingLine(facts: Pick<CompanyFacts, 'name'>, work: string): st
   return OPENING_LINE.replace('{{company}}', () => shortCompanyName(facts.name)).replace('{{work}}', () => work);
 }
 
+/** What a company does, without a model: "works on Django and Flutter projects". */
+export const fallbackWork = (facts: CompanyFacts): string =>
+  activeField().line.fallbackWork.replace('{{topServiceOrTech}}', () => topServiceOrTech(facts));
+
 /** The rule-based line: "I saw that Acme works on Django and Flutter projects." */
 export function fallbackLine(facts: CompanyFacts): string {
-  return openingLine(facts, FALLBACK_WORK.replace('{{topServiceOrTech}}', () => topServiceOrTech(facts)));
+  return openingLine(facts, fallbackWork(facts));
 }
 
-const WORK_START = new RegExp(`^(?:${WORK_VERBS.map(escapeRegex).join('|')})(?:\\s|$)`);
+const startsWithVerb = (work: string) => activeField().line.verbs.some((verb) => work === verb || work.startsWith(`${verb} `));
 /** "helps build X" says nothing "builds X" doesn't. */
 const HELPS_BUILD = /^helps\s+(?:to\s+)?(build|develop|create|make|design)\b/i;
 /** The phrase is about the company: no "you", "we", "they" or "I". */
@@ -189,7 +188,7 @@ export function cleanWork(raw: string, companyName: string): string {
 export function validateWork(work: string): Validation {
   const fail = (reason: string): Validation => ({ ok: false, reason });
   if (!work) return fail('empty answer');
-  if (!WORK_START.test(work)) return fail("doesn't start with builds, makes, develops, runs or helps");
+  if (!startsWithVerb(work)) return fail(`doesn't start with ${activeField().line.verbHint}`);
   const wordCount = work.split(/\s+/).length;
   if (wordCount > MAX_WORK_WORDS) return fail(`too long (${wordCount} words, max ${MAX_WORK_WORDS})`);
   if (wordCount < MIN_WORK_WORDS) return fail(`too short (${wordCount} words)`);
@@ -202,17 +201,21 @@ export function validateWork(work: string): Validation {
 }
 
 /** Distinctive words of the prompt's examples ("clinics", "portfolio"), lowercased. */
-const EXAMPLE_WORDS = new Set(
-  WORK_EXAMPLES.flatMap(lineWords)
-    .map((word) => word.toLowerCase())
-    .filter((word) => word.length >= 4 && !GENERIC_WORDS.has(word) && !WORK_VERBS.includes(word)),
-);
+const exampleWords = () => {
+  const { examples, verbs } = activeField().line;
+  return new Set(
+    examples.flatMap(lineWords)
+      .map((word) => word.toLowerCase())
+      .filter((word) => word.length >= 4 && !GENERIC_WORDS.has(word) && !verbs.includes(word)),
+  );
+};
 
 /** Rejects a phrase that borrows an example's words the company's site never uses (a copied example). */
 export function checkNotCopied(work: string, facts: CompanyFacts): Validation {
   const haystack = factsHaystack(facts);
   const compactHaystack = haystack.replace(/[^a-z0-9]/g, '');
-  const copied = lineWords(work).filter((word) => EXAMPLE_WORDS.has(word.toLowerCase()) && !appearsIn(haystack, compactHaystack, word));
+  const borrowed = exampleWords();
+  const copied = lineWords(work).filter((word) => borrowed.has(word.toLowerCase()) && !appearsIn(haystack, compactHaystack, word));
   if (copied.length > 0) return { ok: false, reason: `mentions ${copied.join(', ')}, which isn't in what we know about them` };
   return { ok: true };
 }
@@ -230,7 +233,7 @@ export async function writeOpeningLine(facts: CompanyFacts, useOllama: boolean):
     for (let attempt = 1; attempt <= 2; attempt++) {
       let work: string;
       try {
-        work = cleanWork(await generate({ system: SYSTEM_PROMPT, prompt, temperature: 0.2, maxTokens: 60 }), facts.name);
+        work = cleanWork(await generate({ system: activeField().line.prompt, prompt, temperature: 0.2, maxTokens: 60 }), facts.name);
       } catch (error) {
         return { line: fallbackLine(facts), source: 'FALLBACK', rejected, error: errorMessage(error) };
       }

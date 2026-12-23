@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { isExcludedCompanyName, matchesCompanyNameKeywords, NON_COMPANY_NAME_REGEX } from '../src/config/keywords.js';
+import { isExcludedCompanyName } from '../src/config/keywords.js';
+import { isNonCompanyName, matchesCompanyName } from '../src/services/activeProfile.js';
 
-describe('matchesCompanyNameKeywords', () => {
+describe('matchesCompanyName', () => {
   it.each([
     'Acme Infotech',
     'Shreeinfotech',
@@ -12,18 +13,18 @@ describe('matchesCompanyNameKeywords', () => {
     'ACME TECHNOLOGIES PRIVATE LIMITED',
     'Nimbus Systems Private Limited',
   ])('matches %s', (name) => {
-    expect(matchesCompanyNameKeywords(name)).toBe(true);
+    expect(matchesCompanyName(name)).toBe(true);
   });
 
   it.each(['Acme Technologies', 'Tata Motors', 'Sunrise Bakery', 'Acme Digital Marketing'])(
     'does not match %s',
     (name) => {
-      expect(matchesCompanyNameKeywords(name)).toBe(false);
+      expect(matchesCompanyName(name)).toBe(false);
     },
   );
 });
 
-describe('NON_COMPANY_NAME_REGEX', () => {
+describe('isNonCompanyName', () => {
   it.each([
     'Rajiv Gandhi Infotech Park',
     'Symbiosis Infotech campus swimming pool',
@@ -37,7 +38,7 @@ describe('NON_COMPANY_NAME_REGEX', () => {
     'Rank Business Institute',
     'Codekul.com-Java|Android Classes & Jobs Pune',
   ])('flags %s', (name) => {
-    expect(NON_COMPANY_NAME_REGEX.test(name)).toBe(true);
+    expect(isNonCompanyName(name)).toBe(true);
   });
 
   it.each([
@@ -48,7 +49,7 @@ describe('NON_COMPANY_NAME_REGEX', () => {
     'Remiges Technologies Private Limited',
     'Commtel Networks',
   ])('keeps %s', (name) => {
-    expect(NON_COMPANY_NAME_REGEX.test(name)).toBe(false);
+    expect(isNonCompanyName(name)).toBe(false);
   });
 });
 

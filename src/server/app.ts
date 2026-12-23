@@ -3,8 +3,11 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { env } from '../config/env.js';
 import { sendWindow } from '../services/outreach.js';
+import { loadProfile } from '../services/profile.js';
 import { keepAwake } from '../utils/awake.js';
+import { errorMessage } from '../utils/errors.js';
 import { onShutdown } from '../utils/lifecycle.js';
+import { logger } from '../utils/logger.js';
 import { registerApi } from './api.js';
 import { Autopilot, fileAutopilotStore } from './autopilot.js';
 import { fileJobStore, JobRunner } from './jobRunner.js';
@@ -35,7 +38,9 @@ export async function buildApp(jobs: JobRunner, autopilot?: Autopilot): Promise<
 
 /** The app with its real job runner and the autopilot, which runs while the server does. */
 export async function startApp(host: string, port: number): Promise<void> {
-  const jobs = new JobRunner(fileJobStore(UNFINISHED_JOBS_FILE), keepAwake);
+  // The page says so when the database can't be reached; jobs read the profile again before they start.
+  await loadProfile().catch((error: unknown) => logger.warn({ reason: errorMessage(error) }, "Couldn't read your profile yet"));
+  const jobs = new JobRunner(fileJobStore(UNFINISHED_JOBS_FILE), keepAwake, loadProfile);
   const autopilot = new Autopilot({ jobs, store: fileAutopilotStore(AUTOPILOT_FILE), window: sendWindow, tasks: env.AUTOPILOT_TASKS });
   const app = await buildApp(jobs, autopilot);
 

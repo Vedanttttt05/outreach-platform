@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ROLE, roleLine, roleWanted, templateFor, templateValues } from '../src/services/composer.js';
+import { roleLine, roleWanted, templateFor, templateValues } from '../src/services/composer.js';
 import {
   cleanRole,
   companyFromSiteName,
@@ -147,7 +147,7 @@ describe('job emails', () => {
     expect(roleLine({ openRole: 'Backend Engineer' })).toBe("I'd like to apply for the Backend Engineer role.");
     expect(roleLine({ openRole: '  ' })).toBe("I'd like to join your team as a backend engineer.");
     const values = templateValues({ lead: { name: 'Priya', personalizedLine: null }, company: { name: 'Acme Pvt Ltd', openRole: null } });
-    expect(values.role).toBe(DEFAULT_ROLE);
+    expect(values.role).toBe('Backend engineer');
     // The subject doesn't name an opening they never posted.
     expect(values.roleWanted).toBe('Backend engineering roles');
     expect(roleWanted({ openRole: 'SDE-1' })).toBe('SDE-1 role');

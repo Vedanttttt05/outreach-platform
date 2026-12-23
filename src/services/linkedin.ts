@@ -1,6 +1,7 @@
 import type { CheerioAPI } from 'cheerio';
 import { BUSINESS_WORDS_REGEX } from '../config/keywords.js';
 import { shortCompanyName, stripHonorifics } from '../utils/normalize.js';
+import { activeField } from './activeProfile.js';
 import { isRoleWord } from './emailExtractor.js';
 
 /** A DOM node, as cheerio's $() accepts it. */
@@ -63,8 +64,8 @@ export function nameFromProfileSlug(slug: string): string | null {
   return tokens.map(titleCase).join(' ');
 }
 
-/** Roles worth showing next to a person, in the order they're listed. */
-const ROLES: ReadonlyArray<[label: string, pattern: RegExp]> = [
+/** Roles worth showing next to a person in any field, most useful first. */
+const SHARED_ROLES: ReadonlyArray<[label: string, pattern: RegExp]> = [
   ['Co-founder', /\bco[\s-]?founder\b/i],
   ['Founder', /\b(?<!co[\s-]?)founder\b/i],
   ['CEO', /\bceo\b|\bchief executive\b/i],
@@ -81,11 +82,15 @@ const ROLES: ReadonlyArray<[label: string, pattern: RegExp]> = [
   ['Partner', /\bpartner\b/i],
 ];
 
-/** Founders, tech leaders and hiring people first: the ones to connect with. */
-const ROLE_PRIORITY = ROLES.map(([label]) => label);
+/** Founders first, then the field's own leaders, then the rest: the ones to connect with. */
+function allRoles(): ReadonlyArray<readonly [label: string, pattern: RegExp]> {
+  const own = activeField().people.roles;
+  const at = SHARED_ROLES.findIndex(([label]) => label === 'Director') + 1;
+  return own.length === 0 ? SHARED_ROLES : [...SHARED_ROLES.slice(0, at), ...own, ...SHARED_ROLES.slice(at)];
+}
 
 export function rolesIn(text: string): string | null {
-  const found = ROLES.filter(([, pattern]) => pattern.test(text)).map(([label]) => label);
+  const found = allRoles().filter(([, pattern]) => pattern.test(text)).map(([label]) => label);
   // "Founder" inside "Co-founder" is already excluded by the pattern; keep the first two.
   return found.length > 0 ? found.slice(0, 2).join(', ') : null;
 }
@@ -195,8 +200,9 @@ export function pickCompanyPage(links: readonly LinkedinLink[], companyName: str
 }
 
 export const rolePriority = (role: string | null) => {
-  if (!role) return ROLE_PRIORITY.length;
-  return Math.min(...role.split(', ').map((r) => (ROLE_PRIORITY.indexOf(r) === -1 ? ROLE_PRIORITY.length : ROLE_PRIORITY.indexOf(r))));
+  const order = allRoles().map(([label]) => label);
+  if (!role) return order.length;
+  return Math.min(...role.split(', ').map((r) => (order.includes(r) ? order.indexOf(r) : order.length)));
 };
 
 export const MAX_LINKEDIN_PEOPLE = 8;
@@ -224,7 +230,7 @@ export function parseStoredPeople(value: unknown): LinkedinPerson[] {
 export interface LinkedinSearchLinks {
   /** HR, recruiters and talent acquisition at the company. */
   hiring: string;
-  /** Founders, CEO/CTO and engineering managers. */
+  /** Founders, CEOs and the field's own leaders (engineering managers, creative directors...). */
   leaders: string;
   /** Company pages with this name (when the site doesn't link its own). */
   companies: string;
@@ -239,7 +245,7 @@ export function linkedinSearchLinks(companyName: string): LinkedinSearchLinks {
   const people = (keywords: string) => `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(keywords)}`;
   return {
     hiring: people(`"${name}" AND (HR OR recruiter OR "talent acquisition" OR hiring)`),
-    leaders: people(`"${name}" AND (founder OR CEO OR CTO OR "engineering manager" OR "tech lead")`),
+    leaders: people(`"${name}" AND (${['founder', 'CEO', ...activeField().people.leaders].join(' OR ')})`),
     companies: `https://www.linkedin.com/search/results/companies/?keywords=${encodeURIComponent(name)}`,
   };
 }

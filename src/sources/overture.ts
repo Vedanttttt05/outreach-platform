@@ -1,13 +1,7 @@
 import { DuckDBInstance, listValue, type DuckDBConnection } from '@duckdb/node-api';
-import {
-  COMPANY_NAME_KEYWORDS,
-  matchesCompanyNameKeywords,
-  NON_COMPANY_NAME_REGEX,
-  OVERTURE_CATEGORIES,
-  OVERTURE_MIN_CONFIDENCE,
-  OVERTURE_OFFICE_BASIC_CATEGORIES,
-} from '../config/keywords.js';
+import { OVERTURE_MIN_CONFIDENCE } from '../config/keywords.js';
 import type { City } from '../db/client.js';
+import { activeField, isNonCompanyName, matchesCompanyName } from '../services/activeProfile.js';
 import { searchArea } from '../utils/geo.js';
 import { errorMessage } from '../utils/errors.js';
 import { fetchWithTimeout, HttpError } from '../utils/http.js';
@@ -45,17 +39,20 @@ export interface OverturePlace {
 
 export type OvertureEvaluation = { company: CompanyInput } | { skipped: 'no latin name' | 'not a company' | 'category' };
 
-/** Keeps IT-category places, plus keyword-named offices; drops shops, schools and the like. */
+/** Keeps places in the field's categories, plus keyword-named offices; drops shops, schools and the like. */
 export function evaluateOverturePlace(place: OverturePlace): OvertureEvaluation {
   const name = place.name?.trim();
   if (!name || !/[a-z]/i.test(name)) return { skipped: 'no latin name' };
-  if (NON_COMPANY_NAME_REGEX.test(name)) return { skipped: 'not a company' };
+  if (isNonCompanyName(name)) return { skipped: 'not a company' };
 
-  const inItCategory = place.category !== null && OVERTURE_CATEGORIES.includes(place.category);
+  const { categories, officeCategories, categoryPattern } = activeField().overture;
+  const inCategory =
+    place.category !== null &&
+    (categories.includes(place.category) || (categoryPattern !== undefined && new RegExp(categoryPattern).test(place.category)));
   const keywordOffice =
-    matchesCompanyNameKeywords(name) &&
-    (place.basicCategory === null || OVERTURE_OFFICE_BASIC_CATEGORIES.includes(place.basicCategory));
-  if (!inItCategory && !keywordOffice) return { skipped: 'category' };
+    matchesCompanyName(name) &&
+    (place.basicCategory === null || officeCategories.includes(place.basicCategory));
+  if (!inCategory && !keywordOffice) return { skipped: 'category' };
 
   return {
     company: {
@@ -75,7 +72,7 @@ export function evaluateOverturePlace(place: OverturePlace): OvertureEvaluation 
 
 /** Name prefilter for SQL: a superset of the keyword rule ("... pvt" also as "... private"). */
 function namePrefilterRegex(): string {
-  const terms = COMPANY_NAME_KEYWORDS.flatMap((k) => (k.endsWith(' pvt') ? [k, k.replace(/ pvt$/, ' private')] : [k]));
+  const terms = activeField().nameKeywords.flatMap((k) => (k.endsWith(' pvt') ? [k, k.replace(/ pvt$/, ' private')] : [k]));
   return terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
 }
 
@@ -132,7 +129,8 @@ const placesQuery = (release: string) => `
     AND bbox.ymin BETWEEN $3 AND $4
     AND confidence >= $5
     AND (operating_status IS NULL OR operating_status = 'open')
-    AND (list_contains($6, taxonomy."primary") OR regexp_matches(names."primary", $7, 'i'))`;
+    AND (list_contains($6, taxonomy."primary") OR regexp_matches(names."primary", $7, 'i')
+      OR regexp_matches(taxonomy."primary", $8))`;
 
 export class OvertureSource implements Source {
   readonly name = 'overture';
@@ -157,8 +155,10 @@ export class OvertureSource implements Source {
           area.south,
           area.north,
           OVERTURE_MIN_CONFIDENCE,
-          listValue([...OVERTURE_CATEGORIES]),
+          listValue([...activeField().overture.categories]),
           namePrefilterRegex(),
+          // No pattern: one that matches nothing.
+          activeField().overture.categoryPattern ?? '^$',
         ]),
       {
         baseDelayMs: 5_000,
@@ -179,7 +179,7 @@ export class OvertureSource implements Source {
 
     log.info(
       { city: city.name, release, places: places.length, kept: companies.length, skipped, ms: Date.now() - started },
-      `Overture: ${companies.length}/${places.length} places look like software companies`,
+      `Overture: ${companies.length}/${places.length} places look like ${activeField().companies}`,
     );
     return companies;
   }

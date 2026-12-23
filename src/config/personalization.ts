@@ -14,35 +14,8 @@ export const MIN_LINE_WORDS = 6;
 export const MAX_WORK_WORDS = 12;
 export const MIN_WORK_WORDS = 3;
 
-/** How {{work}} may start ("helps" only as "helps clinics manage billing"). */
-export const WORK_VERBS: readonly string[] = ['builds', 'makes', 'develops', 'creates', 'designs', 'runs', 'automates', 'helps', 'works on'];
-
 /** Homepage text sent to the model (the spec's 2000-character budget). */
 export const PROMPT_HOMEPAGE_CHARS = 2_000;
-
-/**
- * Example answers in the prompt. Small models copy them, so their words ("clinics", "manufacturers")
- * are only accepted when the company's own site uses them too.
- */
-export const WORK_EXAMPLES: readonly string[] = [
-  'builds project portfolio management software for PMOs',
-  'makes billing software for clinics',
-  'builds React Native apps with Node.js backends',
-  'develops ERP software for manufacturers',
-  'helps clinics manage appointments and billing',
-];
-
-export const SYSTEM_PROMPT = `You help a computer engineering student write a short, plain email to a software company.
-From the facts given, say what the company builds, as the end of the sentence "I saw that <company> ...".
-Reply with that phrase only: start with the verb, and don't repeat "I saw that" or the company name.
-Good answers for other companies (never copy them):
-${WORK_EXAMPLES.join('\n')}
-Rules:
-- Start with builds, makes, develops or runs. Use helps only as "helps <customers> <do something>", never "helps build".
-- 4 to ${MAX_WORK_WORDS} words about one thing: the main product, or the kind of software and who it is for.
-- At most two technologies, only if they are central to the company.
-- Words a developer would use in conversation. Never use: solutions, services, various, range, including, such as, utilize, leverage, high-performance, innovative, cutting-edge, tailored, seamless, global, expertise. Say AI plainly, never AI-powered, AI-driven or AI-enabled.
-- No "you", "your", "we", "our", "their" or "I".`;
 
 /** Brochure words: a {{work}} phrase using one is rejected (the model gets one retry). */
 export const WORK_BANNED_PATTERNS: readonly RegExp[] = [
@@ -94,21 +67,6 @@ export const GENERIC_LINE_WORDS: readonly string[] = [
 ];
 
 /**
- * {{work}} when Ollama isn't available or its answers fail validation twice
- * ("I saw that Acme works on Django and Flutter projects."). {{topServiceOrTech}} is the company's
- * most specific detected tech or service.
- */
-export const FALLBACK_WORK = 'works on {{topServiceOrTech}} projects';
-
-/** Most specific first; the fallback names the top one or two found on the company's site. */
-export const FALLBACK_TOPIC_PRIORITY: readonly string[] = [
-  'NestJS', 'Express.js', 'Django', 'FastAPI', 'Flask', 'Spring Boot', 'Laravel', 'Ruby on Rails', '.NET', 'MERN',
-  'MEAN stack', 'Node.js', 'Python', 'Go', 'Java', 'C#', 'Flutter', 'React Native', 'Android', 'iOS', 'SaaS',
-  'Microservices', 'PostgreSQL', 'MongoDB', 'MySQL', 'REST API', 'Custom software', 'Mobile apps', 'Full stack',
-  'Backend',
-];
-
-/**
  * {{projectLine}}: one of your projects from templates/projects.json, picked per company.
  * {{tech}} is the tech you share with the company (or your project's tech when none is shared),
  * {{topic}} a project topic found on their site, {{pitch}} the project's pitch (starting with a capital)
@@ -119,11 +77,6 @@ export const PROJECT_LINE = {
   topic: '{{pitch}}, which is close to your {{topic}} work.',
   projectTech: 'Most of my work is in {{tech}}. {{pitch}}.',
 };
-
-/** Tech too general to say "like your team, I work with ..." about; still counts a little when matching. */
-export const UNSPECIFIC_TECH: readonly string[] = [
-  'Backend', 'Full stack', 'REST API', 'Microservices', 'Custom software', 'Mobile apps', 'SaaS',
-];
 
 /** Stacks named by their acronym, and the tech they stand for. */
 export const STACK_PARTS: Readonly<Record<string, readonly string[]>> = {
@@ -159,13 +112,3 @@ export const PROJECT_TECH_ALIASES: Readonly<Record<string, string>> = {
   k8s: 'kubernetes',
 };
 
-/** How a detected label reads inside "works on ... projects". */
-export const FALLBACK_TOPIC_WORDING: Readonly<Record<string, string>> = {
-  MERN: 'MERN stack',
-  'MEAN stack': 'MEAN stack',
-  'Custom software': 'custom software',
-  'Mobile apps': 'mobile app',
-  'Full stack': 'full-stack',
-  Backend: 'backend',
-  Microservices: 'microservices',
-};

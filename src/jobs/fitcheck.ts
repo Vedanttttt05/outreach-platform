@@ -1,14 +1,16 @@
 import { parseArgs } from 'node:util';
 import { env } from '../config/env.js';
-import { COMPANY_KINDS, SOFTWARE_KINDS } from '../config/fitCheck.js';
 import { SCORE_POINTS } from '../config/keywords.js';
 import { Prisma, prisma } from '../db/client.js';
+import { loadProfile } from '../services/profile.js';
 import { findCityByName } from '../services/cities.js';
 import {
   checkFit,
   fitTextHash,
   hasFitText,
+  isGoodKind,
   isOutdated,
+  kindLabel,
   parseStoredVerdict,
   verdictColumns,
   withFitVerdict,
@@ -48,10 +50,11 @@ export type FitCheckProgress =
 
 export interface FitCheckSummary {
   checked: number;
-  software: number;
+  /** Companies that do your kind of work. */
+  fitting: number;
   /** Of those, companies selling a product of their own (named on their site). */
   products: number;
-  notSoftware: number;
+  notFitting: number;
   unclear: number;
   failed: number;
   /** Companies that went above or below MIN_SCORE because of the verdict. */
@@ -110,9 +113,9 @@ export async function fitCheck(options: FitCheckOptions = {}): Promise<FitCheckS
 
   const summary: FitCheckSummary = {
     checked: 0,
-    software: 0,
+    fitting: 0,
     products: 0,
-    notSoftware: 0,
+    notFitting: 0,
     unclear: 0,
     failed: 0,
     nowQualified: 0,
@@ -157,9 +160,9 @@ export async function fitCheck(options: FitCheckOptions = {}): Promise<FitCheckS
       );
       const { score } = await saveScore(company.id, breakdown, { fitCheck: verdict as unknown as Prisma.InputJsonValue, ...columns });
       summary.checked++;
-      if (SOFTWARE_KINDS.includes(verdict.kind)) summary.software++;
+      if (isGoodKind(verdict)) summary.fitting++;
       else if (verdict.kind === 'unclear') summary.unclear++;
-      else summary.notSoftware++;
+      else summary.notFitting++;
       if (columns.productName) summary.products++;
       if (before < env.MIN_SCORE && score >= env.MIN_SCORE) summary.nowQualified++;
       if (before >= env.MIN_SCORE && score < env.MIN_SCORE) summary.noLongerQualified++;
@@ -181,9 +184,6 @@ export async function fitCheck(options: FitCheckOptions = {}): Promise<FitCheckS
   summary.durationSec = Math.round((Date.now() - started) / 1000);
   return summary;
 }
-
-/** "builds software for clients" etc., for logs. */
-export const kindLabel = (verdict: FitVerdict): string => COMPANY_KINDS[verdict.kind];
 
 // ─── CLI ────────────────────────────────────────────────────────────────────
 
@@ -226,6 +226,7 @@ if (isMainModule(import.meta.url)) {
       console.log(USAGE);
       return;
     }
+    await loadProfile();
     const summary = await fitCheck({
       ...options,
       onProgress: (event) => {

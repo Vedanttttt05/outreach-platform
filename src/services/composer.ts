@@ -5,9 +5,11 @@ import { BUSINESS_WORDS_REGEX } from '../config/keywords.js';
 import type { Company, Lead, Prisma } from '../db/client.js';
 import { shortCompanyName, stripHonorifics } from '../utils/normalize.js';
 import { isMailboxWithSuffix, isRoleWord } from './emailExtractor.js';
-import { topServiceOrTech } from './personalizer.js';
-import { loadProjects, pickProject, projectLine, PROJECTS_FILE, type Project, type ProjectCompany, type ProjectMatch } from './projects.js';
-import { loadTemplate, renderTemplate, type RenderedTemplate, type Template, type TemplateName } from './template.js';
+import { activeField, githubUrl, graduation, PITCHES, profile, profileSaved, type Pitch } from './activeProfile.js';
+import { fallbackWork, topServiceOrTech } from './personalizer.js';
+import { loadProjects, pickProject, projectLine, type Project, type ProjectCompany, type ProjectMatch } from './projects.js';
+import { loadTemplate, OMIT, renderTemplate, type RenderedTemplate, type Template, type TemplateName } from './template.js';
+import { article, jobNoun, linksLine, plural, upperFirst } from './wording.js';
 
 /** Greeting when the contact's first name isn't known: "Hi there,". */
 export const GREETING_FALLBACK = 'there';
@@ -46,18 +48,14 @@ export interface EmailParts {
 
 // ─── What the email asks for ────────────────────────────────────────────────
 
-/** An internship (templates/initial.md...) or a full-time job (templates/job-*.md). */
-export const PITCHES = ['job', 'internship'] as const;
-export type Pitch = (typeof PITCHES)[number];
+export { PITCHES, type Pitch };
 
 /** What a company is asked for, and the opening it posted. */
 type AskedFor = Pick<Company, 'pitch' | 'openRole'>;
 type MaybeCompany<K extends keyof AskedFor> = Partial<Pick<AskedFor, K>> | null | undefined;
 
-/** The role a job email names when the company's opening isn't known. */
-export const DEFAULT_ROLE = 'Backend engineer';
-/** A job email's subject without a posted opening: "Backend engineering roles at Acme", not a role they never posted. */
-const DEFAULT_ROLE_WANTED = 'Backend engineering roles';
+/** What a job email's subject asks about without a posted opening: "Backend engineering roles at Acme", not a role they never posted. */
+const rolesWanted = () => `${upperFirst(profile().jobTitle.replace(/\bengineer$/i, 'engineering'))} roles`;
 
 const JOB_TEMPLATES: Partial<Record<TemplateName, TemplateName>> = {
   initial: 'job-initial',
@@ -65,9 +63,9 @@ const JOB_TEMPLATES: Partial<Record<TemplateName, TemplateName>> = {
   followup2: 'job-followup2',
 };
 
-const asksForJob = (company: MaybeCompany<'pitch'>): boolean => company?.pitch === 'job';
+const asksForJob = (company: MaybeCompany<'pitch'>): boolean => (company?.pitch ?? profile().ask) === 'job';
 
-/** The template of this step for this company: templates/job-*.md when you asked it for a job. */
+/** The template of this step for this company: templates/job-*.md when you ask it for a job (by default, or this one). */
 export const templateFor = (type: TemplateName, company: MaybeCompany<'pitch'>): TemplateName =>
   (asksForJob(company) && JOB_TEMPLATES[type]) || type;
 
@@ -76,13 +74,13 @@ const openRole = (company: MaybeCompany<'openRole'>): string | null => company?.
 /** The sentence of a job email about the role: the opening it posted, or the work you're after. */
 export function roleLine(company: MaybeCompany<'openRole'>): string {
   const role = openRole(company);
-  return role ? `I'd like to apply for the ${role} role.` : "I'd like to join your team as a backend engineer.";
+  return role ? `I'd like to apply for the ${role} role.` : `I'd like to join your team as ${article(profile().jobTitle)}.`;
 }
 
 /** What a job email's subject asks about: "Backend Engineer (Node.js) role", or the work you're after. */
 export function roleWanted(company: MaybeCompany<'openRole'>): string {
   const role = openRole(company);
-  return role ? `${role} role` : DEFAULT_ROLE_WANTED;
+  return role ? `${role} role` : rolesWanted();
 }
 
 // ─── Values ─────────────────────────────────────────────────────────────────
@@ -95,27 +93,52 @@ const projectFacts = (company: EmailParts['company']): ProjectCompany => ({
 });
 
 /** The project an email to this company mentions (null without projects). */
-export const projectFor = (company: EmailParts['company'], projects: readonly Project[]): ProjectMatch =>
+export const projectFor = (company: EmailParts['company'], projects: readonly Project[]): ProjectMatch | null =>
   pickProject(projects, projectFacts(company));
 
 /** The values about you that every template can use. */
 const senderValues = () => ({
   senderName: env.SENDER_NAME ?? null,
+  intro: profile().intro,
   senderFirstName: env.SENDER_NAME?.trim().split(/\s+/)[0] ?? null,
-  githubUrl: env.GITHUB_PROFILE_URL ?? null,
+  githubUrl: githubUrl(),
+  linksLine: linksLine({ ...profile().links, github: githubUrl() ?? undefined }),
 });
 
-/** Every value a template can use. {{projectLine}} needs your projects (templates/projects.json). */
-export function templateValues({ lead, company }: EmailParts, projects: readonly Project[] | null = null): Record<string, string | null> {
+/** How your profile's role and job title read in each sentence. Empty until Setup is filled in, which stops emails from going out. */
+function askValues() {
+  const { role, jobTitle, intro } = profile();
+  const when = graduation();
+  const noun = jobTitle ? jobNoun(jobTitle) : '';
+  return {
+    roleName: role,
+    roleTitle: upperFirst(role),
+    internship: role && article(`${role} internship`),
+    intern: role && article(`${role} intern`),
+    jobNoun: noun && article(noun),
+    jobNounPlural: noun && plural(noun),
+    jobIntro: intro && when ? `${intro} graduating in ${when}` : intro,
+    availability: when
+      ? "I can start full-time once I graduate, and I could join earlier as an intern if that helps. I'm also happy to do a take-home task first."
+      : "I'm happy to do a short call or a take-home task first.",
+  };
+}
+
+type Values = Record<string, string | null | typeof OMIT>;
+
+/** Every value a template can use. {{projectLine}} is left out when you listed no work. */
+export function templateValues({ lead, company }: EmailParts, projects: readonly Project[] | null = null): Values {
+  const match = projects ? projectFor(company, projects) : null;
   return {
     firstName: firstNameFor(lead.name) ?? GREETING_FALLBACK,
     company: company ? shortCompanyName(company.name) : null,
     personalizedLine: lead.personalizedLine,
-    projectLine: projects ? projectLine(projectFor(company, projects)) : null,
-    role: openRole(company) ?? DEFAULT_ROLE,
+    projectLine: projects ? (match ? projectLine(match) : OMIT) : null,
+    role: openRole(company) ?? upperFirst(profile().jobTitle),
     roleWanted: roleWanted(company),
     roleLine: roleLine(company),
-    graduation: env.GRADUATION ?? null,
+    graduation: graduation(),
+    ...askValues(),
     ...senderValues(),
   };
 }
@@ -123,11 +146,13 @@ export function templateValues({ lead, company }: EmailParts, projects: readonly
 const HINTS: Record<string, string> = {
   company: 'this contact has no company',
   personalizedLine: 'run `npm run personalize` or write one when reviewing',
-  projectLine: `describe your projects in ${PROJECTS_FILE}`,
   senderName: 'set SENDER_NAME in .env',
   senderFirstName: 'set SENDER_NAME in .env',
-  githubUrl: 'set GITHUB_PROFILE_URL in .env',
-  graduation: 'set GRADUATION in .env, e.g. "May 2027"',
+  githubUrl: 'add your GitHub link on the Setup page',
+  graduation: 'say when you graduate on the Setup page, e.g. "May 2027"',
+  ...Object.fromEntries(
+    ['intro', 'jobIntro', 'roleName', 'roleTitle', 'internship', 'intern', 'jobNoun', 'jobNounPlural', 'role'].map((key) => [key, 'fill in the Setup page']),
+  ),
 };
 
 export const usesPlaceholder = (template: Template, name: string): boolean =>
@@ -179,7 +204,7 @@ export const LINKEDIN_NOTE_LIMIT = 200;
 export type LinkedinNoteCompany = Pick<Company, 'name' | 'domain' | 'description' | 'matchedKeywords' | 'techStack' | 'homepageText'>;
 
 /**
- * templates/linkedin.md for a company: {{topic}} is the most specific tech or service on its site,
+ * templates/linkedin.md for a company: {{work}} is what it does ("works on Node.js projects"), {{topic}} the most specific tech or service on its site,
  * {{firstName}} the person's first name when known ("there" otherwise; edit it before sending).
  */
 export function linkedinNote(template: Template, company: LinkedinNoteCompany, personName: string | null = null): string {
@@ -187,7 +212,10 @@ export function linkedinNote(template: Template, company: LinkedinNoteCompany, p
     firstName: firstNameFor(personName) ?? GREETING_FALLBACK,
     company: shortCompanyName(company.name),
     topic: topServiceOrTech(company),
+    work: fallbackWork(company),
     ...senderValues(),
+    ...askValues(),
+    linkedinAsk: asksForJob(null) ? `Are you hiring ${plural(jobNoun(profile().jobTitle))}?` : `Are you open to ${article(`${profile().role} intern`)}?`,
   };
   return renderTemplate(template, values, HINTS).text.replace(/\s*\n\s*/g, ' ');
 }
@@ -221,22 +249,20 @@ export function resumeAttachment(company?: MaybeCompany<'pitch'>): { path: strin
 /** Settings that must be fixed before real emails go out (shown in the review screen, checked before sending). */
 export async function sendingSetupIssues(): Promise<string[]> {
   const issues: string[] = [];
+  if (!profileSaved()) issues.push('Fill in the Setup page: who you are and the work you want.');
   if (!env.SENDER_NAME || env.SENDER_NAME === EXAMPLE_SENDER_NAME) issues.push('SENDER_NAME in .env is still "Your Name"; emails are signed with it.');
-  if (!env.GITHUB_PROFILE_URL || EXAMPLE_GITHUB_URL.test(env.GITHUB_PROFILE_URL)) {
-    issues.push('GITHUB_PROFILE_URL in .env still points to the example profile.');
-  }
+  if (EXAMPLE_GITHUB_URL.test(githubUrl() ?? '')) issues.push('Your GitHub link is still the example one: change it on the Setup page.');
   if (!resumeFile()) issues.push(`No resume at ${env.RESUME_PATH ?? '(RESUME_PATH not set)'}; add your PDF there or change RESUME_PATH.`);
   const initial = await loadTemplate('initial').catch(() => null);
   if (initial && usesPlaceholder(initial, 'projectLine')) {
     try {
       const projects = await loadProjects();
-      if (projects.some((p) => EXAMPLE_GITHUB_URL.test(p.url ?? ''))) issues.push(`${PROJECTS_FILE} still links an example repository.`);
+      if (projects.some((p) => EXAMPLE_GITHUB_URL.test(p.url ?? ''))) issues.push('One of your work samples still links an example repository.');
     } catch (error) {
       issues.push((error as Error).message);
     }
   }
   if (env.JOB_RESUME_PATH && !resumeFile({ pitch: 'job' })) issues.push(`No resume at JOB_RESUME_PATH (${env.JOB_RESUME_PATH}): add it there, or remove the setting to attach RESUME_PATH's.`);
-  if (!env.GRADUATION) issues.push('GRADUATION is not set in .env (e.g. "May 2027"); job emails to companies you add need it.');
   const missingMail = (['GMAIL_USER', 'GMAIL_APP_PASSWORD'] as const).filter((key) => !env[key]);
   if (env.GMAIL_USER === EXAMPLE_GMAIL_USER) issues.push('GMAIL_USER in .env is still the example address.');
   if (missingMail.length > 0) issues.push(`${missingMail.join(' and ')} not set in .env (only needed to send).`);

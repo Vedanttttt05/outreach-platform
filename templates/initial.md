@@ -1,12 +1,12 @@
-Subject: Backend internship at {{company}}
+Subject: {{roleTitle}} internship at {{company}}
 
 Hi {{firstName}},
 
-I'm {{senderFirstName}}, a final-year Computer Engineering student looking for a backend internship. {{personalizedLine}}
+I'm {{senderFirstName}}, {{intro}} looking for {{internship}}. {{personalizedLine}}
 
 {{projectLine}}
 
-Would you have room for a backend intern on your team? My GitHub is {{githubUrl}} and my resume is attached.
+Would you have room for {{intern}} on your team? {{linksLine}}
 
 If now isn't a good time, just reply and I won't follow up.
 

@@ -1,13 +1,10 @@
 import {
-  COMPANY_NAME_KEYWORDS,
-  NON_COMPANY_NAME_REGEX,
-  OSM_CRAFT_VALUES,
   OSM_EXCLUDED_AMENITIES,
   OSM_EXCLUDED_KEYS,
   OSM_EXCLUDED_OFFICES,
-  OSM_OFFICE_VALUES,
 } from '../config/keywords.js';
 import type { City } from '../db/client.js';
+import { activeField, isNonCompanyName } from '../services/activeProfile.js';
 import { searchArea, tileArea, type Area } from '../utils/geo.js';
 import { fetchJson, isTransientHttpError } from '../utils/http.js';
 import { createLogger } from '../utils/logger.js';
@@ -56,16 +53,18 @@ function overpassRegexLiteral(term: string): string {
   return regexEscaped.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
-/** Companies by name keyword, IT-ish office tags, or craft=software, within the search area. */
+/** Companies by name keyword or by the field's office, craft and other tags, within the search area. */
 export function buildOverpassQuery(area: Area): string {
   const box = `(${area.south},${area.west},${area.north},${area.east})`;
-  const names = COMPANY_NAME_KEYWORDS.map(overpassRegexLiteral).join('|');
+  const { nameKeywords, osm } = activeField();
+  const names = nameKeywords.map(overpassRegexLiteral).join('|');
   return [
     `[out:json][timeout:${QUERY_TIMEOUT_SEC}];`,
     '(',
     `  nwr["name"~"${names}",i]${box};`,
-    `  nwr["office"~"^(${OSM_OFFICE_VALUES.join('|')})$"]${box};`,
-    `  nwr["craft"~"^(${OSM_CRAFT_VALUES.join('|')})$"]${box};`,
+    ...(osm.offices.length > 0 ? [`  nwr["office"~"^(${osm.offices.join('|')})$"]${box};`] : []),
+    ...(osm.crafts.length > 0 ? [`  nwr["craft"~"^(${osm.crafts.join('|')})$"]${box};`] : []),
+    ...(osm.filters ?? []).map((filter) => `  nwr${filter}${box};`),
     ');',
     'out tags center;',
   ].join('\n');
@@ -88,7 +87,7 @@ export function exclusionReason(tags: Tags, name: string): string | null {
   if (tags.shop && !isOfficeOrCraft) return `shop=${tags.shop}`;
   if (tags.amenity && !isOfficeOrCraft && OSM_EXCLUDED_AMENITIES.includes(tags.amenity)) return `amenity=${tags.amenity}`;
   if (tags.office && OSM_EXCLUDED_OFFICES.includes(tags.office)) return `office=${tags.office}`;
-  if (NON_COMPANY_NAME_REGEX.test(name)) return 'name looks like a place';
+  if (isNonCompanyName(name)) return 'name looks like a place';
   return null;
 }
 

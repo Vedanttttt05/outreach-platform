@@ -5,6 +5,7 @@ import { findCityByName } from '../services/cities.js';
 import { OLLAMA_OUTAGE_WAIT_MS, ollamaStatus, waitForOllama, type OllamaStatus } from '../services/ollama.js';
 import { writeOpeningLine, type OpeningLine } from '../services/personalizer.js';
 import { autoApprove } from '../services/review.js';
+import { loadProfile } from '../services/profile.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
@@ -185,6 +186,7 @@ if (isMainModule(import.meta.url)) {
       console.log(USAGE);
       return;
     }
+    await loadProfile();
     const summary = await personalize({
       ...options,
       onProgress: (event) => {

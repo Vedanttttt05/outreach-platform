@@ -11,6 +11,7 @@ import { MailboxChecker } from '../services/mailboxCheck.js';
 import { findPersonContacts, fromLinkedin, mergePeople, parseStoredCompanyPeople, personFor, type FoundContact } from '../services/people.js';
 import { parseBreakdown, saveScore } from '../services/rescore.js';
 import { withContactItems, withPickItem } from '../services/scorer.js';
+import { loadProfile } from '../services/profile.js';
 import { ycFounders } from '../sources/yc.js';
 import { withDbRetry } from '../utils/dbRetry.js';
 import { errorMessage, UserError } from '../utils/errors.js';
@@ -286,6 +287,7 @@ if (isMainModule(import.meta.url)) {
       console.log(USAGE);
       return;
     }
+    await loadProfile();
     const { stoppedBecause, ...counts } = await findContacts({
       ...options,
       onProgress: (event) => {

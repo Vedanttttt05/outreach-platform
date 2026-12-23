@@ -2,9 +2,11 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { prisma, type City } from '../db/client.js';
+import { activeField } from '../services/activeProfile.js';
 import { backfillCityBoundary, findCityByName, getActiveCities, getAllCities } from '../services/cities.js';
 import { createMembershipCheck } from '../services/cityMembership.js';
 import { reassignByLocality, upsertCompanies } from '../services/companies.js';
+import { loadProfile } from '../services/profile.js';
 import { createSources, isSourceName, SOURCE_NAMES, type Source, type SourceName } from '../sources/index.js';
 import { withDbRetry } from '../utils/dbRetry.js';
 import { errorMessage, UserError } from '../utils/errors.js';
@@ -74,7 +76,10 @@ function selectSources(options: DiscoverOptions, activeCities: readonly City[]):
   for (const source of sources.filter((s) => !s.isEnabled())) {
     log.info(`Skipping ${source.name}: ${source.requirement} not set`);
   }
-  return sources.filter((s) => s.isEnabled());
+  const { sources: listed, companies } = activeField();
+  const enabled = sources.filter((s) => s.isEnabled());
+  for (const source of enabled.filter((s) => !listed.includes(s.name))) log.info(`Skipping ${source.name}: it doesn't list ${companies}`);
+  return enabled.filter((s) => listed.includes(s.name));
 }
 
 /** Cities saved before boundaries were stored get them on their next discovery run. */
@@ -210,6 +215,7 @@ if (isMainModule(import.meta.url)) {
       console.log(USAGE);
       return;
     }
+    await loadProfile();
     const results = await discover(options);
     console.log(`\n${renderTable(results)}`);
     const created = results.reduce((sum, r) => sum + r.created, 0);

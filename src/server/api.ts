@@ -6,11 +6,10 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { Prisma, prisma, type Company, type LeadStatus } from '../db/client.js';
-import { SOFTWARE_KINDS } from '../config/fitCheck.js';
 import { describeContactsEvent, findContacts } from '../jobs/contacts.js';
 import { discover, type DiscoverResult } from '../jobs/discover.js';
 import { enrich, recalculate, type EnrichSummary } from '../jobs/enrich.js';
-import { fitCheck, kindLabel, type FitCheckSummary } from '../jobs/fitcheck.js';
+import { fitCheck, type FitCheckSummary } from '../jobs/fitcheck.js';
 import { personalize, type PersonalizeSummary } from '../jobs/personalize.js';
 import { preparePick } from '../jobs/pick.js';
 import { describeOutreachEvent } from '../jobs/send.js';
@@ -37,7 +36,7 @@ import {
   type LinkedinNoteCompany,
 } from '../services/composer.js';
 import { RETRY_UNREACHABLE_WHERE } from '../services/enrichment.js';
-import { isProductCompany, PRODUCT_COMPANY_WHERE } from '../services/fitCheck.js';
+import { isGoodKind, isProductCompany, kindLabel, PRODUCT_COMPANY_WHERE } from '../services/fitCheck.js';
 import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
 import { checkInbox, type InboxSummary } from '../services/inbox.js';
 import { linkedinSearchLinks, parseStoredPeople } from '../services/linkedin.js';
@@ -821,7 +820,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
           } else if (event.type === 'company') {
             ctx.progress(event.done, event.total);
             const change = event.before === event.after ? `${event.after}` : `${event.before} → ${event.after}`;
-            const good = SOFTWARE_KINDS.includes(event.verdict.kind);
+            const good = isGoodKind(event.verdict);
             const product = event.verdict.product ? ` (${event.verdict.product})` : '';
             ctx.log(`[${change}] ${event.company}: ${kindLabel(event.verdict)}${product}. ${event.verdict.reason}`, good ? 'info' : 'warn');
           } else if (event.type === 'waiting') {

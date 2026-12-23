@@ -1,7 +1,8 @@
 import { createReadStream, existsSync } from 'node:fs';
 import { parse } from 'csv-parse';
-import { matchesCompanyNameKeywords, MCA_MAX_COMPANY_AGE_YEARS } from '../config/keywords.js';
+import { MCA_MAX_COMPANY_AGE_YEARS } from '../config/keywords.js';
 import type { City } from '../db/client.js';
+import { matchesCompanyName } from '../services/activeProfile.js';
 import { findCityInText } from '../utils/cityMatch.js';
 import { UserError } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
@@ -115,7 +116,7 @@ export function evaluateMcaRecord<C extends { name: string }>(
 ): McaEvaluation<C> {
   if (!ACTIVE_STATUS.test(record.status?.trim() ?? '')) return { skipped: 'inactive' };
   const name = record.name?.trim();
-  if (!name || !matchesCompanyNameKeywords(name)) return { skipped: 'name' };
+  if (!name || !matchesCompanyName(name)) return { skipped: 'name' };
   const registeredOn = parseRegistrationDate(record.registeredOn);
   if (!registeredOn) return { skipped: 'date' };
   if (registeredOn < registeredAfter) return { skipped: 'too old' };

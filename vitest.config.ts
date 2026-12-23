@@ -3,6 +3,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
+    setupFiles: ['tests/profile.setup.ts'],
     // env.ts validates on import: give tests a valid config. Real env vars win over .env, so this is safe.
     env: {
       COLD_EMAIL_NO_DOTENV: '1',

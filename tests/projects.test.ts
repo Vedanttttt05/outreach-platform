@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { templateValues } from '../src/services/composer.js';
+import { OMIT } from '../src/services/template.js';
+import { STUDENT } from './profile.setup.js';
 import { canonicalTech, loadProjects, mainStack, pickProject, projectLine, type Project, type ProjectCompany } from '../src/services/projects.js';
 
 const backtester: Project = {
@@ -43,14 +45,14 @@ describe('canonicalTech', () => {
 describe('pickProject', () => {
   it('prefers the project sharing the most specific tech', () => {
     const match = pickProject(projects, company({ techStack: ['Django', 'Python', 'PostgreSQL', 'REST API'] }));
-    expect(match.project.name).toBe('Clinic booking API');
-    expect(match.sharedTech).toEqual(['Python', 'Django', 'PostgreSQL']);
+    expect(match!.project.name).toBe('Clinic booking API');
+    expect(match!.sharedTech).toEqual(['Python', 'Django', 'PostgreSQL']);
   });
 
   it('understands stacks named by acronym', () => {
     const match = pickProject(projects, company({ techStack: ['MERN'] }));
-    expect(match.project.name).toBe('Backtesting platform');
-    expect(match.sharedTech).toEqual(['Node.js']);
+    expect(match!.project.name).toBe('Backtesting platform');
+    expect(match!.sharedTech).toEqual(['Node.js']);
   });
 
   it('uses topics found on the site', () => {
@@ -59,13 +61,13 @@ describe('pickProject', () => {
   });
 
   it('falls back to the first project', () => {
-    expect(pickProject(projects, company({ techStack: ['Java', 'Spring Boot'] })).project.name).toBe('Backtesting platform');
+    expect(pickProject(projects, company({ techStack: ['Java', 'Spring Boot'] }))!.project.name).toBe('Backtesting platform');
   });
 });
 
 describe('projectLine', () => {
   it('says what you share with the company', () => {
-    expect(projectLine(pickProject(projects, company({ techStack: ['Node.js', 'MongoDB', 'PostgreSQL'] })))).toBe(
+    expect(projectLine(pickProject(projects, company({ techStack: ['Node.js', 'MongoDB', 'PostgreSQL'] }))!)).toBe(
       'Like your team, I work with Node.js and PostgreSQL. During an internship I built a backtesting platform that processes 2.2M+ market data records.',
     );
   });
@@ -77,7 +79,7 @@ describe('projectLine', () => {
   });
 
   it('names your stack when nothing matches', () => {
-    expect(projectLine(pickProject(projects, company({ techStack: ['Java'] })))).toBe(
+    expect(projectLine(pickProject(projects, company({ techStack: ['Java'] }))!)).toBe(
       'Most of my work is in PostgreSQL, Node.js and TypeScript. During an internship I built a backtesting platform that processes 2.2M+ market data records.',
     );
     // Without a stack (every tech general), the project's own tech.
@@ -105,11 +107,16 @@ describe('mainStack', () => {
   });
 });
 
-describe('templates/projects.json', () => {
-  it('is valid and gives every email a project line', async () => {
+describe('your work samples', () => {
+  it('give every email a project line', async () => {
     const shipped = await loadProjects();
-    expect(shipped.length).toBeGreaterThan(0);
+    expect(shipped).toEqual(STUDENT.samples);
     const values = templateValues({ lead: { name: null, personalizedLine: 'x' }, company: { name: 'Acme', techStack: ['Java'] } }, shipped);
     expect(values.projectLine).toMatch(/\.$/);
+  });
+
+  it('are optional', () => {
+    expect(pickProject([], company({ techStack: ['Java'] }))).toBeNull();
+    expect(templateValues({ lead: { name: null, personalizedLine: 'x' }, company: { name: 'Acme' } }, []).projectLine).toBe(OMIT);
   });
 });

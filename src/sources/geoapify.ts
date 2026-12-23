@@ -1,10 +1,5 @@
-import {
-  GEOAPIFY_CATEGORIES,
-  GEOAPIFY_COMPANY_CATEGORIES,
-  matchesCompanyNameKeywords,
-  NON_COMPANY_NAME_REGEX,
-} from '../config/keywords.js';
 import type { City } from '../db/client.js';
+import { activeField, isNonCompanyName, matchesCompanyName } from '../services/activeProfile.js';
 import { searchArea, tileArea, type Area } from '../utils/geo.js';
 import { fetchJson } from '../utils/http.js';
 import { createLogger } from '../utils/logger.js';
@@ -58,11 +53,11 @@ export function mapGeoapifyFeature(feature: GeoapifyFeature): CompanyInput | nul
   const p = feature.properties;
   const raw = p.datasource?.raw ?? {};
   const name = pickName(p, raw);
-  if (!name || NON_COMPANY_NAME_REGEX.test(name)) return null;
+  if (!name || isNonCompanyName(name)) return null;
 
-  // Same rule as Overpass: IT/company offices are kept as-is, other categories need a keyword name.
-  const isCompanyOffice = (p.categories ?? []).some((c) => GEOAPIFY_COMPANY_CATEGORIES.includes(c));
-  if (!isCompanyOffice && !matchesCompanyNameKeywords(name)) return null;
+  // Same rule as Overpass: the field's own offices are kept as-is, other categories need a keyword name.
+  const isCompanyOffice = (p.categories ?? []).some((c) => activeField().geoapify.companyCategories.includes(c));
+  if (!isCompanyOffice && !matchesCompanyName(name)) return null;
 
   return {
     name,
@@ -91,7 +86,7 @@ export class GeoapifySource implements Source {
   private async fetchPage(area: Area, page: number): Promise<GeoapifyFeature[]> {
     const url = new URL(PLACES_URL);
     url.search = new URLSearchParams({
-      categories: GEOAPIFY_CATEGORIES.join(','),
+      categories: activeField().geoapify.categories.join(','),
       filter: `rect:${area.west},${area.south},${area.east},${area.north}`,
       limit: String(PAGE_SIZE),
       offset: String(page * PAGE_SIZE),

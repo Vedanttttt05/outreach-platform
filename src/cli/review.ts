@@ -3,6 +3,7 @@ import { env } from '../config/env.js';
 import { prisma, type EmailSource, type LineSource } from '../db/client.js';
 import { findCityByName } from '../services/cities.js';
 import { firstNameFor, GREETING_FALLBACK, sendingSetupIssues } from '../services/composer.js';
+import { loadProfile } from '../services/profile.js';
 import { approveLeads, editLead, LEAD_COMPANY_SELECT, LEAD_ORDER, leadWhere, previewEmail, setLeadStatus } from '../services/review.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { runMain } from '../utils/lifecycle.js';
@@ -94,6 +95,7 @@ async function main(): Promise<void> {
     console.log(USAGE);
     return;
   }
+  await loadProfile();
   const queue = await loadQueue(options.city, options.minScore);
   if (queue.length === 0) {
     logger.info(`Nothing to review: no queued leads at companies scoring ${options.minScore ?? env.MIN_SCORE}+.`);

@@ -9,6 +9,7 @@ import {
   isOutdated,
   ownProduct,
   parseFitAnswer,
+  parseStoredVerdict,
   verdictColumns,
   withFitVerdict,
   worthChecking,
@@ -42,10 +43,10 @@ const instamojo: FitFacts = {
   matchedKeywords: ['SaaS'],
 };
 
-const verdict = (kind: FitVerdict['kind'], backendWork: boolean, reason = 'From the text.', facts = raja): FitVerdict => ({
+const verdict = (kind: FitVerdict['kind'], relevantWork: boolean, reason = 'From the text.', facts = raja): FitVerdict => ({
   kind,
   product: null,
-  backendWork,
+  relevantWork,
   reason,
   model: 'test',
   textHash: fitTextHash(facts),
@@ -67,7 +68,7 @@ describe('parseFitAnswer', () => {
     expect(parseFitAnswer('{"kind":"it_hardware_networking","backendWork":false,"reason":"Sells  CCTV and AMC."}')).toEqual({
       kind: 'it_hardware_networking',
       product: null,
-      backendWork: false,
+      relevantWork: false,
       reason: 'Sells CCTV and AMC.',
     });
     expect(parseFitAnswer('{"kind":"software_products","product":" Instamojo ","backendWork":true,"reason":"Store builder"}').product).toBe('Instamojo');
@@ -83,8 +84,21 @@ describe('parseFitAnswer', () => {
   );
 });
 
+describe('parseStoredVerdict', () => {
+  const stored = { kind: 'software_services', product: null, reason: 'Apps.', model: 'm', textHash: 'h', checkedAt: '2026-12-01T00:00:00.000Z' };
+
+  it('reads verdicts stored before there were other fields', () => {
+    expect(parseStoredVerdict({ ...stored, backendWork: true })).toMatchObject({ kind: 'software_services', relevantWork: true });
+  });
+
+  it('ignores one made for another field', () => {
+    expect(parseStoredVerdict({ ...stored, relevantWork: true, field: 'marketing' })).toBeNull();
+    expect(parseStoredVerdict({ ...stored, relevantWork: true, field: 'software' })).not.toBeNull();
+  });
+});
+
 describe('confirmProduct', () => {
-  const answer = (kind: FitVerdict['kind'], product: string | null, reason = 'From the text.') => ({ kind, product, backendWork: true, reason });
+  const answer = (kind: FitVerdict['kind'], product: string | null, reason = 'From the text.') => ({ kind, product, relevantWork: true, reason });
 
   it('keeps a product the site itself names', () => {
     expect(confirmProduct(answer('software_products', 'Instamojo'), instamojo)).toMatchObject({ kind: 'software_products', product: 'Instamojo' });
@@ -161,7 +175,7 @@ describe('FitChecker', () => {
     const fetchMock = ollamaReplies('{"kind":"software_products","product":"","backendWork":true,"reason":"Builds products."}');
     const checker = new FitChecker(true);
     const fresh = await checker.verdictFor(raja, null, 6);
-    expect(fresh).toMatchObject({ kind: 'software_services', product: null, backendWork: true });
+    expect(fresh).toMatchObject({ kind: 'software_services', product: null, relevantWork: true });
     const body = JSON.parse(((fetchMock.mock.calls[0] as unknown[])[1] as RequestInit).body as string);
     expect(body.format.properties.kind.enum).toContain('training_institute');
     expect(body.format.required).toContain('product');

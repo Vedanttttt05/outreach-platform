@@ -1,21 +1,17 @@
 import { hostMatches } from '../config/domains.js';
 import {
-  APP_TERMS,
-  BACKEND_TERMS,
-  CMS_TERMS,
   CONTACT_RULES,
-  DEV_SERVICE_TERMS,
   EXCLUDED_COMPANY_DOMAINS,
   INTERNSHIP_REGEX,
-  MARKETING_TERMS,
   SCORE_POINTS,
   SCORE_RULE_LABELS,
   TRAINING_MIN_SIGNALS,
   TRAINING_TERMS,
   type ScoreRule,
-  type Term,
 } from '../config/keywords.js';
+import type { Term } from '../config/fields/index.js';
 import type { Confidence } from '../generated/prisma/enums.js';
+import { activeField } from './activeProfile.js';
 
 export interface ScoreInput {
   /** Homepage, services/technology, about and careers page text. */
@@ -47,16 +43,18 @@ export interface ScoreResult extends ScoreTotals {
   breakdown: ScoreItem[];
   /** Every keyword that influenced the score (stored as Company.matchedKeywords). */
   matchedKeywords: string[];
-  /** Technologies mentioned (backend, app, CMS). */
+  /** Technologies, tools and kinds of work mentioned (strong, related and weak terms). */
   techStack: string[];
   mentionsInternship: boolean;
 }
 
 const matchTerms = (terms: readonly Term[], text: string) => terms.filter((t) => t.pattern.test(text)).map((t) => t.label);
 
+const ruleLabel = (key: ScoreRule): string => activeField().scoring.labels[key] ?? SCORE_RULE_LABELS[key];
+
 export const scoreItem = (key: ScoreRule, detail?: string): ScoreItem => ({
   key,
-  rule: SCORE_RULE_LABELS[key],
+  rule: ruleLabel(key),
   points: SCORE_POINTS[key],
   ...(detail ? { detail } : {}),
 });
@@ -80,7 +78,7 @@ export function scoreTotals(breakdown: readonly ScoreItem[]): ScoreTotals {
 export function repriceBreakdown(breakdown: readonly ScoreItem[]): ScoreItem[] {
   return breakdown.map((item) => {
     const rule = ruleOf(item);
-    return rule ? { ...item, key: rule, rule: SCORE_RULE_LABELS[rule], points: SCORE_POINTS[rule] } : item;
+    return rule ? { ...item, key: rule, rule: ruleLabel(rule), points: SCORE_POINTS[rule] } : item;
   });
 }
 
@@ -109,7 +107,7 @@ export const NOT_FOR_PRODUCTS: readonly ScoreRule[] = ['cmsOnly', 'marketingOnly
  * and without the rules that don't apply to product companies.
  */
 export function withProductItem(breakdown: readonly ScoreItem[], productCompany: boolean): ScoreItem[] {
-  if (!productCompany) return breakdown.filter((item) => ruleOf(item) !== 'productCompany');
+  if (!productCompany || !activeField().scoring.productBonus) return breakdown.filter((item) => ruleOf(item) !== 'productCompany');
   const rest = breakdown.filter((item) => {
     const rule = ruleOf(item);
     return rule !== 'productCompany' && !(rule && NOT_FOR_PRODUCTS.includes(rule));
@@ -138,7 +136,8 @@ export function withPickItem(breakdown: readonly ScoreItem[], picked: boolean): 
 }
 
 /**
- * Scores how good a fit a company is for a backend internship (default points, see SCORE_POINTS):
+ * Scores how good a fit a company is for what you're after (default points, see SCORE_POINTS). What counts
+ * is the active field's (config/fields/); for software:
  *   +3 backend tech or role mentioned     +1 app/product development
  *   +2 careers page mentions interns       +2 a named/leader email (HIGH confidence)
  *   -3 only CMS/site-builder tech          -2 marketing/SEO shop without development services
@@ -147,34 +146,35 @@ export function withPickItem(breakdown: readonly ScoreItem[], picked: boolean): 
  * The local model's verdict (services/fitCheck.ts) is added separately when Ollama is running.
  */
 export function scoreCompany(input: ScoreInput): ScoreResult {
-  const backend = matchTerms(BACKEND_TERMS, input.text);
-  const app = matchTerms(APP_TERMS, input.text);
-  const cms = matchTerms(CMS_TERMS, input.text);
-  const marketing = matchTerms(MARKETING_TERMS, input.text);
-  const devServices = matchTerms(DEV_SERVICE_TERMS, input.text);
+  const field = activeField().scoring;
+  const strong = matchTerms(field.strong, input.text);
+  const related = matchTerms(field.related, input.text);
+  const weak = matchTerms(field.weak, input.text);
+  const offTarget = matchTerms(field.offTarget, input.text);
+  const redeeming = matchTerms(field.redeeming, input.text);
   const training = matchTerms(TRAINING_TERMS, input.text);
   const internshipMatch = input.careersText.match(INTERNSHIP_REGEX);
 
   const breakdown: ScoreItem[] = [];
   const add = (key: ScoreRule, detail?: string) => breakdown.push(scoreItem(key, detail));
 
-  if (input.productCompany) add('productCompany');
-  if (backend.length > 0) add('backendTech', backend.join(', '));
-  if (app.length > 0) add('appDevelopment', app.join(', '));
+  // A product company's marketing site says nothing about how its product is built.
+  const ownProduct = input.productCompany === true && field.productBonus;
+  if (ownProduct) add('productCompany');
+  if (strong.length > 0) add('backendTech', strong.join(', '));
+  if (related.length > 0) add('appDevelopment', related.join(', '));
   if (internshipMatch) add('internshipsMentioned', internshipMatch[0]);
   if (input.emailConfidences.includes('HIGH')) add('namedEmail');
-  // A product company's marketing site says nothing about how its product is built.
-  const ownProduct = input.productCompany === true;
-  if (cms.length > 0 && backend.length === 0 && !ownProduct) add('cmsOnly', cms.join(', '));
-  if (marketing.length > 0 && devServices.length === 0 && backend.length === 0 && !ownProduct) add('marketingOnly', marketing.join(', '));
+  if (weak.length > 0 && strong.length === 0 && !ownProduct) add('cmsOnly', weak.join(', '));
+  if (offTarget.length > 0 && redeeming.length === 0 && strong.length === 0 && !ownProduct) add('marketingOnly', offTarget.join(', '));
   if (input.emailConfidences.length > 0 && input.emailConfidences.every((c) => c === 'LOW')) add('onlyGenericEmails');
   if (training.length >= TRAINING_MIN_SIGNALS) add('trainingInstitute', training.join(', '));
 
   return {
     ...scoreTotals(breakdown),
     breakdown,
-    matchedKeywords: [...new Set([...backend, ...app, ...cms, ...marketing, ...(internshipMatch ? ['Internships'] : [])])],
-    techStack: [...new Set([...backend, ...app, ...cms])],
+    matchedKeywords: [...new Set([...strong, ...related, ...weak, ...offTarget, ...(internshipMatch ? ['Internships'] : [])])],
+    techStack: [...new Set([...strong, ...related, ...weak])],
     mentionsInternship: internshipMatch !== null,
   };
 }

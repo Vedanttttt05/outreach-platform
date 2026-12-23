@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UserError } from '../utils/errors.js';
+import { profile } from './activeProfile.js';
 
 /** job-*: the same emails for companies you asked for a full-time job (Company.pitch "job"). */
 export const TEMPLATE_NAMES = ['initial', 'followup1', 'followup2', 'linkedin', 'job-initial', 'job-followup1', 'job-followup2'] as const;
@@ -55,15 +56,24 @@ export function parseTemplate(name: TemplateName, source: string): Template {
   return { name, subject, body };
 }
 
+/** The template you rewrote on the Setup page, or the file in templates/. */
 export async function loadTemplate(name: TemplateName): Promise<Template> {
-  let source: string;
+  const own = profile().templates[name];
+  if (own) return parseTemplate(name, own);
+  return parseTemplate(name, await templateFile(name));
+}
+
+/** The text of templates/<name>.md. */
+export async function templateFile(name: TemplateName): Promise<string> {
   try {
-    source = await readFile(join(TEMPLATE_DIR, `${name}.md`), 'utf8');
+    return await readFile(join(TEMPLATE_DIR, `${name}.md`), 'utf8');
   } catch {
     throw new TemplateError(`${fileOf(name)} is missing`);
   }
-  return parseTemplate(name, source);
 }
+
+/** A value that is fine to leave out: a paragraph that is only this placeholder disappears. */
+export const OMIT = Symbol('omit');
 
 /**
  * Fills {{placeholders}}. Fails loudly instead of sending a broken email: an unknown placeholder, an
@@ -71,7 +81,7 @@ export async function loadTemplate(name: TemplateName): Promise<Template> {
  */
 export function renderTemplate(
   template: Template,
-  values: Readonly<Record<string, string | null | undefined>>,
+  values: Readonly<Record<string, string | null | undefined | typeof OMIT>>,
   hints: Readonly<Record<string, string>> = {},
 ): RenderedTemplate {
   const problems = new Set<string>();
@@ -81,13 +91,20 @@ export function renderTemplate(
         problems.add(`unknown placeholder {{${key}}} (available: ${Object.keys(values).map((k) => `{{${k}}}`).join(', ')})`);
         return '';
       }
-      const value = values[key]?.trim();
+      const given = values[key];
+      if (given === OMIT) return '';
+      const value = given?.trim();
       if (!value) problems.add(`{{${key}}} has no value${hints[key] ? ` (${hints[key]})` : ''}`);
       return value ?? '';
     });
 
   const subject = template.subject === null ? null : fill(template.subject);
-  const text = fill(template.body);
+  const onlyOmitted = (paragraph: string) => {
+    const key = paragraph.match(/^\s*\{\{\s*(\w+)\s*\}\}\s*$/)?.[1];
+    return key !== undefined && values[key] === OMIT;
+  };
+  // An omitted value inside a paragraph takes the space around it along.
+  const text = fill(template.body.split(/\n{2,}/).filter((paragraph) => !onlyOmitted(paragraph)).join('\n\n')).replace(/[ \t]+$/gm, '');
   if (problems.size > 0) throw new TemplateError(`${fileOf(template.name)}: ${[...problems].join('; ')}`);
 
   // Braces left after filling are a typo ("{{first name}}", "{company}") or came in through a value.

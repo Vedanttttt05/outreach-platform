@@ -134,6 +134,8 @@ export class JobRunner {
     private readonly store: JobStore | null = null,
     /** Told true when the first job starts and false when the last one ends (to keep the PC from sleeping). */
     private readonly keepAwake: ((on: boolean) => void) | null = null,
+    /** Runs before each job; when it fails, so does the job (it reads the profile: no email goes out on a stale one). */
+    private readonly prepare: (() => Promise<unknown>) | null = null,
   ) {
     this.interrupted = store?.load() ?? [];
   }
@@ -205,8 +207,10 @@ export class JobRunner {
     log.info(`Job started: ${job.label}`);
     ctx.log(`Started: ${job.label}`);
     this.syncAwake();
-    void entry
-      .run(ctx)
+    void (async () => {
+      await this.prepare?.();
+      return entry.run(ctx);
+    })()
       .then((result) => {
         job.result = result;
         job.status = controller.signal.aborted ? 'cancelled' : 'done';

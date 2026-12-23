@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util';
 import { env } from '../config/env.js';
 import { runOutreach, type OutreachEvent, type OutreachOptions, type SendOutcome } from '../services/outreach.js';
+import { loadProfile } from '../services/profile.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
@@ -110,6 +111,7 @@ if (isMainModule(import.meta.url)) {
       console.log(USAGE);
       return;
     }
+    await loadProfile();
     const summary = await runOutreach({
       ...options,
       signal: shutdownSignal,

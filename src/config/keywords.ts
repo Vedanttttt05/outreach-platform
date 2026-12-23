@@ -1,86 +1,11 @@
 /**
- * Editable keyword lists. Everything that decides "is this company relevant?" lives here
- * so tuning targeting never requires touching source/scoring logic.
+ * Editable lists every field shares: cities, mailboxes, large employers, training institutes and points.
+ * What makes a company relevant to your field is in config/fields/.
  */
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+import { term, type Term } from './fields/types.js';
 
 // ─── Company names ──────────────────────────────────────────────────────────
-
-/**
- * Company-name fragments typical of small Indian IT / software / web agencies.
- * Matched case-insensitively anywhere in the name ("Acmeinfotech" matches "infotech").
- */
-export const COMPANY_NAME_KEYWORDS: readonly string[] = [
-  'infotech',
-  'info tech',
-  'digital solutions',
-  'tech solutions',
-  'web solutions',
-  'web technologies',
-  'software technologies',
-  'software solutions',
-  'softech',
-  'softtech',
-  'technolabs',
-  'it solutions',
-  'it services',
-  'webtech',
-  'systems pvt',
-  'infosystems',
-  'technologies pvt',
-];
-
-export const COMPANY_NAME_REGEX = new RegExp(COMPANY_NAME_KEYWORDS.map(escapeRegExp).join('|'), 'i');
-
-/**
- * True when the name contains one of COMPANY_NAME_KEYWORDS. Registry-style names
- * ("ACME TECHNOLOGIES PRIVATE LIMITED") are also checked in their short form
- * ("... technologies pvt ltd") so the "... pvt" keywords work for MCA data too.
- */
-export function matchesCompanyNameKeywords(name: string): boolean {
-  const shortForm = name.replace(/\bprivate\s+(?=limited\b|ltd\b)/gi, 'pvt ');
-  return COMPANY_NAME_REGEX.test(name) || COMPANY_NAME_REGEX.test(shortForm);
-}
-
-/**
- * Name fragments of places and non-employers that OSM sometimes tags as companies
- * ("Rajiv Gandhi Infotech Park", "A Wing, Technocity", "Turbhe MTNL Telephone Exchange").
- * Matched as whole words, case-insensitively.
- */
-const NON_COMPANY_NAME_PATTERNS: readonly string[] = [
-  String.raw`(?:it|infotech|info tech|tech|technology|software|knowledge|business)\s*park`,
-  String.raw`(?:tech|techno|info|cyber|it)\s*city`,
-  String.raw`(?:[a-z]|[ivx]+)[\s-]+wing`,
-  String.raw`twin towers?`,
-  'sez',
-  'campus',
-  'swimming pool',
-  'parking',
-  String.raw`bus (?:stop|stand|depot)`,
-  'canteen',
-  'hostel',
-  String.raw`gate\s*(?:no\.?\s*)?\d+`,
-  'store',
-  'showroom',
-  'telephone exchange',
-  'institute',
-  'academy',
-  'classes',
-  'coaching',
-  'school',
-  // Hardware shops and repair counters, often listed as "IT services"
-  'repair',
-  'laptops?',
-  'computers',
-  'mobiles',
-  String.raw`(?:service|relationship) cent(?:er|re)`,
-  'customer care',
-  String.raw`(?:internet|cyber) cafe`,
-  'insurance',
-];
-
-export const NON_COMPANY_NAME_REGEX = new RegExp(`\\b(?:${NON_COMPANY_NAME_PATTERNS.join('|')})\\b`, 'i');
 
 /**
  * Large employers, skipped at discovery: the target is small companies, and big-company
@@ -142,10 +67,6 @@ export function isExcludedCompanyName(normalizedName: string): boolean {
 
 // ─── OpenStreetMap (Overpass) ───────────────────────────────────────────────
 
-/** Elements with office=<one of these> are included even if the name doesn't match. */
-export const OSM_OFFICE_VALUES: readonly string[] = ['it', 'company', 'software', 'telecommunication'];
-export const OSM_CRAFT_VALUES: readonly string[] = ['software'];
-
 /** Elements tagged with any of these keys are infrastructure or places, never employers. */
 export const OSM_EXCLUDED_KEYS: readonly string[] = [
   'highway',
@@ -204,68 +125,12 @@ export const OSM_EXCLUDED_OFFICES: readonly string[] = [
 
 // ─── Overture Maps (open places data from Meta, Microsoft, AWS, TomTom...) ──
 
-/** Places whose primary category is one of these are kept whatever their name. */
-export const OVERTURE_CATEGORIES: readonly string[] = [
-  'software_development',
-  'information_technology_company',
-  'web_designer',
-  'it_consultant',
-  'it_service_and_computer_repair',
-];
-
-/**
- * Keyword-named places ("Acme Infotech") in other categories are kept only when they're an
- * office or service business, not a computer shop, coaching class or event planner.
- */
-export const OVERTURE_OFFICE_BASIC_CATEGORIES: readonly string[] = [
-  'technical_service',
-  'corporate_or_business_office',
-  'professional_service',
-  'b2b_office_and_professional_service',
-  'b2b_service',
-  'b2b_science_and_technology_service',
-  'design_service',
-];
-
 /** Overture's 0-1 confidence that a place exists; near-zero scores are mostly stale listings. */
 export const OVERTURE_MIN_CONFIDENCE = 0.1;
 
 // ─── Geoapify ───────────────────────────────────────────────────────────────
 
-/** Billed per result (1 credit / 20 places), so keep this list focused. */
-export const GEOAPIFY_CATEGORIES: readonly string[] = [
-  'office.it',
-  'office.company',
-  'office.telecommunication',
-  'office.consulting',
-  'building.office',
-  'building.commercial',
-];
-
-/** Like OSM_OFFICE_VALUES: places in these categories are kept whatever their name. */
-export const GEOAPIFY_COMPANY_CATEGORIES: readonly string[] = ['office.it', 'office.company', 'office.telecommunication'];
-
 // ─── Foursquare ─────────────────────────────────────────────────────────────
-
-export const FOURSQUARE_QUERIES: readonly string[] = [
-  'software company',
-  'web development',
-  'IT services',
-  'app development',
-];
-
-/** Category IDs from Foursquare's 2025 taxonomy, searched within the city radius (chains excluded). */
-export const FOURSQUARE_CATEGORY_IDS: Readonly<Record<string, string>> = {
-  'Software Company': '63be6904847c3692a84b9b91',
-  'IT Service': '52f2ab2ebcbc57f1066b8b36',
-  'Technology Business': '63be6904847c3692a84b9b90',
-  'Tech Startup': '4bf58dd8d48988d125941735',
-  'Website Designer': '63be6904847c3692a84b9b92',
-};
-
-/** A result is kept if its name matches the keywords or one of its categories matches this. */
-export const FOURSQUARE_RELEVANT_CATEGORY_REGEX =
-  /software|technology business|tech startup|it services?|information technology|web(?:site)? (?:design|develop)|app develop|computer programming/i;
 
 /** Results whose categories are all retail (computer shops etc.) are dropped even if the name matches. */
 export const RETAIL_CATEGORY_REGEX = /\b(?:store|shop|retail|repair|reseller|mall)\b/i;
@@ -393,75 +258,8 @@ export const CITY_FRINGE_KM = 5;
 // so those only count in an unambiguous form ("Node.js", "Express.js", "Spring Boot", "MEAN stack",
 // or "Go" inside a list like "Node.js, Go, Python").
 
-export interface Term {
-  /** Shown in the UI and stored in Company.matchedKeywords. */
-  label: string;
-  pattern: RegExp;
-}
-
-const term = (label: string, pattern: RegExp): Term => ({ label, pattern });
-
-/** +3 when any is found. */
-export const BACKEND_TERMS: readonly Term[] = [
-  term('Node.js', /\bnode\s?\.?\s?js\b/i),
-  term('Express.js', /\bexpress\s?\.?\s?js\b/i),
-  term('NestJS', /\bnest\s?\.?\s?js\b/i),
-  term('MERN', /\bmern\b/i),
-  term('MEAN stack', /\bmean\s+stack\b/i),
-  term('Python', /\bpython\b/i),
-  term('Django', /\bdjango\b/i),
-  term('Flask', /\bflask\b/i),
-  term('FastAPI', /\bfast\s?api\b/i),
-  term('Java', /\bjava\b(?!\s*script)/i),
-  term('Spring Boot', /\bspring\s?boot\b|\bspring\s+(?:framework|mvc|cloud)\b/i),
-  term('.NET', /(?<![\w.])\.net\b(?!\w)|\basp\.net\b|\bdot\s?net\b/i),
-  term('C#', /(?<![\w#])c#(?![\w#])/i),
-  term('Go', /\bgolang\b|(?<=(?:[,/(]|\band)\s*)Go(?=\s*(?:[,/)]|and\b|&))/),
-  term('Ruby on Rails', /\bruby\s+on\s+rails\b/i),
-  term('Laravel', /\blaravel\b/i),
-  term('PHP development', /\bphp\s+develop(?:er|ers|ment)\b/i),
-  term('REST API', /\brest(?:ful)?\s*apis?\b/i),
-  term('Microservices', /\bmicro-?\s?services?\b/i),
-  term('Backend', /\bback[\s-]?end\b/i),
-  term('Full stack', /\bfull[\s-]?stack\b/i),
-  term('PostgreSQL', /\bpostgre(?:s|sql)\b/i),
-  term('MongoDB', /\bmongo\s?db\b/i),
-  term('MySQL', /\bmysql\b/i),
-];
-
-/** +1 when any is found. */
-export const APP_TERMS: readonly Term[] = [
-  term('Mobile apps', /\bmobile\s+app(?:lication)?s?\b/i),
-  term('Android', /\bandroid\b/i),
-  term('iOS', /\bios\b/i),
-  term('Flutter', /\bflutter\b/i),
-  term('React Native', /\breact[\s-]?native\b/i),
-  term('SaaS', /\bsaas\b/i),
-  term('Custom software', /\bcustom\s+software\b/i),
-];
-
 /** +2 when the careers page mentions any of these. */
 export const INTERNSHIP_REGEX = /\b(?:interns?|internships?|trainees?|freshers?)\b/i;
-
-/** -3 when these are the only technologies mentioned (no backend term). */
-export const CMS_TERMS: readonly Term[] = [
-  term('WordPress', /\bword\s?press\b/i),
-  term('Shopify', /\bshopify\b/i),
-  term('Wix', /\bwix\b/i),
-  term('Webflow', /\bwebflow\b/i),
-  term('Squarespace', /\bsquarespace\b/i),
-  term('Elementor', /\belementor\b/i),
-  term('WooCommerce', /\bwoo\s?commerce\b/i),
-];
-
-/** -2 when the company offers these but no development services and no backend tech. */
-export const MARKETING_TERMS: readonly Term[] = [
-  term('Digital marketing', /\bdigital\s+marketing\b/i),
-  term('SEO', /\bseo\b|\bsearch\s+engine\s+optimi[sz]ation\b/i),
-  term('Social media marketing', /\bsocial\s+media\s+(?:marketing|management|optimi[sz]ation)\b|\bsmm\b/i),
-  term('PPC', /\bppc\b|\bpay[\s-]per[\s-]click\b|\bgoogle\s+ads\b/i),
-  term('Content marketing', /\bcontent\s+marketing\b/i),
-];
 
 /**
  * Signs of a training institute or course seller rather than an employer. Their sites list every
@@ -480,17 +278,6 @@ export const TRAINING_TERMS: readonly Term[] = [
 ];
 
 export const TRAINING_MIN_SIGNALS = 2;
-
-/** Development services; their presence cancels the marketing-only penalty. */
-export const DEV_SERVICE_TERMS: readonly Term[] = [
-  term('Web development', /\bweb(?:site)?\s+(?:app(?:lication)?\s+)?development\b/i),
-  term('Software development', /\bsoftware\s+development\b/i),
-  term('App development', /\b(?:mobile\s+)?app(?:lication)?\s+development\b/i),
-  term('Product development', /\bproduct\s+(?:development|engineering)\b/i),
-  term('Web applications', /\bweb\s+app(?:lication)?s\b/i),
-  term('API development', /\bapi\s+(?:development|integration)\b/i),
-  term('ERP/CRM development', /\b(?:erp|crm)\s+(?:development|software|solutions?)\b/i),
-];
 
 /** Links to crawl beyond the homepage (matched on URL path and link text), most useful first. */
 export const CRAWL_PAGE_PATTERNS: ReadonlyArray<{ kind: 'careers' | 'services' | 'technologies' | 'about' | 'team' | 'contact'; pattern: RegExp }> = [

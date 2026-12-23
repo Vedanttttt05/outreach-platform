@@ -1,19 +1,13 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { env } from '../config/env.js';
-import {
-  COMPANY_KINDS,
-  FIT_CHECK_SYSTEM_PROMPT,
-  FIT_CHECK_TEXT_CHARS,
-  GENERIC_PRODUCT_WORDS,
-  SOFTWARE_KINDS,
-  type CompanyKind,
-} from '../config/fitCheck.js';
+import { FIT_CHECK_TEXT_CHARS, GENERIC_PRODUCT_WORDS } from '../config/fitCheck.js';
 import { SCORE_POINTS } from '../config/keywords.js';
 import type { Company, Prisma } from '../db/client.js';
 import { errorMessage } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
 import { shortCompanyName } from '../utils/normalize.js';
+import { activeField, fieldId } from './activeProfile.js';
 import { generate } from './ollama.js';
 import { looksLikeProduct, type ProductSignals } from './productSignals.js';
 import { NOT_FOR_PRODUCTS, ruleOf, scoreItem, type ScoreItem } from './scorer.js';
@@ -25,23 +19,25 @@ export type FitFacts = Pick<Company, 'name' | 'domain' | 'description' | 'homepa
 
 /** The model's verdict, stored as Company.fitCheck. */
 export interface FitVerdict {
-  kind: CompanyKind;
+  /** One of the active field's kinds (Field.fitCheck.kinds). */
+  kind: string;
   /** The company's own product, named on its site; null when it builds software for clients. */
   product: string | null;
-  backendWork: boolean;
+  /** It does the kind of work you're after (backend work, for software). */
+  relevantWork: boolean;
   reason: string;
   model: string;
   /** Hash of the text it was based on: a site whose text changed gets checked again. */
   textHash: string;
   checkedAt: string;
+  /** The field it was asked for; verdicts from before there were others have none: software. */
+  field?: string;
 }
 
-export type FitAnswer = Pick<FitVerdict, 'kind' | 'product' | 'backendWork' | 'reason'>;
+export type FitAnswer = Pick<FitVerdict, 'kind' | 'product' | 'relevantWork' | 'reason'>;
 
-const KIND_NAMES = Object.keys(COMPANY_KINDS) as [CompanyKind, ...CompanyKind[]];
-
-const answerSchema = z.object({
-  kind: z.enum(KIND_NAMES),
+const answerFields = z.object({
+  kind: z.string(),
   // Verdicts stored before products were named have none.
   product: z
     .string()
@@ -49,22 +45,33 @@ const answerSchema = z.object({
     .max(200)
     .nullish()
     .transform((value) => value || null),
-  backendWork: z.boolean(),
+  relevantWork: z.boolean(),
   reason: z.string().trim().max(500),
 });
 
-const verdictSchema = answerSchema.extend({ model: z.string(), textHash: z.string(), checkedAt: z.string() });
+/** The software prompt, and every verdict stored before there were other fields, says "backendWork". */
+const oneName = (value: unknown) =>
+  typeof value === 'object' && value !== null && 'backendWork' in value ? { ...value, relevantWork: value.backendWork } : value;
+
+const answerSchema = z.preprocess(oneName, answerFields);
+const verdictSchema = z.preprocess(
+  oneName,
+  answerFields.extend({ model: z.string(), textHash: z.string(), checkedAt: z.string(), field: z.string().optional() }),
+);
 
 /** Ollama structured output: the answer must be this JSON object. */
-const ANSWER_FORMAT = {
-  type: 'object',
-  properties: {
-    kind: { type: 'string', enum: KIND_NAMES },
-    product: { type: 'string' },
-    backendWork: { type: 'boolean' },
-    reason: { type: 'string' },
-  },
-  required: ['kind', 'product', 'backendWork', 'reason'],
+const answerFormat = () => {
+  const { kinds, workKey } = activeField().fitCheck;
+  return {
+    type: 'object',
+    properties: {
+      kind: { type: 'string', enum: Object.keys(kinds) },
+      product: { type: 'string' },
+      [workKey]: { type: 'boolean' },
+      reason: { type: 'string' },
+    },
+    required: ['kind', 'product', workKey, 'reason'],
+  };
 };
 
 export const fitTextHash = (facts: Pick<FitFacts, 'description' | 'homepageText'>): string =>
@@ -82,14 +89,17 @@ export const inFitCheckRange = (scoreWithoutAi: number): boolean => scoreWithout
  * name their stack, so they score low until the check confirms the product they sell.
  */
 export const worthChecking = (scoreWithoutAi: number, signals: ProductSignals | null): boolean =>
-  inFitCheckRange(scoreWithoutAi) || (signals !== null && looksLikeProduct(signals));
+  inFitCheckRange(scoreWithoutAi) || (activeField().fitCheck.products !== null && signals !== null && looksLikeProduct(signals));
 
 /** A verdict from before the model named products: "sells its own product", but which one? Asked again. */
-export const isOutdated = (verdict: FitVerdict): boolean => verdict.kind === 'software_products' && verdict.product === null;
+export const isOutdated = (verdict: FitVerdict): boolean =>
+  verdict.kind === activeField().fitCheck.products?.kind && verdict.product === null;
 
+/** The stored verdict, if it was made for the field you're in now: one about another field says nothing here. */
 export function parseStoredVerdict(value: unknown): FitVerdict | null {
   const parsed = verdictSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success || (parsed.data.field ?? 'software') !== fieldId()) return null;
+  return parsed.data.kind in activeField().fitCheck.kinds ? parsed.data : null;
 }
 
 export function buildFitPrompt(facts: FitFacts): string {
@@ -117,7 +127,7 @@ export function parseFitAnswer(raw: string): FitAnswer {
     throw new Error(`answer isn't valid JSON: ${json.slice(0, 80)}`);
   }
   const parsed = answerSchema.safeParse(value);
-  if (!parsed.success) throw new Error(`unexpected answer: ${json.slice(0, 120)}`);
+  if (!parsed.success || !(parsed.data.kind in activeField().fitCheck.kinds)) throw new Error(`unexpected answer: ${json.slice(0, 120)}`);
   return { ...parsed.data, reason: parsed.data.reason.replace(/\s+/g, ' ').slice(0, 200) };
 }
 
@@ -143,7 +153,8 @@ const SERVICES_REASON = /\bcustom\b|\bfor (?:its |their |our )?clients\b|\bclien
  * sell. The others build software for clients.
  */
 export function confirmProduct(answer: FitAnswer, facts: FitFacts): FitAnswer {
-  if (answer.kind !== 'software_products') return { ...answer, product: null };
+  const products = activeField().fitCheck.products;
+  if (!products || answer.kind !== products.kind) return { ...answer, product: null };
   const product = answer.product?.replace(/\s+/g, ' ').trim() ?? '';
   const siteText = comparable([facts.name, facts.domain, facts.description, facts.homepageText].filter(Boolean).join(' '));
   const named =
@@ -151,32 +162,37 @@ export function confirmProduct(answer: FitAnswer, facts: FitFacts): FitAnswer {
     !isGenericProductName(product) &&
     ` ${siteText} `.includes(` ${comparable(product)} `) &&
     !SERVICES_REASON.test(answer.reason);
-  return named ? { ...answer, product } : { ...answer, kind: 'software_services', product: null };
+  return named ? { ...answer, product } : { ...answer, kind: products.otherwise, product: null };
 }
 
 /** Asks the local model what the company does. */
 export async function checkFit(facts: FitFacts): Promise<FitVerdict> {
   const raw = await generate({
-    system: FIT_CHECK_SYSTEM_PROMPT,
+    system: activeField().fitCheck.prompt,
     prompt: buildFitPrompt(facts),
     temperature: 0,
     maxTokens: 170,
-    format: ANSWER_FORMAT,
+    format: answerFormat(),
   });
   const answer = confirmProduct(parseFitAnswer(raw), facts);
-  return { ...answer, model: env.OLLAMA_MODEL, textHash: fitTextHash(facts), checkedAt: new Date().toISOString() };
+  return { ...answer, model: env.OLLAMA_MODEL, textHash: fitTextHash(facts), checkedAt: new Date().toISOString(), field: fieldId() };
 }
 
 /** Items that come from the verdict (the product item needs its product name). */
 const AI_RULES = new Set<string>(['aiBuildsSoftware', 'aiNotSoftwareCompany', 'ownProduct']);
 const isFitItem = (item: ScoreItem) => (item.key ? AI_RULES.has(item.key) : item.rule.startsWith('AI check'));
 
-/** The breakdown item a verdict adds, or null when it changes nothing (unclear, or no backend work seen). */
-export function fitScoreItem(verdict: Pick<FitVerdict, 'kind' | 'backendWork' | 'reason'>): ScoreItem | null {
-  if (SOFTWARE_KINDS.includes(verdict.kind)) return verdict.backendWork ? scoreItem('aiBuildsSoftware', verdict.reason) : null;
+/** A company worth writing to, going by what the check says it is. */
+export const isGoodKind = (verdict: Pick<FitVerdict, 'kind'>): boolean => activeField().fitCheck.good.includes(verdict.kind);
+/** "builds software for clients" etc. */
+export const kindLabel = (verdict: Pick<FitVerdict, 'kind'>): string => activeField().fitCheck.kinds[verdict.kind] ?? verdict.kind;
+
+/** The breakdown item a verdict adds, or null when it changes nothing (unclear, or none of your kind of work seen). */
+export function fitScoreItem(verdict: Pick<FitVerdict, 'kind' | 'relevantWork' | 'reason'>): ScoreItem | null {
+  if (isGoodKind(verdict)) return verdict.relevantWork ? scoreItem('aiBuildsSoftware', verdict.reason) : null;
   // "A marketing agency" that also "writes server-side code" contradicts itself: treat it as unclear.
-  if (verdict.kind === 'unclear' || verdict.backendWork) return null;
-  return scoreItem('aiNotSoftwareCompany', `${COMPANY_KINDS[verdict.kind]}: ${verdict.reason}`);
+  if (verdict.kind === 'unclear' || verdict.relevantWork) return null;
+  return scoreItem('aiNotSoftwareCompany', `${kindLabel(verdict)}: ${verdict.reason}`);
 }
 
 /** Builds its own product: listed as one (YC), or it sells one its site backs up (see ownProduct). */
@@ -194,7 +210,7 @@ export const PRODUCT_COMPANY_WHERE = {
  * agencies product companies, and some listings carry another company's site.
  */
 export const ownProduct = (verdict: FitAnswer | null, signals: ProductSignals | null): string | null =>
-  verdict?.product && signals?.namesCompany && looksLikeProduct(signals) ? verdict.product : null;
+  activeField().scoring.productBonus && verdict?.product && signals?.namesCompany && looksLikeProduct(signals) ? verdict.product : null;
 
 /** The Company columns a verdict sets besides fitCheck itself. */
 export const verdictColumns = (verdict: FitVerdict | null, signals: ProductSignals | null) => ({ productName: ownProduct(verdict, signals) });

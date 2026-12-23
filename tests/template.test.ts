@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { firstNameFor, lineContext, LINKEDIN_NOTE_LIMIT, resumeFileName, templateValues } from '../src/services/composer.js';
 import { loadTemplate, parseTemplate, renderTemplate, TEMPLATE_NAMES, TemplateError, textToHtml } from '../src/services/template.js';
+import { STUDENT } from './profile.setup.js';
 
 const values = { firstName: 'Priya', company: 'Acme', personalizedLine: 'I saw that Acme builds fleet software.', senderName: 'Vedant Patil', senderFirstName: 'Vedant' };
 
@@ -58,14 +59,11 @@ describe('shipped templates', () => {
   it.each(TEMPLATE_NAMES)('templates/%s.md renders with the standard values', async (name) => {
     const template = await loadTemplate(name);
     const email = renderTemplate(template, {
+      ...templateValues({ lead: { name: 'Priya', personalizedLine: values.personalizedLine }, company: { name: 'Acme', openRole: 'Backend Engineer' } }, STUDENT.samples),
       ...values,
-      githubUrl: 'https://github.com/your-username',
       topic: 'Node.js and Django',
-      projectLine: 'I built a thing.',
-      role: 'Backend Engineer',
-      roleWanted: 'Backend Engineer role',
-      roleLine: "I'd like to apply for the Backend Engineer role.",
-      graduation: 'May 2027',
+      work: 'works on Node.js and Django projects',
+      linkedinAsk: 'Are you open to a backend intern?',
     });
     expect(email.text).not.toMatch(/[{}]/);
     if (name === 'initial') {
@@ -85,7 +83,14 @@ describe('shipped templates', () => {
     if (name === 'job-followup1' || name === 'job-followup2') expect(email.text).not.toContain('intern');
     if (name === 'linkedin') {
       // A long company name and topic still fit a free account's note.
-      const long = renderTemplate(template, { ...values, firstName: 'Tanveer', company: 'Bluebenz Digitizations', topic: 'Python and MongoDB' });
+      const long = renderTemplate(template, {
+        ...values,
+        intro: STUDENT.intro,
+        firstName: 'Tanveer',
+        company: 'Bluebenz Digitizations',
+        work: 'works on Python and MongoDB projects',
+        linkedinAsk: 'Are you open to a backend intern?',
+      });
       expect(long.text.length).toBeLessThanOrEqual(LINKEDIN_NOTE_LIMIT);
     }
   });

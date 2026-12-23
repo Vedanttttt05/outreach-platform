@@ -7,6 +7,7 @@ import { FitChecker } from '../services/fitCheck.js';
 import { MailboxChecker } from '../services/mailboxCheck.js';
 import { ollamaStatus } from '../services/ollama.js';
 import { recalculateScores, type RecalculateSummary } from '../services/rescore.js';
+import { loadProfile } from '../services/profile.js';
 import { withDbRetry } from '../utils/dbRetry.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
@@ -188,7 +189,7 @@ const USAGE = `Usage:
   npm run enrich -- --limit 50                 at most 50 companies (best for a first look)
   npm run enrich -- --force                    re-enrich companies that were already done
   npm run enrich -- --min-score 5              re-score only companies that scored 5+ (after rule changes)
-  npm run enrich -- --min-fit 3                re-score companies that fit (backend work found), e.g. to
+  npm run enrich -- --min-fit 3                re-score companies that fit (your kind of work found), e.g. to
                                                collect LinkedIn links for companies scored before that existed
   npm run enrich -- --recalculate              apply changed SCORE_POINTS / MIN_SCORE to scored companies,
                                                without reading their sites again (takes seconds)
@@ -268,6 +269,7 @@ if (isMainModule(import.meta.url)) {
       console.log(USAGE);
       return;
     }
+    await loadProfile();
     if (options.recalculate) {
       const result = await recalculate(options.city);
       console.log(`\n${renderTable([{ ...result }])}`);
@@ -309,8 +311,8 @@ if (isMainModule(import.meta.url)) {
       `\n${renderTable([
         {
           aiChecked: checked.checked,
-          software: checked.software,
-          notSoftware: checked.notSoftware,
+          fitting: checked.fitting,
+          notFitting: checked.notFitting,
           nowQualified: checked.nowQualified,
           noLongerQualified: checked.noLongerQualified,
           seconds: checked.durationSec,
