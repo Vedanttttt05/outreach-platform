@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { sendingPaused, setSendingPaused } from '../services/appSettings.js';
 import { AWAITING_REPLY } from '../services/inbox.js';
 import { ollamaStatus } from '../services/ollama.js';
 import { outreachStatus } from '../services/outreach.js';
@@ -112,14 +113,16 @@ export interface Facts {
   dailyLimit: number;
   /** Why the AI check can't run (Ollama), or null. */
   aiProblem: string | null;
+  /** Paused on the Outreach page (kept in the database: it applies to every computer). */
+  sendingPaused: boolean;
 }
 
 /** Real emails can go out, and some are waiting within today's limit. */
 const canSend = (facts: Facts): boolean =>
-  !facts.dryRun && !facts.blocked && facts.readyToSend + facts.followupsDue > 0 && facts.sentToday < facts.dailyLimit;
+  !facts.sendingPaused && !facts.dryRun && !facts.blocked && facts.readyToSend + facts.followupsDue > 0 && facts.sentToday < facts.dailyLimit;
 
 async function loadFacts(): Promise<Facts> {
-  const [status, ollama] = await Promise.all([outreachStatus(), ollamaStatus()]);
+  const [status, ollama, paused] = await Promise.all([outreachStatus(), ollamaStatus(), sendingPaused()]);
   const issues = status.setupIssues;
   return {
     dryRun: status.dryRun,
@@ -131,6 +134,7 @@ async function loadFacts(): Promise<Facts> {
     sentToday: status.sentToday,
     dailyLimit: status.dailyLimit,
     aiProblem: ollama.problem,
+    sendingPaused: paused,
   };
 }
 
@@ -148,6 +152,7 @@ export interface AutopilotOptions {
   window: () => SendWindow;
   facts?: () => Promise<Facts>;
   now?: () => Date;
+  savePaused?: (paused: boolean) => Promise<void>;
 }
 
 /**
@@ -188,6 +193,13 @@ export class Autopilot {
     this.state.enabled = enabled;
     this.options.store.save(this.state);
     this.event(enabled ? 'Autopilot on: it sends, checks the inbox and finds companies on its own.' : 'Autopilot off.');
+  }
+
+  /** Pauses or resumes sending on every computer. The inbox checks, AI checks and discovery go on. */
+  async setSendingPaused(paused: boolean): Promise<void> {
+    await (this.options.savePaused ?? setSendingPaused)(paused);
+    this.queueCheckedAt = null;
+    this.event(paused ? 'Sending paused: no email goes out until you resume it.' : 'Sending resumed.');
   }
 
   private event(message: string): void {
@@ -321,6 +333,7 @@ export class Autopilot {
 
   /** Why nothing is sent on its own, or null. */
   private sendProblem(facts: Facts): string | null {
+    if (facts.sendingPaused) return 'Sending is paused: no email goes out until you resume it on the Outreach page.';
     if (!this.state.enabled) return 'Autopilot is off: nothing goes out unless you press Send.';
     if (facts.dryRun) return 'Dry run is on (DRY_RUN=true in .env): the autopilot only sends for real.';
     return facts.blocked;
@@ -341,6 +354,7 @@ export class Autopilot {
     const after = (last: string | null, ms: number) => (last ? new Date(Date.parse(last) + ms) : now);
     return {
       enabled: this.state.enabled,
+      sendingPaused: facts.sendingPaused,
       send: {
         nextAt: nextSend,
         nextLabel: formatLocal(nextSend, this.options.window().timeZone),

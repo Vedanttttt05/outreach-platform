@@ -6,6 +6,7 @@ import { mailDeliverability } from '../utils/dns.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
 import { addDays, describeSendWindow, formatLocal, inSendWindow, nextSendWindow, startOfDay, type SendWindow } from '../utils/time.js';
+import { sendingPaused } from './appSettings.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, resumeAttachment, sendingSetupIssues } from './composer.js';
 import { isFreeEmail } from './emailExtractor.js';
 import { isProductCompany } from './fitCheck.js';
@@ -164,6 +165,22 @@ export async function dueFollowups(now = new Date()): Promise<OutreachLead[]> {
     orderBy: { lastContactedAt: 'asc' },
     include: OUTREACH_LEAD_INCLUDE,
   });
+}
+
+/**
+ * They answered some other way (a call, LinkedIn): end the company's sequence. Every contact there we're
+ * writing to stops getting follow-ups, and as the company is now in touch, no other contact gets a first
+ * email. Returns how many sequences ended.
+ */
+export async function markReplied(leadId: number): Promise<number> {
+  const lead = await prisma.lead.findUnique({ where: { id: leadId } });
+  if (!lead) throw new UserError(`Lead #${leadId} not found`);
+  if (!AWAITING_REPLY.includes(lead.status)) throw new UserError(`${lead.email} isn't waiting for a reply (status ${lead.status}).`);
+  const { count } = await prisma.lead.updateMany({
+    where: { ...(lead.companyId === null ? { id: lead.id } : { companyId: lead.companyId }), status: { in: [...AWAITING_REPLY] } },
+    data: { status: 'REPLIED' },
+  });
+  return count;
 }
 
 export interface InitialQueue {
@@ -496,6 +513,11 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
   try {
     for (const [index, [lead, type]] of plan.entries()) {
       if (options.signal?.aborted) break;
+      // Looked up before every email: a pause on any computer (they share the database) stops this run.
+      if (!dryRun && (await sendingPaused())) {
+        stop('Sending is paused on the Outreach page; the rest goes out after you resume.');
+        break;
+      }
       if (!dryRun && (await sentToday()) >= dailyLimit) {
         stop(limitReached);
         break;

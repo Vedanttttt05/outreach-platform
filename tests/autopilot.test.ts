@@ -27,6 +27,7 @@ const READY: Facts = {
   sentToday: 0,
   dailyLimit: 10,
   aiProblem: null,
+  sendingPaused: false,
 };
 
 /** A time in October 2026 (the 16th is a Friday, the 19th a Monday), in India. */
@@ -61,6 +62,9 @@ function harness(start: Date, facts: Facts = READY, state?: AutopilotState) {
       return h.facts;
     },
     now: () => h.now,
+    savePaused: async (sendingPaused) => {
+      h.facts = { ...h.facts, sendingPaused };
+    },
   });
   const startJob = (body: JobBody) => {
     h.started.push(body);
@@ -109,6 +113,17 @@ describe('Autopilot sending', () => {
     expect(h.factReads).toBe(1);
     h.now = later(h.now, 11 * MINUTE);
     h.facts = READY;
+    expect(await h.tick()).toEqual(['send']);
+  });
+
+  it('starts no run while sending is paused, but goes on with the other steps', async () => {
+    const now = ist(19, 11);
+    const h = harness(now, READY, newAutopilotState({ lastUpkeepAt: now.toISOString(), lastRefreshAt: now.toISOString() }));
+    await h.pilot.setSendingPaused(true);
+    expect(await h.tick()).toEqual(['inbox']);
+    expect(h.saved.lastSendAt).toBeNull();
+    expect((await h.pilot.status()).send.problem).toMatch(/^Sending is paused/);
+    await h.pilot.setSendingPaused(false);
     expect(await h.tick()).toEqual(['send']);
   });
 

@@ -28,8 +28,12 @@ function writeFilters(filters) {
 
 const count = (status, statuses) => statuses.reduce((sum, s) => sum + (status.counts[s] ?? 0), 0);
 
-function banners(status) {
+function banners(status, pilot) {
   return html`
+    ${pilot?.sendingPaused
+      ? html`<div class="banner banner-warn">${icon('pause')}<div><strong>Sending is paused.</strong> No email goes out, from the autopilot or from Send now, until you resume. Inbox checks and everything else carry on.</div>
+          <div class="actions"><button class="btn btn-primary btn-sm" data-pause="resume">${icon('play')}Resume sending</button></div></div>`
+      : ''}
     ${status.dryRun
       ? html`<div class="banner banner-warn">${icon('info')}<div><strong>Dry run.</strong> DRY_RUN=true in .env: “Dry run” writes each email to <code>logs/dry-run.log</code>
           and changes nothing, so you can read exactly what would go out. Set <code>DRY_RUN=false</code> and restart the UI to send for real.</div></div>`
@@ -75,10 +79,10 @@ function autopilotCard(pilot) {
         <div><h2>Autopilot</h2><p>While this UI runs it sends approved emails and due follow-ups every sending day, checks the inbox every ${inbox.everyHours} hours, keeps AI checks and opening lines up to date daily, and finds new companies every week. Start it with Windows: <code>npm run autostart -- on</code>.</p></div>
         ${autopilotSwitch(pilot.enabled)}
       </div>
-      ${send.problem ? html`<div class="banner banner-warn">${icon('alert')}<div>${send.problem}</div></div>` : ''}
+      ${send.problem && !pilot.sendingPaused ? html`<div class="banner banner-warn">${icon('alert')}<div>${send.problem}</div></div>` : ''}
       ${pilot.enabled
         ? html`<dl class="kv">
-            <dt>Next emails</dt><dd>${send.problem ? '—' : html`<strong>${send.nextLabel}</strong>, up to ${send.dailyLimit} that day: ${fmt.number(send.followupsDue)} follow-ups due and ${fmt.number(send.readyToSend)} approved`}${send.note ? html`<div class="muted small">${send.note}</div>` : ''}</dd>
+            <dt>Next emails</dt><dd>${pilot.sendingPaused ? 'paused' : send.problem ? '—' : html`<strong>${send.nextLabel}</strong>, up to ${send.dailyLimit} that day: ${fmt.number(send.followupsDue)} follow-ups due and ${fmt.number(send.readyToSend)} approved`}${send.note ? html`<div class="muted small">${send.note}</div>` : ''}</dd>
             <dt>Inbox</dt><dd>${inbox.mailReady === false
               ? html`<span class="warn-text">Gmail isn't set up in .env (GMAIL_USER, GMAIL_APP_PASSWORD), so replies can't be read</span>`
               : `${inbox.lastAt ? `looked ${fmt.ago(inbox.lastAt)}` : 'not looked at yet'} · ${fmt.number(inbox.awaitingReply)} waiting for a reply`}</dd>
@@ -94,8 +98,8 @@ function autopilotCard(pilot) {
     </div>`;
 }
 
-function actions(status) {
-  const blocked = !status.dryRun && (status.setupIssues.length > 0 || status.bounceProblem);
+function actions(status, paused) {
+  const blocked = paused || (!status.dryRun && (status.setupIssues.length > 0 || status.bounceProblem));
   const left = Math.max(0, status.dailyLimit - status.sentToday);
   const [minDelay, maxDelay] = status.delaySec.map((s) => Math.round(s / 60));
   return html`
@@ -107,6 +111,7 @@ function actions(status) {
         <button class="btn" data-action="followups" ${blocked || status.followupsDue === 0 ? 'disabled' : ''}>Only follow-ups (${status.followupsDue})</button>
         <button class="btn" data-action="inbox" ${status.mailConfigured ? '' : 'disabled'} title="${status.mailConfigured ? 'Record replies and bounces now' : 'Needs GMAIL_USER and GMAIL_APP_PASSWORD in .env'}">${icon('inbox')}Check inbox</button>
       </div>
+      ${paused ? html`<p class="small muted">Sending is paused: resume it at the top of this page to send.</p>` : ''}
       ${left === 0 ? html`<p class="small muted">Today's limit is used up; the rest goes out tomorrow.</p>` : ''}
       ${status.warmup ? html`<p class="small muted warmup-note" title="SEND_WARMUP in .env">${icon('info')}${status.warmup}</p>` : ''}
       ${!status.dryRun && status.sendWindow?.closed ? html`<p class="small muted">Outside sending hours: a run now only checks the inbox. ${status.sendWindow.closed}</p>` : ''}
@@ -149,7 +154,7 @@ function row(lead, view, minScore) {
     </td>
     <td>${statusPill(lead.status)}</td>
     <td class="small">${sent || '—'}</td>
-    ${view === 'active' ? html`<td class="small">${next}</td>` : ''}
+    ${view === 'active' ? html`<td class="small">${next}<div><button class="btn btn-sm" data-replied="${lead.id}" title="They got back to you another way (a call, LinkedIn): no more follow-ups to this company">${icon('reply')}They replied</button></div></td>` : ''}
   </tr>`;
 }
 
@@ -216,12 +221,15 @@ export async function render(root, params) {
           <h1>Outreach</h1>
           <p>Send approved emails, follow up, and see who replied. Approve emails on the <a href="#/review">Review</a> page first.</p>
         </div>
+        ${pilot && !pilot.sendingPaused
+          ? html`<div class="actions"><button class="btn" data-pause="pause" title="Stop all sending until you resume: the autopilot's runs, Send now, and a run under way (after the email it is on)">${icon('pause')}Pause sending</button></div>`
+          : ''}
       </div>
-      ${banners(status)}
+      ${banners(status, pilot)}
       ${stats(status)}
       ${autopilotCard(pilot)}
       <div class="grid grid-2">
-        ${actions(status)}
+        ${actions(status, Boolean(pilot?.sendingPaused))}
         <div class="card"><div class="card-head"><div><h2>Inbox activity</h2></div></div>${activity(events)}</div>
       </div>
       ${results(replyStats)}
@@ -289,6 +297,25 @@ export async function render(root, params) {
     if (company) {
       event.preventDefault();
       withBusy(null, () => showCompany(company.dataset.company));
+      return;
+    }
+    const replied = event.target.closest('button[data-replied]');
+    if (replied) {
+      withBusy(replied, async () => {
+        await api.markReplied(replied.dataset.replied);
+        toast('Marked as replied: no more follow-ups to this company', 'success');
+        await render(root, params);
+      });
+      return;
+    }
+    const pause = event.target.closest('button[data-pause]');
+    if (pause) {
+      const paused = pause.dataset.pause === 'pause';
+      withBusy(pause, async () => {
+        await api.setSendingPaused(paused);
+        toast(paused ? 'Sending paused: nothing goes out until you resume' : 'Sending resumed', 'success');
+        await render(root, params);
+      });
       return;
     }
     const button = event.target.closest('button[data-action]');

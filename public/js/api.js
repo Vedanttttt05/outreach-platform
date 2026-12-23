@@ -37,6 +37,7 @@ export const api = {
   outreachLeads: (params) => request('GET', `/api/outreach/leads${query(params)}`),
   outreachEvents: () => request('GET', '/api/outreach/events'),
   outreachResults: () => request('GET', '/api/outreach/results'),
+  markReplied: (id) => request('POST', `/api/outreach/leads/${id}/replied`),
   // { running, queued, history, interrupted }; older servers sent less (or { current, history }).
   jobs: async () => {
     const data = await request('GET', '/api/jobs');
@@ -54,6 +55,7 @@ export const api = {
   dismissInterrupted: () => request('POST', '/api/jobs/interrupted/dismiss'),
   autopilot: () => request('GET', '/api/autopilot'),
   setAutopilot: (enabled) => request('PATCH', '/api/autopilot', { enabled }),
+  setSendingPaused: (sendingPaused) => request('PATCH', '/api/autopilot', { sendingPaused }),
   /** Uploads a CSV of startups as it is; a discover job of the "list" source reads it. */
   importList: async (file, product) => {
     const response = await fetch(`/api/import/list${query({ name: file.name, product: product ? 'true' : '' })}`, {

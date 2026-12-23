@@ -266,3 +266,11 @@ model ApiUsage {
 
   @@unique([provider, month])
 }
+
+/// Settings every computer running the app shares through this database ("sending paused"), so pausing on
+/// the laptop also stops a server that does the sending.
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @default(now()) @updatedAt
+}

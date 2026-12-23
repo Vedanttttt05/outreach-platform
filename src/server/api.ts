@@ -13,6 +13,7 @@ import { enrich, recalculate, type EnrichSummary } from '../jobs/enrich.js';
 import { fitCheck, kindLabel, type FitCheckSummary } from '../jobs/fitcheck.js';
 import { personalize, type PersonalizeSummary } from '../jobs/personalize.js';
 import { describeOutreachEvent } from '../jobs/send.js';
+import { sendingPaused } from '../services/appSettings.js';
 import {
   assertCityRemovable,
   canonicalCityName,
@@ -38,7 +39,7 @@ import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
 import { checkInbox, type InboxSummary } from '../services/inbox.js';
 import { linkedinSearchLinks, parseStoredPeople } from '../services/linkedin.js';
 import { ollamaStatus } from '../services/ollama.js';
-import { nextFollowupAt, outreachResults, outreachStatus, runOutreach, sendTestEmail, type OutreachSummary } from '../services/outreach.js';
+import { markReplied, nextFollowupAt, outreachResults, outreachStatus, runOutreach, sendTestEmail, type OutreachSummary } from '../services/outreach.js';
 import { loadProjects } from '../services/projects.js';
 import { quotaUsed } from '../services/quota.js';
 import type { RecalculateSummary } from '../services/rescore.js';
@@ -645,6 +646,9 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
     };
   });
 
+  // They answered some other way (a call, LinkedIn): no more follow-ups to that company.
+  app.post('/api/outreach/leads/:id/replied', async (request) => ({ stopped: await markReplied(idParam.parse(request.params).id) }));
+
   app.get('/api/outreach/results', async () => outreachResults());
 
   app.get('/api/outreach/events', async () =>
@@ -927,7 +931,11 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
   };
 
   app.post('/api/jobs', async (request, reply) => {
-    const job = startFromBody(jobBody.parse(request.body));
+    const body = jobBody.parse(request.body ?? {});
+    if (body.type === 'send' && !env.DRY_RUN && (await sendingPaused())) {
+      throw new UserError('Sending is paused. Resume it on the Outreach page first.');
+    }
+    const job = startFromBody(body);
     return reply.status(202).send({ ...job, waitingFor: jobs.waitingFor(job.id) });
   });
 
@@ -979,7 +987,16 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
     autopilot.bind(startFromBody, resumeInterrupted);
     app.get('/api/autopilot', async () => autopilot.status());
     app.patch('/api/autopilot', async (request) => {
-      autopilot.setEnabled(z.object({ enabled: z.boolean() }).parse(request.body).enabled);
+      const body = z.object({ enabled: z.boolean().optional(), sendingPaused: z.boolean().optional() }).parse(request.body);
+      if (body.enabled !== undefined) autopilot.setEnabled(body.enabled);
+      if (body.sendingPaused !== undefined) {
+        await autopilot.setSendingPaused(body.sendingPaused);
+        if (body.sendingPaused) {
+          // A run under way stops after the email it is on; one still waiting never starts.
+          const { queued, running } = jobs.list();
+          for (const job of [...queued, ...running]) if (job.type === 'send') jobs.cancel(job.id);
+        }
+      }
       return autopilot.status();
     });
   }
