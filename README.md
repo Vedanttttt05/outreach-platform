@@ -21,10 +21,11 @@ Overture Maps open data (plus optional free-tier APIs), and the AI parts run on 
 
 How it works end to end (stages, data model, jobs, safeguards): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-> **Status:** under active development. Done so far: cities, company discovery (map listings and
-> product startups), enrichment & scoring (with an optional AI check that tells product companies from
-> agencies), opening lines, project matching, review, sending with follow-ups and reply/bounce tracking,
-> LinkedIn outreach, the web UI, and an autopilot that does the daily routine. Stats and export are next.
+> **Status:** under active development. Done so far: a Setup page for any field, cities,
+> company discovery (map listings and product startups), enrichment & scoring (with an optional AI check of
+> what each company does), opening lines, work sample matching, review, sending with follow-ups and
+> reply/bounce tracking, LinkedIn outreach, the web UI, and an autopilot that does the daily routine.
+> Stats and export are next.
 
 ## Requirements
 
@@ -63,44 +64,7 @@ npm run db:migrate
 npm run ui        # then open http://localhost:3000
 ```
 
-A new install opens on the Setup page.
-
-## Your field and profile
-
-The **Setup** page holds everything that is about you rather than about the machine:
-
-- **Field:** the kind of company to look for.
-- **What you want:** an internship or a job, the kind of work ("graphic design"), and the job title.
-- **About you:** who you are in a few words ("a final-year BBA student"), when you graduate, and your links.
-- **Your work:** samples the emails can mention. Each email picks the one closest to that company; with
-  none, emails skip that part.
-- **Email wording:** the templates, if you want to change them.
-
-A sample email next to the form updates as you type. The profile is stored in the database, so a laptop and
-a server sharing one use the same. Your name, Gmail login and resume file stay in `.env`.
-
-| Field | Looks for | Sources |
-|---|---|---|
-| Software | software, web and app companies, product startups | all of them |
-| Design | design studios | maps, MCA, your own lists |
-| Marketing | marketing and advertising agencies | maps, MCA, your own lists |
-| Finance and accounting | CA firms, accountants, finance companies | maps, MCA, your own lists |
-| Core engineering | mechanical, civil and electrical companies | maps, MCA, your own lists |
-| Something else | what you describe: words in the companies' names and on their websites | maps, MCA, your own lists |
-
-The Setup page says which fields are new: read their first emails closely before approving them.
-
-**Changing fields** later starts scoring over, after asking you: sending pauses until you resume it, approved
-emails that haven't gone out return to Review, and discovery and scoring run again. Emails already sent,
-and their replies, stay as they are.
-
-```bash
-npm run profile                            # show it
-npm run profile -- --export profile.json   # back it up
-npm run profile -- --import profile.json   # restore it, or set up without the UI
-```
-
-To add a field to the list, see [Adding a field](docs/ARCHITECTURE.md#adding-a-field).
+A new install opens on the Setup page: see [Your field and profile](#your-field-and-profile).
 
 ### Without a terminal
 
@@ -177,6 +141,43 @@ sidebar picks light or dark instead, or goes back to following the system.
 
 The server only listens on `127.0.0.1`, so it isn't reachable from other machines. Use `UI_PORT` in
 `.env` to change the port. The CLI commands below do the same things and are handy for scripting.
+
+## Your field and profile
+
+The **Setup** page holds everything that is about you rather than about the machine:
+
+- **Field:** the kind of company to look for.
+- **What you want:** an internship or a job, the kind of work ("graphic design"), and the job title.
+- **About you:** who you are in a few words ("a final-year BBA student"), when you graduate, and your links.
+- **Your work:** samples the emails can mention. Each email picks the one closest to that company; with
+  none, emails skip that part.
+- **Email wording:** the templates, if you want to change them.
+
+A sample email next to the form updates as you type. The profile is stored in the database, so a laptop and
+a server sharing one use the same. Your name, Gmail login and resume file stay in `.env`.
+
+| Field | Looks for | Sources |
+|---|---|---|
+| Software | software, web and app companies, product startups | all of them |
+| Design | design studios | maps, MCA, your own lists |
+| Marketing | marketing and advertising agencies | maps, MCA, your own lists |
+| Finance and accounting | CA firms, accountants, finance companies | maps, MCA, your own lists |
+| Core engineering | mechanical, civil and electrical companies | maps, MCA, your own lists |
+| Something else | what you describe: words in the companies' names and on their websites | maps, MCA, your own lists |
+
+The Setup page says which fields are new: read their first emails closely before approving them.
+
+**Changing fields** later starts scoring over, after asking you: sending pauses until you resume it, approved
+emails that haven't gone out return to Review, and discovery and scoring run again. Emails already sent,
+and their replies, stay as they are.
+
+```bash
+npm run profile                            # show it
+npm run profile -- --export profile.json   # back it up
+npm run profile -- --import profile.json   # restore it, or set up without the UI
+```
+
+To add a field to the list, see [Adding a field](docs/ARCHITECTURE.md#adding-a-field).
 
 ## Cities
 
