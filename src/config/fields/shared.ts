@@ -22,6 +22,24 @@ export const TEACHING_NAME_PATTERNS: readonly string[] = ['institute', 'academy'
 /** Sources that aren't about software: open maps, place directories and lists you import. */
 export const GENERAL_SOURCES: readonly string[] = ['overpass', 'overture', 'geoapify', 'foursquare', 'mca', 'list'];
 
+const MAILBOX_WORDS = new RegExp(
+  '^(?:in(?:quir|vest)\\w*|enquir\\w*|advt?|ads|ca|cs|cma|cfo|ceo|gst|tax\\w*|audit\\w*|account\\w*|finance|lic\\w*|msme|etp|nri|mba\\w*|cust\\w*care|' +
+    'client\\w*|design\\w*|studio|creative|brand\\w*|media|hello\\w*|hiphi|projects?|works?|factory|plant|purchase|quality|my\\w{4,})$',
+  'i',
+);
+/** Two letters for one sound, which don't make a word hard to say ("Shriya", "Bhavesh"). */
+const DIGRAPHS = /[bcdgjkpst]h/g;
+
+/**
+ * Trade words and initials saved as a contact's name ("Invest", "Kpcanashik"): these people are greeted
+ * with "Hi there". When in doubt it says so too, since a wrong name is worse than none.
+ */
+export function notFirstName(name: string): boolean {
+  if (MAILBOX_WORDS.test(name)) return true;
+  const sounds = name.toLowerCase().replace(DIGRAPHS, 'h');
+  return /^[bcdfghjklmnpqrstvwxz]{3}|[bcdfghjklmnpqrstvwxz]{3}$/.test(sounds) || /^caa/.test(sounds);
+}
+
 /** Kinds of company every field turns down, and what the model is told about them. */
 const NEVER = {
   training_institute: 'sells courses, training, certifications or coaching',
@@ -75,7 +93,7 @@ reason: at most 20 words, based only on the text.`,
 const lowerFirst = (label: string) => (/^[A-Z][a-z]/.test(label) ? label.charAt(0).toLowerCase() + label.slice(1) : label);
 
 /** The opening-line rules of a field: what the company does, said the way a person would. */
-export function lineFor({ student, company, verbs, examples, strong, related, tools, topic, topicWording = {} }: {
+export function lineFor({ student, company, verbs, examples, strong, related, tools, topic, topicWording = {}, commonWords = [] }: {
   /** "a marketing student". */
   student: string;
   /** "a marketing agency". */
@@ -89,22 +107,28 @@ export function lineFor({ student, company, verbs, examples, strong, related, to
   /** When nothing specific was found: "marketing". */
   topic: string;
   topicWording?: Readonly<Record<string, string>>;
+  /** See FieldSpec.line. */
+  commonWords?: readonly string[];
 }): FieldSpec['line'] {
   const labels = [...strong, ...related].map((t) => t.label);
   const work = labels.filter((label) => !tools.includes(label));
-  const verbList = `${verbs.slice(0, 5).join(', ')} or helps`;
+  const verbList = `${verbs.slice(0, -1).join(', ')} or ${verbs.at(-1)}`;
   return {
-    verbs: [...verbs, 'helps', 'works on'],
+    verbs,
     verbHint: verbList,
     examples,
-    prompt: `You help ${student} write a short, plain email to ${company}.
-From the facts given, say what the company does, as the end of the sentence "I saw that <company> ...".
-Reply with that phrase only: start with the verb, and don't repeat "I saw that" or the company name.
+    commonWords,
+    vagueEnding: /\s+for\s+(?:(?:its|many|other|modern|top|domestic and international|all|indian|different|individual)\s+)?(?:businesses|companies|clients|customers|brands|corporates|organi[sz]ations|individuals|investors|people)(?:\s+(?:in|across)\s+india|\s+worldwide)?$/i,
+    prompt: `You finish one sentence about ${company}, said by ${student}: "I saw that <company> ..."
+From the facts given, write the end of that sentence: a phrase that starts with a verb and says what the company does.
+Reply with the phrase only, on one line. No introduction, no greeting, no company name.
 Good answers for other companies (never copy them):
 ${examples.join('\n')}
 Rules:
-- Start with ${verbList}. Use helps only as "helps <customers> <do something>".
-- 4 to ${MAX_WORK_WORDS} words about one thing: the main work, and who it is for if the text says so.
+- Start with ${verbList}.
+- 4 to ${MAX_WORK_WORDS} words about one thing: the main work, then what kind of customers it is for (hospitals, exporters, restaurants...).
+- If the text doesn't say what kind of customers, stop after the work. Never end with "for businesses", "for clients", "for brands" or "for companies".
+- Say the work itself ("runs ads", "files taxes"), not what customers gain from it (growth, results, visibility, savings).
 - Name only things the text says. No numbers, awards or years.
 - Words you would use in conversation. Never use: solutions, services, various, range, including, such as, utilize, leverage, high-quality, innovative, cutting-edge, tailored, seamless, global, expertise, comprehensive, end-to-end.
 - No "you", "your", "we", "our", "their" or "I".`,

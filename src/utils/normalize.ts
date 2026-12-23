@@ -49,7 +49,9 @@ export function cleanCompanyName(raw: string): string {
   return isAllCaps ? titleCase(name) : name;
 }
 
-const LEGAL_SUFFIX = /[\s,.]*\b(?:(?:pvt|private)\.?\s*(?:ltd|limited)|ltd|limited|llp|opc|inc|incorporated|llc|corp|co)\.?\s*$/i;
+const LEGAL_SUFFIX = /[\s,.]*\b(?:(?:pvt|private)\.?\s*(?:ltd|limited)|ltd|limited|llp|opc|inc|incorporated|llc|corp|(?<!(?:&|\band)\s*)co)\.?\s*$/i;
+/** What a firm is, added to its name: "Rao & Shah LLP Chartered Accountants". */
+const PROFESSION_SUFFIX = /(?<=\S)[\s,]+(?:chartered|cost) accountants?$/i;
 
 /**
  * The name people use in conversation, for emails: listing taglines and legal suffixes removed.
@@ -60,6 +62,7 @@ export function shortCompanyName(raw: string): string {
   const full = cleanCompanyName(raw);
   let name = full.split(/\s*[-–—|:]\s+/)[0] ?? full;
   name = name.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  name = name.replace(PROFESSION_SUFFIX, '');
   // Twice: "Acme Software Pvt Ltd." then a stray "Co." / "Ltd" left over.
   for (let i = 0; i < 2; i++) name = name.replace(LEGAL_SUFFIX, '').trim();
   name = name.replace(/[\s,;:.&-]+$/, '');

@@ -3,11 +3,11 @@ import { FIELD_KEYS, FIELDS, fieldFor } from '../src/config/fields/index.js';
 import { SOURCE_NAMES } from '../src/sources/index.js';
 import { buildOverpassQuery } from '../src/sources/overpass.js';
 import { evaluateOverturePlace, type OverturePlace } from '../src/sources/overture.js';
-import { activeField, matchesCompanyName, profileSchema, setActiveProfile, type Profile } from '../src/services/activeProfile.js';
-import { linkedinNote, LINKEDIN_NOTE_LIMIT, templateValues } from '../src/services/composer.js';
+import { activeField, isNonCompanyName, matchesCompanyName, profileSchema, setActiveProfile, type Profile } from '../src/services/activeProfile.js';
+import { firstNameFor, linkedinNote, LINKEDIN_NOTE_LIMIT, templateValues } from '../src/services/composer.js';
 import { fitScoreItem, parseFitAnswer } from '../src/services/fitCheck.js';
 import { linkedinSearchLinks, rolesIn } from '../src/services/linkedin.js';
-import { checkNotCopied, fallbackLine, validateLine, validateWork } from '../src/services/personalizer.js';
+import { checkNotCopied, cleanWork, fallbackLine, validateLine, validateWork } from '../src/services/personalizer.js';
 import { scoreCompany } from '../src/services/scorer.js';
 import { loadTemplate, renderTemplate, TEMPLATE_NAMES } from '../src/services/template.js';
 import { STUDENT } from './profile.setup.js';
@@ -165,6 +165,27 @@ describe('finding companies', () => {
     expect(rolesIn('Creative Director')).toBe('Director');
     setActiveProfile(PEOPLE.design);
     expect(rolesIn('Creative Director')).toBe('Director, Creative Director');
+  });
+});
+
+describe('names, endings and generic listings', () => {
+  it('does not greet a mailbox word or initials as a person', () => {
+    setActiveProfile(PEOPLE.finance);
+    for (const name of ['Invest', 'Inquire', 'Kpcanashik', 'Jalbcf', 'Caadarsh', 'Ca Asha', 'Licvinayak', 'Msme']) expect([name, firstNameFor(name)]).toEqual([name, null]);
+    for (const name of ['Shriyush', 'Harshvardhan', 'Kshitij', 'Bhagwan', 'Chintan', 'Prakash', 'Rhea', 'Siddharth', 'Krishna']) expect(firstNameFor(name)).toBe(name);
+  });
+
+  it('cuts endings that say nothing, but keeps real customers', () => {
+    setActiveProfile(PEOPLE.finance);
+    expect(cleanWork('handles company law compliance for companies', 'Rao')).toBe('handles company law compliance');
+    expect(cleanWork('handles bookkeeping for small businesses', 'Rao')).toBe('handles bookkeeping for small businesses');
+    expect(cleanWork('manages investments for individuals', 'Rao')).toBe('manages investments for individuals'); // too short without
+  });
+
+  it('skips listings named after the trade', () => {
+    setActiveProfile(PEOPLE.finance);
+    expect(isNonCompanyName('Chartered Accountant')).toBe(true);
+    expect(isNonCompanyName('Rao & Shah Chartered Accountants')).toBe(false);
   });
 });
 

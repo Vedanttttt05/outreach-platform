@@ -181,7 +181,10 @@ export function cleanWork(raw: string, companyName: string): string {
   }
   work = work.replace(/^(?:the company|this company|it|they)\s+/i, '');
   work = work.charAt(0).toLowerCase() + work.slice(1);
-  return work.replace(HELPS_BUILD, (_match, verb: string) => `${verb.toLowerCase()}s`);
+  work = work.replace(HELPS_BUILD, (_match, verb: string) => `${verb.toLowerCase()}s`);
+  const { vagueEnding } = activeField().line;
+  const shorter = vagueEnding ? work.replace(vagueEnding, '') : work;
+  return shorter.split(/\s+/).length >= MIN_WORK_WORDS ? shorter : work;
 }
 
 /** Rejects a {{work}} phrase that doesn't read like plain speech: brochure words, lists, "we" or "you". */
@@ -202,11 +205,11 @@ export function validateWork(work: string): Validation {
 
 /** Distinctive words of the prompt's examples ("clinics", "portfolio"), lowercased. */
 const exampleWords = () => {
-  const { examples, verbs } = activeField().line;
+  const { examples, verbs, commonWords = [] } = activeField().line;
   return new Set(
     examples.flatMap(lineWords)
       .map((word) => word.toLowerCase())
-      .filter((word) => word.length >= 4 && !GENERIC_WORDS.has(word) && !verbs.includes(word)),
+      .filter((word) => word.length >= 4 && !GENERIC_WORDS.has(word) && !verbs.includes(word) && !commonWords.includes(word)),
   );
 };
 

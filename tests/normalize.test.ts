@@ -50,6 +50,13 @@ describe('cleanCompanyName', () => {
 });
 
 describe('shortCompanyName', () => {
+  it('keeps the & Co of a firm and drops what kind of firm it is', () => {
+    expect(shortCompanyName('SAN & Co.')).toBe('SAN & Co');
+    expect(shortCompanyName('DAPNS and Co.')).toBe('DAPNS and Co');
+    expect(shortCompanyName('Rao & Shah LLP Chartered Accountants')).toBe('Rao & Shah');
+    expect(shortCompanyName('Chartered Accountants')).toBe('Chartered Accountants');
+  });
+
   it.each([
     ['Mauli Infotech - A software Company', 'Mauli Infotech'],
     ['Grras Solutions Pvt. Ltd.', 'Grras Solutions'],

@@ -107,6 +107,13 @@ const joinList = (items: readonly string[]) =>
 
 const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** "seo" as the field writes it, "SEO". */
+function asWritten(topic: string): string {
+  const { strong, related } = activeField().scoring;
+  const label = [...strong, ...related].find((t) => t.label.toLowerCase() === topic.toLowerCase())?.label;
+  return label && label === label.toUpperCase() ? label : topic;
+}
+
 /** The {{projectLine}} sentences: why this project, what it is, and its link. */
 export function projectLine(match: ProjectMatch): string {
   const { project, sharedTech, topics } = match;
@@ -114,7 +121,7 @@ export function projectLine(match: ProjectMatch): string {
   const fill = (pattern: string, values: Record<string, string>) =>
     pattern.replace(/\{\{(\w+)\}\}/g, (_m, key: string) => values[key] ?? '');
   if (sharedTech.length > 0) return fill(PROJECT_LINE.sharedTech, { tech: joinList(sharedTech.slice(0, 2)), pitch });
-  if (topics.length > 0) return fill(PROJECT_LINE.topic, { topic: topics[0]!, pitch });
+  if (topics.length > 0) return fill(PROJECT_LINE.topic, { topic: asWritten(topics[0]!), pitch });
   const stack = match.stack.length > 0 ? match.stack : project.tech.slice(0, 3);
   if (stack.length > 0) return fill(PROJECT_LINE.projectTech, { tech: joinList(stack), pitch });
   return `${pitch}.`;

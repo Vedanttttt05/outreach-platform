@@ -10,10 +10,13 @@ const SAYS_AN = /^(?:[aeio]|u(?![xkis]\b|ni|se|ti)|(?:hr|fmcg|seo|sem|smm|mba|me
 /** "a backend intern", "an accounting internship", "an HR executive", "a UX designer". */
 export const article = (words: string): string => `${SAYS_AN.test(words) ? 'an' : 'a'} ${words}`;
 
-/** What people in this job are called: "backend engineer" -> "engineer", but "head of design" stays whole. */
+/** Titles whose last word alone says too little: "I'd love to join as an executive". */
+const BARE_RANK = /\b(?:executive|associate|assistant|trainee|officer|manager|head|lead|specialist|coordinator|consultant|partner)$/i;
+
+/** What people in this job are called: "backend engineer" -> "engineer", but "marketing executive" and "head of design" stay whole. */
 export function jobNoun(title: string): string {
   const words = title.trim().split(/\s+/);
-  return /\b(?:of|for|and|to)\b|[&/,(]/i.test(title) ? words.join(' ') : words.at(-1)!.toLowerCase();
+  return BARE_RANK.test(title.trim()) || /\b(?:of|for|and|to)\b|[&/,(]/i.test(title) ? words.join(' ') : words.at(-1)!.toLowerCase();
 }
 
 export function plural(noun: string): string {

@@ -10,7 +10,7 @@ describe('article', () => {
 describe('jobNoun and plural', () => {
   it.each([
     ['backend engineer', 'engineer', 'engineers'],
-    ['Marketing Executive', 'executive', 'executives'],
+    ['Marketing Executive', 'Marketing Executive', 'Marketing Executives'],
     ['head of design', 'head of design', 'heads of design'],
     ['company secretary', 'secretary', 'secretaries'],
   ])('%s', (title, noun, many) => {

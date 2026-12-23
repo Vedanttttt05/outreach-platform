@@ -1,4 +1,4 @@
-import { fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
+import { notFirstName, fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
 import { defineField, term, type Term } from './types.js';
 
 // Finance and accounting: CA firms, tax and audit practices, advisory, investment and wealth firms. Edit freely.
@@ -32,7 +32,7 @@ export const finance = defineField({
   label: 'Finance and accounting',
   companies: 'accounting and finance firms',
   work: 'finance or accounting work',
-  experimental: true,
+  experimental: false,
   defaults: { role: 'finance', jobTitle: 'finance analyst', intro: 'a final-year B.Com student' },
   sources: GENERAL_SOURCES,
   nameKeywords: [
@@ -40,7 +40,10 @@ export const finance = defineField({
     'finserv', 'fincorp', 'financial advis', 'financial consult', 'financial services', 'wealth', 'capital advis',
     'investment advis', 'corporate advis',
   ],
-  notCompanyNames: [...PLACE_NAME_PATTERNS, ...TEACHING_NAME_PATTERNS, 'atm', 'auditorium', 'lic', 'gold loan', 'money transfer', 'pawn'],
+  notCompanyNames: [...PLACE_NAME_PATTERNS, ...TEACHING_NAME_PATTERNS, 
+    // A listing named after the trade says nothing about who it is.
+    String.raw`^(?:the\s+)?(?:chartered|cost)?\s*accountants?$`, String.raw`^(?:tax|financial|finance|investment|insurance)\s+(?:planners?|advis[eo]rs?|consultants?|agents?)$`,
+    'atm', 'auditorium', 'lic', 'gold loan', 'money transfer', 'pawn'],
   osm: { offices: ['accountant', 'tax_advisor', 'financial', 'financial_advisor'], crafts: [] },
   overture: {
     categories: ['accountant', 'financial_advising', 'investing', 'private_equity_firm', 'stock_and_bond_broker', 'tax_law'],
@@ -92,19 +95,21 @@ export const finance = defineField({
     company: 'an accounting or finance firm',
     verbs: ['handles', 'does', 'manages', 'runs', 'prepares', 'audits', 'files', 'advises'],
     examples: [
-      'handles GST and tax filing for exporters',
-      'does statutory audits for housing societies',
-      'manages the books of restaurants',
-      'advises family businesses on succession and tax',
-      'helps startups prepare for due diligence',
+      'handles GST and tax filing for tea exporters',
+      'does statutory audits for sports clubs',
+      'manages the books of bakeries',
+      'advises farmers on land sales and tax',
+      'manages investments for retired pilots',
     ],
     strong: STRONG,
     related: RELATED,
     tools: ['Tally', 'QuickBooks', 'Zoho Books', 'Xero'],
     topic: 'finance',
-    topicWording: { 'Business valuation': 'valuation', 'Virtual CFO': 'virtual CFO' },
+    commonWords: ['filing', 'audits', 'statutory', 'books', 'startups'],
+    topicWording: { Taxation: 'tax', 'Business valuation': 'valuation', 'Virtual CFO': 'virtual CFO' },
   }),
   people: {
+    notFirstName,
     leaders: ['CFO', 'partner', '"chartered accountant"'],
     roles: [
       ['CFO', /\bcfo\b|\bchief financ\w+\b/i],

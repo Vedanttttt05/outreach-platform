@@ -1,4 +1,4 @@
-import { fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
+import { notFirstName, fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
 import { defineField, term, type Term } from './types.js';
 
 // Marketing: digital, advertising, social media, PR and media agencies. Edit freely.
@@ -32,14 +32,14 @@ export const marketing = defineField({
   label: 'Marketing',
   companies: 'marketing companies',
   work: 'marketing work',
-  experimental: true,
+  experimental: false,
   defaults: { role: 'marketing', jobTitle: 'marketing executive', intro: 'a final-year BBA student' },
   sources: GENERAL_SOURCES,
   nameKeywords: [
     'marketing', 'advertis', 'ad agency', 'media solutions', 'mediaworks', 'media works', 'branding', 'brandcom',
     'communications', 'public relations', 'creative agency', 'seo ',
   ],
-  notCompanyNames: [...PLACE_NAME_PATTERNS, ...TEACHING_NAME_PATTERNS, 'telecommunications', 'insurance', String.raw`network marketing`],
+  notCompanyNames: [...PLACE_NAME_PATTERNS, ...TEACHING_NAME_PATTERNS, 'telecommunications', 'insurance', String.raw`network marketing`, String.raw`^(?:digital\s+|social\s+media\s+)?marketing(?:\s+(?:agency|company|services?))?$`],
   osm: { offices: ['advertising_agency', 'marketing', 'public_relations'], crafts: [] },
   overture: {
     categories: [
@@ -90,21 +90,23 @@ export const marketing = defineField({
   line: lineFor({
     student: 'a marketing student',
     company: 'a marketing company',
-    verbs: ['runs', 'handles', 'creates', 'plans', 'manages', 'makes', 'does'],
+    verbs: ['runs', 'handles', 'creates', 'plans', 'manages', 'makes', 'does', 'publishes', 'organises'],
     examples: [
-      'runs social media campaigns for restaurants',
-      'handles SEO and paid ads for clinics',
-      'plans outdoor ads for real estate brands',
-      'creates video ads for jewellery brands',
-      'helps hotels get direct bookings through Google Ads',
+      'runs social media campaigns for ice cream parlours',
+      'handles SEO and paid ads for driving schools',
+      'plans outdoor ads for circus shows',
+      'creates video ads for toy shops',
+      'publishes a magazine for beekeepers',
     ],
     strong: STRONG,
     related: RELATED,
     tools: ['Google Ads', 'Meta Ads', 'Google Analytics', 'HubSpot'],
     topic: 'marketing',
+    commonWords: ['campaigns', 'social', 'media', 'video', 'outdoor', 'paid'],
     topicWording: { 'Public relations': 'PR' },
   }),
   people: {
+    notFirstName,
     leaders: ['"marketing manager"', '"creative director"', '"account director"'],
     roles: [
       ['CMO', /\bcmo\b|\bchief marketing\b/i],

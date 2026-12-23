@@ -75,6 +75,10 @@ export interface FieldSpec {
     verbHint: string;
     /** Example answers in the prompt; words copied from them are rejected unless the site uses them. */
     examples: readonly string[];
+    /** Everyday words of the field that the examples use too ("campaigns"): not a sign of a copied example. */
+    commonWords?: readonly string[];
+    /** An ending that says nothing ("for businesses"), cut from the model's phrase. */
+    vagueEnding?: RegExp;
     prompt: string;
     /** The phrase without a model: {{topServiceOrTech}} is the most specific thing found on the site. */
     fallbackWork: string;
@@ -88,6 +92,8 @@ export interface FieldSpec {
     unspecific: readonly string[];
   };
   people: {
+    /** Whether a first name taken from a mailbox ("invest@", "kpca@") is really a word or an abbreviation. */
+    notFirstName?: (name: string) => boolean;
     /** People search on LinkedIn, besides founders and CEOs. */
     leaders: readonly string[];
     /** Job titles worth showing next to a person, besides the shared ones. */

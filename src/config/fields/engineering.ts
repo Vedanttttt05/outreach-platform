@@ -1,4 +1,4 @@
-import { fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
+import { notFirstName, fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
 import { defineField, term, type Term } from './types.js';
 
 // Core engineering: mechanical, civil, electrical. Manufacturers, contractors and engineering consultants. Edit freely.
@@ -96,18 +96,20 @@ export const engineering = defineField({
     company: 'an engineering company',
     verbs: ['makes', 'manufactures', 'builds', 'designs', 'installs', 'fabricates', 'develops', 'does'],
     examples: [
-      'makes conveyor systems for bottling plants',
-      'designs steel structures for warehouses',
-      'manufactures gearboxes for wind turbines',
-      'builds control panels for water pumps',
-      'does HVAC design for hospitals',
+      'makes conveyor systems for biscuit factories',
+      'designs steel structures for aircraft hangars',
+      'manufactures gearboxes for ski lifts',
+      'builds control panels for cinema screens',
+      'does HVAC design for greenhouses',
     ],
     strong: STRONG,
     related: RELATED,
     tools: ['AutoCAD', 'SolidWorks', 'CATIA', 'ANSYS', 'Revit', 'STAAD'],
     topic: 'engineering',
+    commonWords: ['systems', 'panels', 'control', 'steel', 'structures'],
   }),
   people: {
+    notFirstName,
     leaders: ['"plant head"', '"project manager"', '"design engineer"'],
     roles: [
       ['Plant Head', /\bplant (?:head|manager)\b|\bworks manager\b/i],

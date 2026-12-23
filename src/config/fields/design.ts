@@ -1,4 +1,4 @@
-import { fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
+import { notFirstName, fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
 import { defineField, term, type Term } from './types.js';
 
 // Design: graphic, brand, UI/UX, product and motion design. Interior and fashion design have different
@@ -90,18 +90,20 @@ export const design = defineField({
     company: 'a design studio or agency',
     verbs: ['designs', 'makes', 'creates', 'builds', 'does', 'animates', 'runs'],
     examples: [
-      'designs packaging for snack brands',
-      'makes explainer animations for hospitals',
-      'designs websites and logos for law firms',
-      'creates brand identities for cafes',
-      'does UI design for banking apps',
+      'designs packaging for tea brands',
+      'makes explainer animations for museums',
+      'designs websites and logos for wineries',
+      'creates brand identities for bookshops',
+      'does UI design for chess apps',
     ],
     strong: STRONG,
     related: RELATED,
     tools: ['Figma', 'Photoshop', 'After Effects', 'Webflow'],
     topic: 'design',
+    commonWords: ['packaging', 'websites', 'logos', 'brand', 'identities', 'animations'],
   }),
   people: {
+    notFirstName,
     leaders: ['"creative director"', '"design lead"', '"art director"'],
     roles: [
       ['Creative Director', /\bcreative director\b/i],

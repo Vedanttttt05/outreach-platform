@@ -52,7 +52,7 @@ describe('previewProfile', () => {
   it('shows the email without changing who you are', async () => {
     const { subject, text } = await previewProfile(parseProfile(marketer));
     expect(subject).toBe('Marketing internship at Acme');
-    expect(text).toContain('a final-year BBA student looking for a marketing internship. I saw that Acme runs social media campaigns for restaurants.');
+    expect(text).toContain('a final-year BBA student looking for a marketing internship. I saw that Acme runs social media campaigns for ice cream parlours.');
     expect(profile()).toEqual(STUDENT);
     expect(activeField().key).toBe('software');
   });

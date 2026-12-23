@@ -27,6 +27,7 @@ export function firstNameFor(name: string | null | undefined): string | null {
   const first = name ? stripHonorifics(name).split(/\s+/)[0]?.replace(/[^\p{L}'-]/gu, '') : undefined;
   if (!first || first.length < 2) return null;
   if (isRoleWord(first) || BUSINESS_WORDS_REGEX.test(first) || isMailboxWithSuffix(first.toLowerCase())) return null;
+  if (activeField().people.notFirstName?.(first)) return null;
   return first.charAt(0).toUpperCase() + first.slice(1);
 }
 
