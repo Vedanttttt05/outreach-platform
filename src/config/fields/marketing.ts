@@ -35,6 +35,7 @@ export const marketing = defineField({
   experimental: false,
   defaults: { role: 'marketing', jobTitle: 'marketing executive', intro: 'a final-year BBA student' },
   sources: GENERAL_SOURCES,
+  targeting: null,
   nameKeywords: [
     'marketing', 'advertis', 'ad agency', 'media solutions', 'mediaworks', 'media works', 'branding', 'brandcom',
     'communications', 'public relations', 'creative agency', 'seo ',

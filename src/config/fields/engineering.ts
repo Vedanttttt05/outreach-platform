@@ -37,6 +37,7 @@ export const engineering = defineField({
   experimental: true,
   defaults: { role: 'mechanical engineering', jobTitle: 'mechanical engineer', intro: 'a final-year Mechanical Engineering student' },
   sources: GENERAL_SOURCES,
+  targeting: null,
   nameKeywords: [
     'engineering', 'engineers', 'fabricat', 'automation', 'industries', 'precision', 'infra', 'construction', 'consulting eng',
     'structural', 'machine tools', 'toolings', 'electricals', 'mechatronics', 'castings', 'forgings',

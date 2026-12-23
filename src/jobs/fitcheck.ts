@@ -2,8 +2,10 @@ import { parseArgs } from 'node:util';
 import { env } from '../config/env.js';
 import { SCORE_POINTS } from '../config/keywords.js';
 import { Prisma, prisma } from '../db/client.js';
+import { activeField } from '../services/activeProfile.js';
 import { loadProfile } from '../services/profile.js';
 import { findCityByName } from '../services/cities.js';
+import { companyTypeOf, withoutClientWork, withTypeItems } from '../services/companyType.js';
 import {
   checkFit,
   fitTextHash,
@@ -70,7 +72,8 @@ export interface FitCheckSummary {
  * or with a site that looks like a product's. The SQL bound is loose (an earlier verdict may have moved the score); the exact check is in memory.
  */
 async function companiesToCheck(options: FitCheckOptions) {
-  const loosestScore = env.MIN_SCORE - SCORE_POINTS.aiBuildsSoftware + Math.min(0, SCORE_POINTS.aiNotSoftwareCompany);
+  const clientWork = activeField().targeting?.points.clientWork ?? 0;
+  const loosestScore = env.MIN_SCORE - SCORE_POINTS.aiBuildsSoftware + Math.min(0, SCORE_POINTS.aiNotSoftwareCompany) + Math.min(0, clientWork);
   const where: Prisma.CompanyWhereInput = {
     enrichedAt: { not: null },
     AND: [
@@ -88,7 +91,7 @@ async function companiesToCheck(options: FitCheckOptions) {
   const companies = await prisma.company.findMany({ where, orderBy: [{ score: 'desc' }, { id: 'asc' }] });
   const due = companies.filter((company) => {
     if (!hasFitText(company)) return false;
-    const { score } = scoreTotals(withoutFitItems(parseBreakdown(company.scoreBreakdown)));
+    const { score } = scoreTotals(withoutClientWork(withoutFitItems(parseBreakdown(company.scoreBreakdown))));
     if (!worthChecking(score, parseStoredSignals(company.productSignals))) return false;
     const previous = parseStoredVerdict(company.fitCheck);
     return options.force || !previous || isOutdated(previous) || previous.textHash !== fitTextHash(company);
@@ -154,11 +157,10 @@ export async function fitCheck(options: FitCheckOptions = {}): Promise<FitCheckS
       const before = company.score;
       const signals = parseStoredSignals(company.productSignals);
       const columns = verdictColumns(verdict, signals);
-      const breakdown = withPickItem(
-        withSizeItem(withFitVerdict(parseBreakdown(company.scoreBreakdown), verdict, signals), company.domain),
-        company.pickedAt !== null,
-      );
-      const { score } = await saveScore(company.id, breakdown, { fitCheck: verdict as unknown as Prisma.InputJsonValue, ...columns });
+      const companyType = companyTypeOf({ ...company, ...columns }, { signals, kind: verdict.kind });
+      const sized = withSizeItem(withFitVerdict(parseBreakdown(company.scoreBreakdown), verdict, signals), company.domain);
+      const breakdown = withPickItem(withTypeItems(sized, companyType, company, signals), company.pickedAt !== null);
+      const { score } = await saveScore(company.id, breakdown, { fitCheck: verdict as unknown as Prisma.InputJsonValue, ...columns, companyType });
       summary.checked++;
       if (isGoodKind(verdict)) summary.fitting++;
       else if (verdict.kind === 'unclear') summary.unclear++;

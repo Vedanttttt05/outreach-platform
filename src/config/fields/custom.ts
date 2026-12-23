@@ -28,6 +28,7 @@ export function customField({ name, siteWords, nameWords }: CustomFieldInput): F
     experimental: true,
     defaults: { role: field, jobTitle: '', intro: '' },
     sources: GENERAL_SOURCES,
+    targeting: null,
     nameKeywords: nameWords.map((words) => words.trim()),
     notCompanyNames: PLACE_NAME_PATTERNS,
     osm: { offices: [], crafts: [] },

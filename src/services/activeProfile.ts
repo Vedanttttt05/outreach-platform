@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { env } from '../config/env.js';
+import { hostMatches } from '../config/domains.js';
 import { FIELD_KEYS, fieldFor, matchesName, type Field } from '../config/fields/index.js';
+import { EXCLUDED_COMPANY_DOMAINS } from '../config/keywords.js';
 
 // Who you are and what you're looking for (the Setup page), as every part of the app reads it. It is
 // saved in the database by services/profile.ts, which keeps this copy fresh; nothing here waits for it.
@@ -87,6 +89,10 @@ export const fieldId = (): string => (active.field.key === 'custom' ? `custom:${
 export const matchesCompanyName = (name: string): boolean => matchesName(active.field, name);
 /** The name is a place, shop or school rather than an employer. */
 export const isNonCompanyName = (name: string): boolean => active.field.notCompanyPattern.test(name);
+
+/** Too big to answer a cold email: on the list every field skips, or on the field's own. */
+export const isBigCompany = (domain: string | null): boolean =>
+  domain !== null && (hostMatches(domain, EXCLUDED_COMPANY_DOMAINS) || hostMatches(domain, (active.field.targeting?.bigCompanies ?? []).map((company) => company.domain)));
 
 export const githubUrl = (): string | null => active.profile.links.github ?? env.GITHUB_PROFILE_URL ?? null;
 export const graduation = (): string | null => active.profile.graduation || env.GRADUATION || null;

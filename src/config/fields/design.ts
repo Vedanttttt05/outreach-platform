@@ -34,6 +34,7 @@ export const design = defineField({
   experimental: true,
   defaults: { role: 'graphic design', jobTitle: 'graphic designer', intro: 'a final-year design student' },
   sources: GENERAL_SOURCES,
+  targeting: null,
   nameKeywords: [
     'design studio', 'designs studio', 'design agency', 'design co', 'creative studio', 'creative agency', 'graphics',
     'graphic design', 'branding', 'animation', 'ui ux', 'visual communication',

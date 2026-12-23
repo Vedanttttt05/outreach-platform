@@ -35,6 +35,7 @@ export const finance = defineField({
   experimental: false,
   defaults: { role: 'finance', jobTitle: 'finance analyst', intro: 'a final-year B.Com student' },
   sources: GENERAL_SOURCES,
+  targeting: null,
   nameKeywords: [
     'chartered accountant', 'accountants', 'accounting', 'tax consult', 'taxation', 'tax advis', 'audit', 'bookkeeping',
     'finserv', 'fincorp', 'financial advis', 'financial consult', 'financial services', 'wealth', 'capital advis',

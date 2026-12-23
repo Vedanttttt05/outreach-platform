@@ -402,7 +402,11 @@ export const SCORE_POINTS = {
   addedByYou: 10,
 } as const;
 
-export type ScoreRule = keyof typeof SCORE_POINTS;
+/** Rules a field sets the points of itself, for telling its companies apart (Field.targeting.points). */
+export const TARGETING_RULES = ['clientWork', 'hiringNow', 'matchingOpening', 'funded'] as const;
+export type TargetingRule = (typeof TARGETING_RULES)[number];
+
+export type ScoreRule = keyof typeof SCORE_POINTS | TargetingRule;
 
 /** How each rule reads in "Why this score". Stored with each breakdown item, so keep existing wording. */
 export const SCORE_RULE_LABELS: Readonly<Record<ScoreRule, string>> = {
@@ -420,6 +424,10 @@ export const SCORE_RULE_LABELS: Readonly<Record<ScoreRule, string>> = {
   aiNotSoftwareCompany: 'AI check: not a software company',
   largeEmployer: 'Large employer: apply on their careers page instead',
   addedByYou: 'Added by you',
+  clientWork: 'Works for clients',
+  hiringNow: 'Hiring now',
+  matchingOpening: 'Has an opening for you',
+  funded: 'Backed by investors',
 };
 
 /** Rules about the contacts found, not the company. The fit score (Company.fitScore) leaves them out. */

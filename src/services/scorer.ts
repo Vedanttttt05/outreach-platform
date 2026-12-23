@@ -1,17 +1,16 @@
-import { hostMatches } from '../config/domains.js';
 import {
   CONTACT_RULES,
-  EXCLUDED_COMPANY_DOMAINS,
   INTERNSHIP_REGEX,
   SCORE_POINTS,
   SCORE_RULE_LABELS,
   TRAINING_MIN_SIGNALS,
   TRAINING_TERMS,
   type ScoreRule,
+  type TargetingRule,
 } from '../config/keywords.js';
 import type { Term } from '../config/fields/index.js';
 import type { Confidence } from '../generated/prisma/enums.js';
-import { activeField } from './activeProfile.js';
+import { activeField, isBigCompany } from './activeProfile.js';
 
 export interface ScoreInput {
   /** Homepage, services/technology, about and careers page text. */
@@ -52,10 +51,14 @@ const matchTerms = (terms: readonly Term[], text: string) => terms.filter((t) =>
 
 const ruleLabel = (key: ScoreRule): string => activeField().scoring.labels[key] ?? SCORE_RULE_LABELS[key];
 
+/** What a rule is worth: SCORE_POINTS, or the field's own points for telling its companies apart. */
+const pointsFor = (key: ScoreRule): number =>
+  key in SCORE_POINTS ? SCORE_POINTS[key as keyof typeof SCORE_POINTS] : (activeField().targeting?.points[key as TargetingRule] ?? 0);
+
 export const scoreItem = (key: ScoreRule, detail?: string): ScoreItem => ({
   key,
   rule: ruleLabel(key),
-  points: SCORE_POINTS[key],
+  points: pointsFor(key),
   ...(detail ? { detail } : {}),
 });
 
@@ -78,7 +81,7 @@ export function scoreTotals(breakdown: readonly ScoreItem[]): ScoreTotals {
 export function repriceBreakdown(breakdown: readonly ScoreItem[]): ScoreItem[] {
   return breakdown.map((item) => {
     const rule = ruleOf(item);
-    return rule ? { ...item, key: rule, rule: ruleLabel(rule), points: SCORE_POINTS[rule] } : item;
+    return rule ? { ...item, key: rule, rule: ruleLabel(rule), points: pointsFor(rule) } : item;
   });
 }
 
@@ -116,12 +119,12 @@ export function withProductItem(breakdown: readonly ScoreItem[], productCompany:
 }
 
 /**
- * The breakdown with the large-employer item when the domain is on EXCLUDED_COMPANY_DOMAINS (a company
- * stored before its domain was listed), and without it otherwise.
+ * The breakdown with the large-employer item when the company is too big for a cold email (one stored
+ * before its domain was listed), and without it otherwise.
  */
 export function withSizeItem(breakdown: readonly ScoreItem[], domain: string | null): ScoreItem[] {
   const rest = breakdown.filter((item) => ruleOf(item) !== 'largeEmployer');
-  return domain && hostMatches(domain, EXCLUDED_COMPANY_DOMAINS) ? [...rest, scoreItem('largeEmployer', domain)] : rest;
+  return domain && isBigCompany(domain) ? [...rest, scoreItem('largeEmployer', domain)] : rest;
 }
 
 /**

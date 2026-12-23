@@ -1,4 +1,6 @@
-import type { Confidence, EmailSource } from '../db/client.js';
+import type { CompanyType, Confidence, EmailSource, Prisma } from '../db/client.js';
+import { activeField } from './activeProfile.js';
+import { typeRank } from './companyType.js';
 import { isProductCompany } from './fitCheck.js';
 
 /** What ordering needs to know about a lead and its company. */
@@ -8,7 +10,15 @@ export interface RankedLead {
   confidence: Confidence;
   emailSource: EmailSource;
   mailboxCheck?: string | null;
-  company: { score: number; hiring: boolean | null; productCompany: boolean; productName: string | null; pickedAt?: Date | null } | null;
+  company: {
+    score: number;
+    hiring: boolean | null;
+    productCompany: boolean;
+    productName: string | null;
+    pickedAt?: Date | null;
+    companyType?: CompanyType | null;
+    emailAnywayAt?: Date | null;
+  } | null;
 }
 
 export const RANKED_LEAD_SELECT = {
@@ -17,7 +27,7 @@ export const RANKED_LEAD_SELECT = {
   confidence: true,
   emailSource: true,
   mailboxCheck: true,
-  company: { select: { score: true, hiring: true, productCompany: true, productName: true, pickedAt: true } },
+  company: { select: { score: true, hiring: true, productCompany: true, productName: true, pickedAt: true, companyType: true, emailAnywayAt: true } },
 } as const;
 
 const CONFIDENCE_RANK: Record<Confidence, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };
@@ -33,13 +43,29 @@ export function compareContacts(a: RankedLead, b: RankedLead): number {
 }
 
 /**
- * Companies (each by its best contact) in the order to email them: score first; at the same score,
- * companies hiring now, then those selling their own product, then the one with the most direct contact.
+ * In fields that tell companies apart: the ones you added yourself first, then product companies, unclear ones
+ * and agencies (companyType.ts). An agency never comes before a product company, whatever it scores.
+ */
+export function compareTypes(a: RankedLead['company'], b: RankedLead['company']): number {
+  if (!activeField().targeting) return 0;
+  const yours = (company: RankedLead['company']) => Number(Boolean(company?.pickedAt));
+  return yours(b) - yours(a) || typeRank(a?.companyType) - typeRank(b?.companyType);
+}
+
+/** The same order in the database, before its other sort keys. */
+export const typesFirst = (): Prisma.CompanyOrderByWithRelationInput[] =>
+  activeField().targeting ? [{ pickedAt: { sort: 'asc', nulls: 'last' } }, { companyType: { sort: 'asc', nulls: 'last' } }] : [];
+
+/**
+ * Companies (each by its best contact) in the order to email them: by type where the field has types, then
+ * by score; at the same score, companies hiring now, then those selling their own product, then the one with
+ * the most direct contact.
  */
 export function compareCompanies(a: RankedLead, b: RankedLead): number {
   const flag = (lead: RankedLead, test: (company: NonNullable<RankedLead['company']>) => boolean) =>
     Number(lead.company !== null && test(lead.company));
   return (
+    compareTypes(a.company, b.company) ||
     (b.company?.score ?? 0) - (a.company?.score ?? 0) ||
     flag(b, (c) => c.hiring === true) - flag(a, (c) => c.hiring === true) ||
     flag(b, isProductCompany) - flag(a, isProductCompany) ||

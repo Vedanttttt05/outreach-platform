@@ -1,4 +1,4 @@
-import { defineField, term, type Term } from './types.js';
+import { defineField, term, type BigCompany, type OpeningRules, type Term } from './types.js';
 import { MAX_WORK_WORDS } from '../personalization.js';
 import { PLACE_NAME_PATTERNS } from './shared.js';
 
@@ -79,6 +79,47 @@ const WORK_EXAMPLES: readonly string[] = [
   'helps clinics manage appointments and billing',
 ];
 
+/** Backend, full-stack and internship openings, for someone starting out. */
+const OPENINGS: OpeningRules = {
+  roles: [term('Backend', /\bback[\s-]?end\b/i), term('Full stack', /\bfull[\s-]?stack\b/i)],
+  internship: /\bintern(?:s|ships?)?\b/i,
+  tooSenior:
+    /\b(?:senior|sr|lead|leads|leader|leadership|principal|staff|head|chief|cto|vp|avp|president|director|manager|architect|expert|iii|iv)\b|\b(?:engineer|developer|sde)[\s-]*[3-9]\b/i,
+  otherWork:
+    /\b(?:hr|human resources?|people|talent|recruit\w*|marketing|growth|seo|content|copywrit\w*|writ(?:er|ing)|editor\w*|social media|brand\w*|sales|business|bd|partnerships?|account(?:s|ing|ant)?|finance|investment|audit\w*|tax\w*|legal|law|company secretary|operations|ops|founder'?s?'? office|supply chain|procurement|customer|support|product manage\w*|project manage\w*|program manage\w*|event\w*|design|designer|ui|ux|graphic|video|photo\w*|mba|strategy|consult\w*|community|admin\w*|mechanical|electrical|civil|hardware|teaching|teacher)\b/i,
+  maxYears: 3,
+  inText:
+    /(?<!\b(?:senior|sr\.?|lead|principal|staff|head of)\s+(?:\w+\s+)?)\b(?:(?:back[\s-]?end|full[\s-]?stack)\s+(?:software\s+)?(?:developers?|engineers?|intern(?:s|ships?)?)|(?:software|sde|developer|development|engineering|tech(?:nology)?|web|python|java|node(?:\.?js)?)\s+(?:engineer(?:ing)?\s+|developer\s+)?intern(?:s|ships?)?)\b/i,
+};
+
+/**
+ * Product companies too big to answer a cold email, with where to apply instead. Every field already skips
+ * most of them (EXCLUDED_COMPANY_DOMAINS in keywords.ts); this adds their careers pages. The boards are read
+ * every day: each was checked on 24 Dec 2026.
+ */
+const BIG_COMPANIES: readonly BigCompany[] = [
+  { name: 'Razorpay', domain: 'razorpay.com', careers: 'https://razorpay.com/careers/', board: 'https://job-boards.greenhouse.io/razorpaysoftwareprivatelimited' },
+  { name: 'Groww', domain: 'groww.in', careers: 'https://groww.in/careers', board: 'https://job-boards.eu.greenhouse.io/groww' },
+  { name: 'InMobi', domain: 'inmobi.com', careers: 'https://www.inmobi.com/company/careers', board: 'https://job-boards.greenhouse.io/inmobi' },
+  { name: 'CRED', domain: 'cred.club', careers: 'https://careers.cred.club/openings', board: 'https://jobs.lever.co/cred' },
+  { name: 'Meesho', domain: 'meesho.com', careers: 'https://www.meesho.com/careers', board: 'https://jobs.lever.co/meesho' },
+  { name: 'Paytm', domain: 'paytm.com', careers: 'https://paytm.com/careers/', board: 'https://jobs.lever.co/paytm' },
+  // On job boards that have no public API (Workday, SmartRecruiters, Darwinbox...).
+  { name: 'Postman', domain: 'postman.com', careers: 'https://www.postman.com/company/careers/' },
+  { name: 'Cashfree Payments', domain: 'cashfree.com', careers: 'https://www.cashfree.com/careers/' },
+  { name: 'BrowserStack', domain: 'browserstack.com', careers: 'https://www.browserstack.com/careers' },
+  { name: 'Freshworks', domain: 'freshworks.com', careers: 'https://careers.smartrecruiters.com/Freshworks' },
+  { name: 'PhonePe', domain: 'phonepe.com', careers: 'https://www.phonepe.com/careers/' },
+  { name: 'Zerodha', domain: 'zerodha.com', careers: 'https://careers.zerodha.com/' },
+  { name: 'Swiggy', domain: 'swiggy.com', careers: 'https://careers.swiggy.in/' },
+  { name: 'Zomato', domain: 'zomato.com', careers: 'https://www.eternal.com/careers/' },
+  { name: 'Zoho', domain: 'zoho.com', careers: 'https://www.zoho.com/careers/' },
+  { name: 'ShareChat', domain: 'sharechat.com', careers: 'https://sharechat.com/careers' },
+  { name: 'Upstox', domain: 'upstox.com', careers: 'https://upstox.com/careers/' },
+  { name: 'Practo', domain: 'practo.com', careers: 'https://careers.practo.com/practo/' },
+  { name: 'Urban Company', domain: 'urbancompany.com', careers: 'https://careers.urbancompany.com/' },
+];
+
 export const software = defineField({
   key: 'software',
   label: 'Software',
@@ -86,7 +127,19 @@ export const software = defineField({
   work: 'backend work',
   experimental: false,
   defaults: { role: 'backend', jobTitle: 'backend engineer', intro: 'a final-year Computer Engineering student' },
-  sources: ['overpass', 'overture', 'geoapify', 'foursquare', 'yc', 'wikidata', 'hn', 'mca', 'list', 'github'],
+  // Startups first: a company is stored as the first source lists it, and the others fill in the rest.
+  sources: ['yc', 'hn', 'wikidata', 'list', 'overpass', 'overture', 'geoapify', 'foursquare', 'mca', 'github'],
+  targeting: {
+    agencyKinds: ['software_services', 'marketing_agency'],
+    otherKinds: ['it_hardware_networking', 'training_institute', 'staffing_recruitment', 'other'],
+    agencySigns: 3,
+    // On top of SCORE_POINTS: a typical agency (7) drops to 3, below a startup that only lists info@ (5 or 6).
+    points: { clientWork: -4, hiringNow: 2, matchingOpening: 3, funded: 2 },
+    openings: OPENINGS,
+    maps: { sources: ['overpass', 'overture', 'geoapify', 'foursquare'], onByDefault: false },
+    outsideCities: true,
+    bigCompanies: BIG_COMPANIES,
+  },
   /** Name fragments typical of small Indian IT, software and web agencies. */
   nameKeywords: [
     'infotech',

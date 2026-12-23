@@ -1,4 +1,4 @@
-import type { ScoreRule } from '../keywords.js';
+import type { ScoreRule, TargetingRule } from '../keywords.js';
 
 /** A word or phrase looked for on a company's site. */
 export interface Term {
@@ -11,6 +11,52 @@ export const term = (label: string, pattern: RegExp): Term => ({ label, pattern 
 
 export const FIELD_KEYS = ['software', 'design', 'marketing', 'finance', 'engineering', 'custom'] as const;
 export type FieldKey = (typeof FIELD_KEYS)[number];
+
+/** Which jobs to tell you about, by their title. */
+export interface OpeningRules {
+  /** Titles worth telling you about: these roles, and internships... */
+  roles: readonly Term[];
+  internship: RegExp;
+  /** ...except internships in other departments ("HR Intern")... */
+  otherWork: RegExp;
+  /** ...and anything at a level above yours. */
+  tooSenior: RegExp;
+  /** Posts that say they want more years of experience than this are skipped. */
+  maxYears: number;
+  /** The same jobs in running text: a careers page without a list of posts. */
+  inText: RegExp;
+}
+
+/** A company too big to answer a cold email: it's never written to, but its openings are shown. */
+export interface BigCompany {
+  name: string;
+  domain: string;
+  careers: string;
+  /** Its page on Greenhouse, Lever or Ashby, which can be read. Others: you check the careers page yourself. */
+  board?: string;
+}
+
+/**
+ * How a field tells the companies it's after from the rest (services/companyType.ts). They're ranked by type
+ * first and score second, and "Who to email" can leave the rest out. A field without this treats every
+ * company the same: no types, no points for them, every source searched.
+ */
+export interface Targeting {
+  /** AI-check kinds (fitCheck.kinds) that work for clients. */
+  agencyKinds: readonly string[];
+  /** AI-check kinds that are another line of business. */
+  otherKinds: readonly string[];
+  /** This many agency signs on its site (config/product.ts), and more than product signs, make an agency. */
+  agencySigns: number;
+  points: Readonly<Record<TargetingRule, number>>;
+  openings: OpeningRules;
+  /** Sources that list whoever has an office: many companies, mostly agencies. Searched when switched on. */
+  maps: { sources: readonly string[]; onByDefault: boolean };
+  /** Also look for companies outside your cities that hire in your country or remotely. */
+  outsideCities: boolean;
+  /** On top of EXCLUDED_COMPANY_DOMAINS (keywords.ts), which every field skips. */
+  bigCompanies: readonly BigCompany[];
+}
 
 /** Everything the app needs to know about a line of work. One file per field in this folder. */
 export interface FieldSpec {
@@ -25,8 +71,10 @@ export interface FieldSpec {
   experimental: boolean;
   /** Suggestions on the Setup page. */
   defaults: { role: string; jobTitle: string; intro: string };
-  /** Discovery sources that list this field's companies. */
+  /** Discovery sources that list this field's companies, in the order they're saved. */
   sources: readonly string[];
+  /** Null: every company counts the same. */
+  targeting: Targeting | null;
   /** Name fragments of these companies, matched case-insensitively anywhere in the name. */
   nameKeywords: readonly string[];
   /** Names that aren't employers here (patterns matched as whole words). */

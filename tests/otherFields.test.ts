@@ -36,7 +36,7 @@ describe.each(Object.keys(PEOPLE) as OtherField[])('%s is untouched by what soft
         Object.entries(SITUATIONS).map(([name, s]) => {
           const read = scoreCompany({ text, careersText: s.careers ?? '', emailConfidences: s.contacts, productCompany: s.productCompany });
           const kind = s.verdict === 'good' ? activeField().fitCheck.good[0] : s.verdict;
-          const { breakdown, productName } = rescored(
+          const { breakdown, productName, companyType } = rescored(
             {
               scoreBreakdown: read.breakdown as never,
               fitCheck: kind === null ? null : { kind, product: s.product ?? null, relevantWork: s.relevant ?? false, reason: 'Says so.', model: 'm', textHash: 'h', checkedAt: '2026-12-01', field: fieldId() },
@@ -45,9 +45,15 @@ describe.each(Object.keys(PEOPLE) as OtherField[])('%s is untouched by what soft
               productName: s.productName ?? null,
               domain: s.domain ?? 'nova.example',
               pickedAt: s.picked ? new Date() : null,
+              // Left over from a time in software: worth nothing here.
+              source: 'YC',
+              typeByYou: 'AGENCY',
+              hiring: s.hiring ?? null,
+              openings: [{ title: 'Backend intern', url: 'https://nova.example/careers', location: null, source: 'site' }],
             },
             s.contacts,
           );
+          expect(companyType).toBeNull();
           const { score, fitScore } = scoreTotals(breakdown);
           const items = breakdown.map((item) => `${item.key}${item.points >= 0 ? '+' : ''}${item.points}`).join(' ');
           return [`${site} · ${name}`, `${score}/${fitScore} ${items}${productName ? ` [${productName}]` : ''}`.trim()];

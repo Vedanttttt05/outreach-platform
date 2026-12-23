@@ -1,5 +1,7 @@
 import { env } from '../config/env.js';
 import { prisma, type Confidence, type EmailSource, type Prisma } from '../db/client.js';
+import type { CompanyType } from '../generated/prisma/enums.js';
+import { companyTypeOf, withTypeItems } from './companyType.js';
 import { classifyEmail } from './emailExtractor.js';
 import { ownProduct, parseStoredVerdict, withFitVerdict } from './fitCheck.js';
 import { parseStoredSignals } from './productSignals.js';
@@ -88,6 +90,10 @@ export const RESCORE_SELECT = {
   productSignals: true,
   domain: true,
   pickedAt: true,
+  source: true,
+  typeByYou: true,
+  hiring: true,
+  openings: true,
 } satisfies Prisma.CompanySelect;
 export type RescorableCompany = Prisma.CompanyGetPayload<{ select: typeof RESCORE_SELECT }>;
 
@@ -95,18 +101,30 @@ export type RescorableCompany = Prisma.CompanyGetPayload<{ select: typeof RESCOR
  * A company's breakdown with today's points and rules, from what was stored when its site was read.
  * `confidences` are its contacts' grades; without contacts, the contact items stay as they are.
  */
-export function rescored(company: RescorableCompany, confidences: readonly Confidence[]): { breakdown: ScoreItem[]; productName: string | null } {
+export function rescored(
+  company: RescorableCompany,
+  confidences: readonly Confidence[],
+): { breakdown: ScoreItem[]; productName: string | null; companyType: CompanyType | null } {
   const verdict = parseStoredVerdict(company.fitCheck);
   const signals = parseStoredSignals(company.productSignals);
   // Product companies found by a later discovery (YC) get their points without a re-crawl, before
   // the verdict's items (a listed company needs no product item of its own).
   const listed = withProductItem(repriceBreakdown(parseBreakdown(company.scoreBreakdown)), company.productCompany);
-  let breakdown = withSizeItem(verdict ? withFitVerdict(listed, verdict, signals) : listed, company.domain);
+  const productName = verdict ? ownProduct(verdict, signals) : company.productName;
+  const companyType = companyTypeOf({ ...company, productName }, { signals, kind: verdict?.kind ?? null });
+  const sized = withSizeItem(verdict ? withFitVerdict(listed, verdict, signals) : listed, company.domain);
+  let breakdown = withTypeItems(sized, companyType, company, signals);
   if (confidences.length > 0) breakdown = withContactItems(breakdown, confidences);
-  return {
-    breakdown: withPickItem(breakdown, company.pickedAt !== null),
-    productName: verdict ? ownProduct(verdict, signals) : company.productName,
-  };
+  return { breakdown: withPickItem(breakdown, company.pickedAt !== null), productName, companyType };
+}
+
+/** Scores one company again from what is stored, after you said what it is or its openings changed. */
+export async function rescoreCompany(id: number): Promise<void> {
+  const company = await prisma.company.findUnique({ where: { id }, select: { enrichedAt: true, ...RESCORE_SELECT } });
+  if (!company?.enrichedAt) return; // not read yet: it's scored when it is
+  const contacts = await prisma.lead.findMany({ where: { companyId: id, ...MAILBOX_NOT_GONE }, select: { confidence: true } });
+  const { breakdown, productName, companyType } = rescored(company, contacts.map((contact) => contact.confidence));
+  await saveScore(id, breakdown, { productName, companyType });
 }
 
 const BATCH = 1_000;
@@ -137,13 +155,13 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
     leadsRejected: 0,
     contactsRegraded: 0,
   };
-  const updates: Array<ScoreTotals & { id: number; breakdown: ScoreItem[]; productName: string | null }> = [];
+  const updates: Array<ScoreTotals & { id: number; breakdown: ScoreItem[]; productName: string | null; companyType: CompanyType | null }> = [];
   const contactUpdates: Array<{ id: number; confidence: Confidence; name: string | null }> = [];
 
   for (let cursor = 0; ; ) {
     const batch = await prisma.company.findMany({
       where: { ...scope, id: { gt: cursor } },
-      select: { id: true, name: true, score: true, fitScore: true, ...RESCORE_SELECT },
+      select: { id: true, name: true, score: true, fitScore: true, companyType: true, ...RESCORE_SELECT },
       orderBy: { id: 'asc' },
       take: BATCH,
     });
@@ -163,7 +181,7 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
       for (const { contact, confidence, name } of graded) {
         if (confidence !== contact.confidence || name !== contact.name) contactUpdates.push({ id: contact.id, confidence, name });
       }
-      const { breakdown, productName } = rescored(company, graded.map((g) => g.confidence));
+      const { breakdown, productName, companyType } = rescored(company, graded.map((g) => g.confidence));
       const totals = scoreTotals(breakdown);
       if (company.score >= env.MIN_SCORE) summary.qualifiedBefore++;
       if (totals.score >= env.MIN_SCORE) summary.qualifiedAfter++;
@@ -171,9 +189,10 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
         totals.score !== company.score ||
         totals.fitScore !== company.fitScore ||
         productName !== company.productName ||
+        companyType !== company.companyType ||
         !sameItems(breakdown, stored);
       if (changed) {
-        updates.push({ id: company.id, ...totals, breakdown, productName });
+        updates.push({ id: company.id, ...totals, breakdown, productName, companyType });
       }
     }
   }
@@ -182,14 +201,16 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
     const chunk = updates.slice(i, i + UPDATE_CHUNK);
     await prisma.$executeRaw`
       UPDATE "Company" AS c
-      SET "score" = v.score, "fitScore" = v.fit, "scoreBreakdown" = v.breakdown::jsonb, "productName" = v.product
+      SET "score" = v.score, "fitScore" = v.fit, "scoreBreakdown" = v.breakdown::jsonb, "productName" = v.product,
+          "companyType" = v.type::"CompanyType"
       FROM unnest(
         ${chunk.map((u) => u.id)}::int[],
         ${chunk.map((u) => u.score)}::int[],
         ${chunk.map((u) => u.fitScore)}::int[],
         ${chunk.map((u) => JSON.stringify(u.breakdown))}::text[],
-        ${chunk.map((u) => u.productName)}::text[]
-      ) AS v(id, score, fit, breakdown, product)
+        ${chunk.map((u) => u.productName)}::text[],
+        ${chunk.map((u) => u.companyType)}::text[]
+      ) AS v(id, score, fit, breakdown, product, type)
       WHERE c.id = v.id`;
   }
   summary.changed = updates.length;

@@ -6,7 +6,9 @@ import { createLogger } from '../utils/logger.js';
 import { isOnline, waitForConnection } from '../utils/network.js';
 import { cleanPhones, normalizeWebsite } from '../utils/normalize.js';
 import { ycFounders } from '../sources/yc.js';
+import { activeField } from './activeProfile.js';
 import { githubLanguages, githubMemberContacts, hunterContacts } from './contactSources.js';
+import { companyTypeOf, withTypeItems } from './companyType.js';
 import { CrawlError, crawlSite, type CrawledPage } from './crawler.js';
 import {
   classifyEmail,
@@ -22,6 +24,7 @@ import { verdictColumns, withFitVerdict, type FitChecker, type FitVerdict } from
 import { collectPeople, pickCompanyPage, type LinkedinPerson } from './linkedin.js';
 import type { MailboxCheck, MailboxChecker } from './mailboxCheck.js';
 import { findPersonContacts, fromLinkedin, mergePeople, parseStoredCompanyPeople, personFor, type Person } from './people.js';
+import { openingsInText, withOpenings } from './openings.js';
 import { detectProductSignals } from './productSignals.js';
 import { MAILBOX_NOT_GONE, untouchedLeads } from './rescore.js';
 import { scoreCompany, scoreTotals, withPickItem, withSizeItem, type ScoreResult } from './scorer.js';
@@ -292,7 +295,20 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
         signals,
       )
     : null;
-  const breakdown = withPickItem(withSizeItem(withFitVerdict(result.breakdown, fitCheck, signals), domain), company.pickedAt !== null);
+
+  // Jobs its careers page names, with that page as the place to apply.
+  const careers = pages.filter((p) => p.kind === 'careers');
+  const openings =
+    pages.length > 0
+      ? withOpenings(company.openings, 'site', openingsInText(careers.map((p) => p.text).join('\n')).map((title) => ({ title, url: careers[0]!.url, location: null, source: 'site' })))
+      : company.openings;
+  const columns = verdictColumns(fitCheck, signals);
+  const typed = { ...company, ...columns, domain, openings };
+  const companyType = companyTypeOf(typed, { signals, kind: fitCheck?.kind ?? null });
+  const breakdown = withPickItem(
+    withTypeItems(withSizeItem(withFitVerdict(result.breakdown, fitCheck, signals), domain), companyType, typed, signals),
+    company.pickedAt !== null,
+  );
   const totals = scoreTotals(breakdown);
 
   const qualified = totals.score >= env.MIN_SCORE;
@@ -349,7 +365,9 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
       ...totals,
       scoreBreakdown: breakdown as unknown as Prisma.InputJsonValue,
       productSignals: signals ? (signals as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
-      ...verdictColumns(fitCheck, signals),
+      ...columns,
+      companyType,
+      ...(pages.length > 0 && activeField().targeting ? { openings: openings as unknown as Prisma.InputJsonValue } : {}),
       ...(fitCheck ? { fitCheck: fitCheck as unknown as Prisma.InputJsonValue } : {}),
       linkedinUrl,
       // Where to apply: a source's jobs page, else the careers page found on the site.

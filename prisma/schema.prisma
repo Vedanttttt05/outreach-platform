@@ -87,6 +87,21 @@ enum LineSource {
   CSV
 }
 
+/// What a company is, best first: emails go out in this order (services/companyType.ts). Only in fields that
+/// tell their companies apart (Field.targeting); null in the others and before a company is scored.
+enum CompanyType {
+  /// Sells its own product.
+  PRODUCT
+  /// Its site doesn't say, or hasn't been read for it yet.
+  UNCLEAR
+  /// Another line of business.
+  OTHER
+  /// Works for clients.
+  AGENCY
+  /// Too big to answer a cold email: you apply on its site.
+  LARGE
+}
+
 /// A location that discovery runs against. Added via `npm run city:add`.
 model City {
   id               Int       @id @default(autoincrement())
@@ -163,6 +178,14 @@ model Company {
   /// When you added it yourself ("Add a company"). Your pick outweighs the automatic rules: it gets
   /// SCORE_POINTS.addedByYou and none of the penalties (withPickItem in services/scorer.ts).
   pickedAt            DateTime?
+  /// What it is, worked out with its score (services/companyType.ts).
+  companyType         CompanyType?
+  /// Your own answer on the Review page ("Product company" or "Agency"), which outweighs the rest.
+  typeByYou           CompanyType?
+  /// When you said to email it although "Who to email" leaves its type out.
+  emailAnywayAt       DateTime?
+  /// Openings that match what you look for (services/openings.ts): [{ title, url, location, source }].
+  openings            Json?
   /// What its emails ask for: "job" (a full-time role, templates/job-*.md) or "internship"; null is an internship.
   pitch               String?
   /// The role it's hiring for, as its job post names it ("Backend Engineer"), for job emails.
@@ -193,6 +216,7 @@ model Company {
   @@index([score])
   @@index([fitScore])
   @@index([productCompany])
+  @@index([companyType])
 }
 
 model Lead {

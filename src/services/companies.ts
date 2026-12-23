@@ -1,7 +1,7 @@
-import { hostMatches } from '../config/domains.js';
-import { EXCLUDED_COMPANY_DOMAINS, isExcludedCompanyName } from '../config/keywords.js';
+import { isExcludedCompanyName } from '../config/keywords.js';
 import { Prisma, prisma, type Company, type CompanySource } from '../db/client.js';
 import type { CompanyInput } from '../sources/types.js';
+import { isBigCompany } from './activeProfile.js';
 import { cityForLocality } from './cityMembership.js';
 import {
   cleanCompanyName,
@@ -54,7 +54,7 @@ export function prepareCompany(input: CompanyInput): PreparedCompany | null {
   if (normalizedName.length < 2) return null;
 
   const website = normalizeWebsite(input.website);
-  if (website?.domain ? hostMatches(website.domain, EXCLUDED_COMPANY_DOMAINS) : isExcludedCompanyName(normalizedName)) {
+  if (website?.domain ? isBigCompany(website.domain) : isExcludedCompanyName(normalizedName)) {
     return null;
   }
   return {
