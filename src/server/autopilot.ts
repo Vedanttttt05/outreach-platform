@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { AUTOPILOT_TASKS, type AutopilotTask } from '../config/env.js';
 import { sendingPaused, setSendingPaused } from '../services/appSettings.js';
 import { AWAITING_REPLY } from '../services/inbox.js';
 import { ollamaStatus } from '../services/ollama.js';
@@ -150,6 +151,8 @@ export interface AutopilotOptions {
   jobs: Pick<JobRunner, 'list'>;
   store: AutopilotStore;
   window: () => SendWindow;
+  /** What this computer does (AUTOPILOT_TASKS): a server may send while the laptop runs the AI. */
+  tasks?: readonly AutopilotTask[];
   facts?: () => Promise<Facts>;
   now?: () => Date;
   savePaused?: (paused: boolean) => Promise<void>;
@@ -176,10 +179,12 @@ export class Autopilot {
   private queueCheckedAt: Date | null = null;
   private ollamaCheckedAt: Date | null = null;
   private readonly facts: () => Promise<Facts>;
+  private readonly tasks: readonly AutopilotTask[];
   private readonly now: () => Date;
 
   constructor(private readonly options: AutopilotOptions) {
     this.facts = options.facts ?? loadFacts;
+    this.tasks = options.tasks ?? AUTOPILOT_TASKS;
     this.now = options.now ?? (() => new Date());
     this.state = options.store.load();
   }
@@ -270,7 +275,13 @@ export class Autopilot {
       if (resumed.length > 0) this.event(`Picked up where the restart stopped: ${resumed.join(', ')}`);
     }
 
-    const due = { send: this.sendDue(now), inbox: this.inboxDue(now), upkeep: this.upkeepDue(now), refresh: this.refreshDue(now) };
+    const does = (task: AutopilotTask) => this.tasks.includes(task);
+    const due = {
+      send: does('send') && this.sendDue(now),
+      inbox: does('inbox') && this.inboxDue(now),
+      upkeep: does('upkeep') && this.upkeepDue(now),
+      refresh: does('discovery') && this.refreshDue(now),
+    };
     if (!Object.values(due).some(Boolean)) return started;
     const facts = due.send || due.inbox || due.upkeep ? await this.facts() : null;
     const at = now.toISOString();
@@ -334,6 +345,7 @@ export class Autopilot {
   /** Why nothing is sent on its own, or null. */
   private sendProblem(facts: Facts): string | null {
     if (facts.sendingPaused) return 'Sending is paused: no email goes out until you resume it on the Outreach page.';
+    if (!this.tasks.includes('send')) return "This computer doesn't send (AUTOPILOT_TASKS in .env): your server does, in the same hours.";
     if (!this.state.enabled) return 'Autopilot is off: nothing goes out unless you press Send.';
     if (facts.dryRun) return 'Dry run is on (DRY_RUN=true in .env): the autopilot only sends for real.';
     return facts.blocked;
@@ -355,6 +367,7 @@ export class Autopilot {
     return {
       enabled: this.state.enabled,
       sendingPaused: facts.sendingPaused,
+      tasks: [...this.tasks].sort(),
       send: {
         nextAt: nextSend,
         nextLabel: formatLocal(nextSend, this.options.window().timeZone),

@@ -26,6 +26,10 @@ const isValidTimeZone = (tz: string) => {
   }
 };
 
+/** What the autopilot can do: send follow-ups and approved emails, check the inbox, daily AI and contacts upkeep, weekly discovery. */
+export const AUTOPILOT_TASKS = ['send', 'inbox', 'upkeep', 'discovery'] as const;
+export type AutopilotTask = (typeof AUTOPILOT_TASKS)[number];
+
 const envSchema = z
   .object({
     DATABASE_URL: z
@@ -94,6 +98,22 @@ const envSchema = z
     HUNTER_API_KEY: optionalString,
     HUNTER_MONTHLY_LIMIT: intWithDefault(25).pipe(z.number().min(0)),
     GITHUB_TOKEN: optionalString,
+
+    /**
+     * The autopilot tasks this computer runs. With a server doing the sending, the laptop sets
+     * "upkeep,discovery" (it has the GPU for Ollama) and the server "send,inbox".
+     */
+    AUTOPILOT_TASKS: z
+      .preprocess(blankToUndefined, z.string().default('all'))
+      .transform((value, ctx): readonly AutopilotTask[] => {
+        const names = value.toLowerCase().split(/[\s,]+/).filter(Boolean);
+        if (names.length === 1 && names[0] === 'all') return AUTOPILOT_TASKS;
+        if (names.length === 0 || names.some((name) => !AUTOPILOT_TASKS.includes(name as AutopilotTask))) {
+          ctx.addIssue({ code: 'custom', message: `must be a comma-separated list of ${AUTOPILOT_TASKS.join(', ')} (or all)` });
+          return z.NEVER;
+        }
+        return AUTOPILOT_TASKS.filter((task) => names.includes(task));
+      }),
 
     /** Port for `npm run ui` (served on 127.0.0.1 only). */
     UI_PORT: intWithDefault(3000).pipe(z.number().min(1).max(65535)),

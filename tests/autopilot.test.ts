@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { AutopilotTask } from '../src/config/env.js';
 import {
   Autopilot,
   fileAutopilotStore,
@@ -36,7 +37,7 @@ const ist = (day: number, hour: number, minute = 0) =>
 const later = (date: Date, ms: number) => new Date(date.getTime() + ms);
 const runningJob = (type: Job['type']) => ({ type }) as Job;
 
-function harness(start: Date, facts: Facts = READY, state?: AutopilotState) {
+function harness(start: Date, facts: Facts = READY, state?: AutopilotState, tasks?: readonly AutopilotTask[]) {
   // By default every other step was just done, so a test sees only the step it is about.
   const done = start.toISOString();
   const h = {
@@ -57,6 +58,7 @@ function harness(start: Date, facts: Facts = READY, state?: AutopilotState) {
       },
     },
     window: () => WINDOW,
+    tasks,
     facts: async () => {
       h.factReads++;
       return h.facts;
@@ -125,6 +127,14 @@ describe('Autopilot sending', () => {
     expect((await h.pilot.status()).send.problem).toMatch(/^Sending is paused/);
     await h.pilot.setSendingPaused(false);
     expect(await h.tick()).toEqual(['send']);
+  });
+
+  it('runs only the tasks of this computer', async () => {
+    const server = harness(ist(19, 11), READY, newAutopilotState(), ['send', 'inbox']);
+    expect(await server.tick()).toEqual(['send']);
+    const laptop = harness(ist(19, 11), READY, newAutopilotState(), ['upkeep', 'discovery']);
+    expect(await laptop.tick()).toEqual(['fitcheck', 'personalize', 'contacts', 'discover']);
+    expect((await laptop.pilot.status()).send.problem).toMatch(/^This computer doesn't send/);
   });
 
   it('waits for Monday after Friday evening', async () => {

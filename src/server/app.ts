@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { env } from '../config/env.js';
 import { sendWindow } from '../services/outreach.js';
 import { keepAwake } from '../utils/awake.js';
 import { onShutdown } from '../utils/lifecycle.js';
@@ -28,7 +29,7 @@ export async function buildApp(jobs: JobRunner, autopilot?: Autopilot): Promise<
 /** The app with its real job runner and the autopilot, which runs while the server does. */
 export async function startApp(host: string, port: number): Promise<void> {
   const jobs = new JobRunner(fileJobStore(UNFINISHED_JOBS_FILE), keepAwake);
-  const autopilot = new Autopilot({ jobs, store: fileAutopilotStore(AUTOPILOT_FILE), window: sendWindow });
+  const autopilot = new Autopilot({ jobs, store: fileAutopilotStore(AUTOPILOT_FILE), window: sendWindow, tasks: env.AUTOPILOT_TASKS });
   const app = await buildApp(jobs, autopilot);
 
   const stop = new AbortController();
