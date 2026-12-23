@@ -49,6 +49,9 @@ machines sharing a database agree. The rest of the code asks `activeField()` and
 another. Changing fields pauses sending, returns approved emails to Review and rescores every company; sent
 threads are never touched.
 
+What belongs to one computer (name, Gmail login, resume, dry run) is in its `.env`. The Setup page changes
+those lines and nothing else in the file (`src/services/settings.ts`), and they count without a restart.
+
 The stages below describe the software field. The others work the same with their own words.
 
 ### Adding a field
@@ -154,7 +157,9 @@ of your projects that shares the most tech or topics with the company.
 
 ### 6. Review (you)
 
-One card per company, in the order the emails will go out: score first; at the same score, companies
+One card per company. Companies that can be emailed now come first, decided by the same rules as sending
+(`holdFor` and `sendableWhere` in `src/services/outreach.ts`); the others say what holds them back. Each part is in
+the order the emails will go out: score first; at the same score, companies
 hiring now, then companies selling their own product, then the most direct contact. You edit the line
 or the greeting, switch to the company's other contact, preview the full email, and approve or reject.
 Nothing is sent without approval.
@@ -180,7 +185,9 @@ Safeguards:
 
 Reads Gmail's All Mail over IMAP and matches messages to sent emails by thread headers, then by
 sender or company domain. Each match is a reply, an automatic answer, a bounce or an opt-out; replies,
-opt-outs and bounces end that contact's follow-ups. The Outreach page shows reply rates by score,
+opt-outs and bounces end that contact's follow-ups. A reply starts a conversation with the company
+(`src/services/conversations.ts`): whose turn it is follows from the last message, theirs or yours, and you
+add the stage, a date and notes. The Outreach page shows reply rates by score,
 kind of contact, product versus client work and opening line.
 
 ### Autopilot
@@ -196,7 +203,8 @@ login, and a desktop shortcut that opens it.
 
 ### LinkedIn (manual)
 
-For companies without a good email, or as a second channel: their LinkedIn page and people linked from
+For companies without a good email, or as a second channel. A daily list (`src/services/linkedinToday.ts`) picks
+up to 10 companies that qualify but that no email can reach, the ones you already chose first. Each has their LinkedIn page and people linked from
 their website, HR and founder search links, and a connection note under LinkedIn's 200 characters.
 Nothing on LinkedIn is automated.
 
@@ -217,6 +225,7 @@ finished work; a forced AI re-check starts over.
 erDiagram
   City ||--o{ Company : "has"
   Company ||--o{ Lead : "contacts"
+  Company ||--o| Conversation : "answered"
   Lead ||--o{ EmailLog : "emails sent"
   Lead ||--o{ InboxEvent : "replies, bounces"
 ```
@@ -226,6 +235,7 @@ erDiagram
 - **Lead**: one contact at a company: email, name, confidence, opening line, status, review state.
 - **Lead status**: `NEW` → `READY` → `SENT` → `FOLLOWUP_1` → `FOLLOWUP_2`. It ends as `REPLIED`,
   `BOUNCED` or `UNSUBSCRIBED`, or `REJECTED` (by you or by score).
+- **Conversation**: a company that answered: stage, notes, the next date, and when each side last wrote.
 - **ApiUsage**: monthly counts for keyed APIs, taken atomically so parallel work can't overspend a
   free tier.
 - **AppSetting**: settings every computer running the app shares, such as sending being paused.

@@ -24,7 +24,7 @@ How it works end to end (stages, data model, jobs, safeguards): [docs/ARCHITECTU
 > **Status:** under active development. Done so far: a Setup page for any field, cities,
 > company discovery (map listings and product startups), enrichment & scoring (with an optional AI check of
 > what each company does), opening lines, work sample matching, review, sending with follow-ups and
-> reply/bounce tracking, LinkedIn outreach, the web UI, and an autopilot that does the daily routine.
+> reply/bounce tracking, conversations after a reply, a daily LinkedIn list, the web UI, and an autopilot that does the daily routine.
 > Stats and export are next.
 
 ## Requirements
@@ -39,7 +39,7 @@ How it works end to end (stages, data model, jobs, safeguards): [docs/ARCHITECTU
 
 ```bash
 npm install                 # also generates the Prisma client
-cp .env.example .env        # then edit DATABASE_URL (other values can wait)
+cp .env.example .env        # then edit DATABASE_URL (the Setup page fills in the rest)
 ```
 
 Create the database. Pick whichever matches your install:
@@ -117,16 +117,18 @@ Everything below can be done from the UI:
   it did, the AI check's verdict, its contacts and LinkedIn links, phone, address and homepage excerpt,
   or to re-score it. Product companies and companies hiring now carry a badge, and an **Apply** link
   opens their jobs or careers page.
-- **Review:** one card per company, in the order the emails will go out. Write opening lines (Ollama or
+- **Review:** one card per company, the ones that can be emailed now first, each part in the order the emails
+  will go out. A company that can't be emailed yet says why, with buttons to look for someone else there or
+  go to LinkedIn. Write opening lines (Ollama or
   rule-based), edit them and the greeting, switch to the company's other contact, see which of your
   projects each email mentions, preview the full email (or send it to yourself as a test), and approve
   or reject it. Each card shows the start of the email as it will go out, and **Mark applied** next to
   the Apply link records that you also applied on their jobs page. Approved and rejected leads have
   their own tabs; filters show only product companies or companies hiring now.
-- **LinkedIn:** companies that fit, with their LinkedIn page, people linked from their website, searches
+- **LinkedIn:** a short list for today of companies email can't reach, and every company that fits, with their LinkedIn page, people linked from their website, searches
   for HR and founders at the company, a ready connection note, and a "contacted" mark.
-- **Outreach:** send approved emails and due follow-ups, check the inbox, and see who is waiting,
-  who replied and what bounced.
+- **Outreach:** send approved emails and due follow-ups, check the inbox, and see who is waiting and what
+  bounced. **Replied** keeps track of each conversation: see [After a reply](#after-a-reply).
 - **Jobs:** discovery, scoring, AI checks, opening lines, sending and inbox checks run in the background
   with a live progress bar and activity log. Start as many as you like: jobs that use different things
   run at the same time (web: discovery and scoring; AI: AI checks and opening lines; mail: sending and the
@@ -135,7 +137,7 @@ Everything below can be done from the UI:
   were running or queued when the UI stopped are offered to resume after the restart; most pick up where
   they stopped.
 
-The sidebar shows how many contacts wait for review, replies, and running jobs, with the progress of
+The sidebar shows how many companies wait for review, replies you haven't answered, and running jobs, with the progress of
 whatever is running. The theme follows your system (light or dark); the switch at the bottom of the
 sidebar picks light or dark instead, or goes back to following the system.
 
@@ -154,7 +156,13 @@ The **Setup** page holds everything that is about you rather than about the mach
 - **Email wording:** the templates, if you want to change them.
 
 A sample email next to the form updates as you type. The profile is stored in the database, so a laptop and
-a server sharing one use the same. Your name, Gmail login and resume file stay in `.env`.
+a server sharing one use the same.
+
+The page starts with a checklist of what's left before the first email. **Sending** holds what belongs to this
+computer: your name, resume (upload a PDF), Gmail login and the switch for real sending. They are saved in
+`.env` and count at once, without a restart. **Test and save** logs in to Gmail for sending and for reading
+replies, and keeps the login only if both work; it sends nothing, and the password never goes back to the
+browser. These settings can only be changed from a page opened on this computer.
 
 | Field | Looks for | Sources |
 |---|---|---|
@@ -543,6 +551,11 @@ the email is your template, which keeps every email factual.
 Nothing is sent without your approval. Use the **Review** page of the UI, or `npm run review` in a
 terminal (`--city`, `--min-score`):
 
+- Companies that can be emailed now come first. The rest say why not: their mail server doesn't confirm the
+  mailbox, or it hasn't been checked yet. **Look for someone else** asks the mail server again and looks for
+  another person they name; **LinkedIn** opens their page, people and a note. Companies you're in touch
+  with, or where someone who can be emailed is already approved, aren't listed; they come back if that
+  email bounces.
 - One card per company, in the order the emails will go out: best score first; at the same score,
   companies hiring now, then companies with a product of their own, then the most direct contact (a
   named person or founder, then HR). Each card has the company, city,
@@ -552,10 +565,11 @@ terminal (`--city`, `--min-score`):
   company best (and why it was picked).
 - Edit the opening line, or the name used in "Hi <name>," (empty means "Hi there,"). Edits save when
   you leave the field.
-- **Preview** shows the full email exactly as it would be sent, plus anything in `.env` still to
-  fix: sender name, Setup page, resume file, Gmail app password. **Send me a test** mails that exact
+- **Preview** shows the full email exactly as it would be sent, plus anything still to
+  fill in on the Setup page. **Send me a test** mails that exact
   email, with the resume, to your own address.
-- **Approve** (needs an opening line), **reject**, or approve every company scoring at least N. Only a
+- **Approve** (needs an opening line), **reject**, or approve every company scoring at least N
+  (by default only those that can be emailed now). Only a
   company's best approved contact is emailed; its other contacts are used only if that one bounces.
 - At `DAILY_LIMIT` 25, follow-ups included, about 8 new companies a day can be emailed once follow-ups
   start, so the order above decides who hears from you first.
@@ -669,8 +683,14 @@ LinkedIn is never fetched or scraped (that breaks its terms and gets accounts re
   Free accounts get a limited number of notes a month; otherwise connect without one and send it as a
   message once they accept.
 - **Mark as contacted** to keep track; the LinkedIn page hides contacted companies by default.
+- **They replied**, once contacted: starts a [conversation](#after-a-reply) and stops any emails to that company.
 
-The **LinkedIn** page lists companies by fit score (default: at least 3, i.e. backend work found), and
+**Today** on the LinkedIn page is a list of up to 10 companies a day (`LINKEDIN_A_DAY` in
+[`src/config/sending.ts`](src/config/sending.ts)) that qualify but that no email can reach: your email bounced,
+no mailbox there can be confirmed, or they only publish a shared inbox. The ones you emailed or approved come
+first, then the best scores. You write every message yourself.
+
+**All companies** lists companies by fit score (default: at least 3, i.e. backend work found), and
 filters companies without any email ("No email found"), which is where LinkedIn helps most.
 
 ## Sending
@@ -679,11 +699,11 @@ filters companies without any email ("No email found"), which is where LinkedIn 
 
 1. Turn on 2-Step Verification for the Google account, then create an App Password
    (Google Account → Security → 2-Step Verification → App passwords).
-2. In `.env`: `GMAIL_USER` (your address), `GMAIL_APP_PASSWORD` (the 16 characters; spaces are
-   ignored), `SENDER_NAME`, and your resume at `RESUME_PATH` (default `./resume.pdf`,
-   git-ignored). The Review and Outreach pages list whatever is still missing.
-3. Keep `DRY_RUN=true` for a first run: every email is written to `logs/dry-run.log` and nothing is sent
-   or changed. Read them, use **Send me a test** on a preview, then set `DRY_RUN=false` and restart the UI.
+2. On the Setup page: your name, your resume as a PDF, and Gmail with that App Password. Or by hand in
+   `.env`: `SENDER_NAME`, `RESUME_PATH`, `GMAIL_USER` and `GMAIL_APP_PASSWORD`. The Review and Outreach
+   pages list whatever is still missing.
+3. Stay in dry run (the default) for a first run: every email is written to `logs/dry-run.log` and nothing is sent
+   or changed. Read them, use **Send me a test** on a preview, then switch on **Real sending** on the Setup page (`DRY_RUN=false` in `.env`).
 
 Gmail's SMTP and IMAP are used directly (`smtp.gmail.com`, `imap.gmail.com`), not a Google API.
 
@@ -711,7 +731,18 @@ Or the **Outreach** page. One run, once a day (weekday mornings work best), does
    contact per company is emailed; the company's other approved contact waits, and is only used if the
    first one bounces.
 
-Rules that always apply:
+### After a reply
+
+**Outreach > Replied** has one card per company that answered, by email or on LinkedIn: what they wrote, the
+stage (call, test task, interview, offer, closed), a date to remember, and your notes. **Open in Gmail** goes
+to their message; the app never answers for you.
+
+The ones waiting for you come first, and the Overview says so when a reply has waited more than two days or a
+date is today. An inbox check notices when you answered from Gmail, and when they write again. For an answer
+by phone or on LinkedIn, use **I answered**.
+
+### Rules that always apply
+
 
 - At most `DAILY_LIMIT` emails a day (first emails and follow-ups together, counted in `TIMEZONE`), with a
   random `MIN_DELAY_SEC`–`MAX_DELAY_SEC` pause between them. Gmail allows far more; staying low keeps the
@@ -735,7 +766,8 @@ Rules that always apply:
 
 ## Configuration
 
-All configuration comes from `.env` and is validated on startup with zod. Invalid values stop the command
+All configuration comes from `.env` and is validated on startup with zod. The Setup page writes the settings
+you need for sending there; everything else is optional. Invalid values stop the command
 with a list of what is wrong. See [`.env.example`](.env.example) for every option. Optional API keys can
 stay empty; those sources are skipped and logged.
 
