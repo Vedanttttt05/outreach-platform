@@ -288,11 +288,12 @@ function companyOrder(sort: z.infer<typeof companyQuery>['sort']): Prisma.Compan
   return [...(sort === 'best' ? typesFirst() : []), { score: 'desc' }, { enrichedAt: { sort: 'desc', nulls: 'last' } }, { name: 'asc' }];
 }
 
-/** What the UI shows about a company's type: what it is, your word on it, and the openings for you there. */
-const typeView = (company: Pick<Company, 'companyType' | 'typeByYou' | 'emailAnywayAt' | 'openings'>) => ({
+/** What the UI shows about a company's type: what it is, your word on it, whether it's hiring, and the openings for you there. */
+const typeView = (company: Pick<Company, 'companyType' | 'typeByYou' | 'emailAnywayAt' | 'hiring' | 'openings'>) => ({
   type: company.companyType,
   typeByYou: company.typeByYou,
   emailAnyway: company.emailAnywayAt !== null,
+  hiring: isHiringNow(company) || company.hiring,
   openings: parseStoredOpenings(company.openings),
 });
 
@@ -490,7 +491,6 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         product: isProduct(c),
         yc: c.productCompany,
         productName: c.productName,
-        hiring: isHiringNow(c),
         ...typeView(c),
         jobsUrl: c.jobsUrl,
         appliedAt: c.appliedAt,
@@ -514,7 +514,6 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       minScore: env.MIN_SCORE,
       linkedin: linkedinView(company, note),
       product: isProduct(company),
-      hiring: isHiringNow(company),
       ...typeView(company),
       // Products only count in fields that look for them (software).
       productField: activeField().scoring.productBonus,
@@ -671,7 +670,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       return {
         ...lead,
         greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK,
-        company: company && { ...companyFields, pitch: company.pitch ?? profile().ask, city: company.city?.name ?? null, product: isProduct(company), hiring: isHiringNow(company), ...typeView(company), signsRead: productSignals !== null },
+        company: company && { ...companyFields, pitch: company.pitch ?? profile().ask, city: company.city?.name ?? null, product: isProduct(company), ...typeView(company), signsRead: productSignals !== null },
         project: match && { name: match.project.name, because: match.sharedTech.length ? match.sharedTech : match.topics },
         // The email around the opening line, so the card reads like the email it edits.
         context: template ? lineContext(template, { lead, company }, projects) : null,
