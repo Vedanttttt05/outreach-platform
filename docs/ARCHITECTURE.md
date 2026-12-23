@@ -11,13 +11,14 @@ Gmail account.
 flowchart LR
   cities[Cities<br/>OpenStreetMap] --> discover[Discover<br/>map and startup sources]
   discover --> score[Score<br/>read each website]
-  score --> ai[AI check<br/>what the company does]
+  score --> ai[AI check<br/>product company or agency]
   ai --> lines[Opening lines<br/>local model]
   lines --> review[Review<br/>you approve]
   review --> send[Send<br/>Gmail, in order]
   send --> inbox[Inbox<br/>replies, bounces]
   inbox --> send
   score -.-> linkedin[LinkedIn<br/>pages, people, notes]
+  boards[Job boards<br/>companies you watch] -.-> openings[Openings<br/>you apply]
 ```
 
 ## Stack
@@ -39,7 +40,10 @@ Two things decide who the app writes to and what it says:
 
 - **A field** (`src/config/fields/`, one file each) is everything about a line of work: the words in company
   names, map categories, which sources apply, scoring words and rule labels, the AI prompts, and who to look for
-  on LinkedIn.
+  on LinkedIn. Its optional `targeting` tells its companies apart: which kinds are agencies, the points for hiring,
+  openings and funding, the roles to look for, which sources are maps and whether they're on, and the big companies
+  that never get a cold email. Only software has it. Without it a field has no types, no "Who to email", no
+  Openings page, and scores, sends and searches as before (`tests/otherFields.test.ts` pins that).
 - **The profile** (`src/services/profile.ts`, stored in `AppSetting`) is you: the field, the role, who you
   are, links, work samples and edited templates.
 
@@ -62,6 +66,8 @@ The stages below describe the software field. The others work the same with thei
 3. Run `npm test`: `tests/fields.test.ts` checks every field.
 4. Discover a city with `DRY_RUN=true` and read 20 to 30 of its emails as the person receiving them. Keep
    `experimental: true` until they read well.
+5. Leave `targeting: null` unless the field has agencies and product companies to tell apart; then copy the shape
+   from `software.ts`.
 
 ## The stages
 
@@ -72,7 +78,9 @@ that boundary decides which companies belong to the city, otherwise a centre and
 
 ### 2. Discover (web lane)
 
-All sources run at the same time for each active city:
+The field's sources run at the same time for each active city, and are saved in the field's order. In software that is
+startup sources first, with the map sources off unless the setting (`searchMaps` in `AppSetting`) or `--maps` says
+otherwise:
 
 - **Overture Maps**: DuckDB reads only the row groups of the public GeoParquet files that overlap the
   city, a few MB per city, no key.
@@ -85,6 +93,10 @@ All sources run at the same time for each active city:
   post's contact and where to apply.
 - Geoapify and Foursquare when you add keys; GitHub organisations, the MCA company register and startup
   lists (CSV, such as the DPIIT list of recognised startups) on request.
+
+After the cities, a full software run searches **outside them** (`discoverOutside` in the YC and Hacker News sources) for
+companies that hire in your country; those are saved without a city. Your country is the one most active cities are in
+(`src/utils/jobPlace.ts`, which also decides whether a job's location is in it, open to anyone, or elsewhere).
 
 A place is kept only if it looks like a company in your field and belongs to the city: the address wins
 over map coordinates (listings are often pinned in the wrong place), then the boundary. Companies are
@@ -126,6 +138,10 @@ de-duplicated by domain and normalised name, and saved in batches.
 | Only generic or guessed emails | −1 |
 | Marketing shop without development | −2 |
 | Only site-builder tech (WordPress, Wix…) | −3 |
+| Works for clients (an agency) | −4 |
+| Hiring now | +2 |
+| An opening for you (backend, full-stack or intern) | +3 |
+| Signs of funding | +2 |
 | AI check: not a software company | −4 |
 | Training institute or course seller | −5 |
 
@@ -148,6 +164,18 @@ only when the model names the product, the site mentions that name, the reason d
 work, and the site's signs back it up; then it gets the same +6 as a YC startup. If Ollama stops answering,
 the job waits up to 5 minutes for it, then stops and says so.
 
+### What a company is
+
+In software, the signs and the verdict together give each company a type (`src/services/companyType.ts`, stored as
+`companyType`): `PRODUCT`, `UNCLEAR`, `OTHER`, `AGENCY` or `LARGE`. The model alone never makes an agency: the site has to
+show it. What you say (`typeByYou`) beats both. The type comes before the score in every order
+(`src/services/priority.ts`), so an agency never passes a product company.
+
+**Who to email** (`src/services/whoToEmail.ts`, `whoToEmail` in `AppSetting`) is `everyone` or `product`. One function,
+`typeHold`, says why a company's type keeps a contact from a first email, and `rightTypeLeadWhere` is the same rule for
+the database. Auto-approve, "Approve all", the queue, the LinkedIn list and the Review page use them, and `sendStep` asks
+once more (`typeHoldNow`) right before an email goes out, so a changed setting counts even for one already queued.
+
 ### 5. Opening lines (AI lane)
 
 The model writes only the words after "I saw that {company}": 3 to 12 words about what the company
@@ -159,7 +187,7 @@ of your projects that shares the most tech or topics with the company.
 
 One card per company. Companies that can be emailed now come first, decided by the same rules as sending
 (`holdFor` and `sendableWhere` in `src/services/outreach.ts`); the others say what holds them back. Each part is in
-the order the emails will go out: score first; at the same score, companies
+the order the emails will go out: by type in software, then by score; at the same score, companies
 hiring now, then companies selling their own product, then the most direct contact. You edit the line
 or the greeting, switch to the company's other contact, preview the full email, and approve or reject.
 Nothing is sent without approval.
@@ -194,8 +222,8 @@ kind of contact, product versus client work and opening line.
 
 `src/server/autopilot.ts` runs inside the UI server and checks once a minute what is due: a sending run every
 sending day a few minutes after `SEND_HOURS` open (and again later if more emails get approved), an inbox
-check every 2 hours from 08:00 to 23:00, the AI check and opening lines once a day, discovery once a week,
-and resuming jobs a restart stopped. Each is an ordinary job, started the same way the API starts them, so
+check every 2 hours from 08:00 to 23:00, the AI check and opening lines once a day, the job boards of the companies
+you watch once a day, discovery once a week, and resuming jobs a restart stopped. Each is an ordinary job, started the same way the API starts them, so
 all the sending safeguards hold. Decisions are made from the clock first; the database is read only when a
 step is due, so a hosted database can sleep in between. Its switch and last runs are in `data/autopilot.json`.
 `npm run autostart -- on` adds a Windows Startup shortcut that starts the UI without a window at
@@ -208,11 +236,19 @@ up to 10 companies that qualify but that no email can reach, the ones you alread
 their website, HR and founder search links, and a connection note under LinkedIn's 200 characters.
 Nothing on LinkedIn is automated.
 
+### Openings (software)
+
+A watchlist (`src/services/watchlist.ts`, tables `Watch` and `Opening`) of companies you paste, plus the field's big
+companies. `src/services/jobBoards.ts` finds the Greenhouse, Lever or Ashby board a website links to and reads it through
+the board's public API. Openings that match the field's roles are kept with their place, when they were first seen and
+when the board stopped listing them. A company in your list with the same domain gets them too (`Company.openings`), so
+they count toward its score.
+
 ## Jobs
 
 Long work runs as background jobs in an in-memory queue with three lanes: **web** (discovery,
 scoring, contacts), **AI** (AI checks, opening lines) and **mail** (sending, inbox). A company you add
-yourself is prepared at once, in a lane of its own. Jobs in different lanes run
+yourself is prepared at once, in a lane of its own, and so are job boards. Jobs in different lanes run
 at the same time; jobs in one lane run in order, and recalculation takes web and AI together. Finished
 steps queue the next ones: discovery queues scoring, and scoring queues the AI check and opening lines.
 Unfinished jobs are written to `data/jobs.json`, so after a restart the UI offers to resume them. Most
@@ -228,17 +264,20 @@ erDiagram
   Company ||--o| Conversation : "answered"
   Lead ||--o{ EmailLog : "emails sent"
   Lead ||--o{ InboxEvent : "replies, bounces"
+  Watch ||--o{ Opening : "jobs for you"
 ```
 
 - **Company**: listing data, website text, tech, score and its rules, AI verdict, product signs and the
-  confirmed product name, jobs page, LinkedIn links, and when you applied.
+  confirmed product name, its type and your word on it, openings for you, jobs page, LinkedIn links, and when you applied.
 - **Lead**: one contact at a company: email, name, confidence, opening line, status, review state.
 - **Lead status**: `NEW` → `READY` → `SENT` → `FOLLOWUP_1` → `FOLLOWUP_2`. It ends as `REPLIED`,
   `BOUNCED` or `UNSUBSCRIBED`, or `REJECTED` (by you or by score).
 - **Conversation**: a company that answered: stage, notes, the next date, and when each side last wrote.
 - **ApiUsage**: monthly counts for keyed APIs, taken atomically so parallel work can't overspend a
   free tier.
-- **AppSetting**: settings every computer running the app shares, such as sending being paused.
+- **Watch** and **Opening**: a company whose job board is read daily, and the jobs for you on it.
+- **AppSetting**: settings every computer running the app shares: your profile, whether sending is paused, who to
+  email, and whether maps are searched.
 
 ## Reliability
 
@@ -246,15 +285,16 @@ erDiagram
   retried once.
 - When the internet drops, scoring waits up to 15 minutes, then stops without saving half-read companies.
 - Everything external is rate-limited: one page a second per website, one Overpass query every 10 seconds.
-- Unit tests (`npm test`) and a type check (`npm run typecheck`) run on every push, on Node 22 and 24.
+- Unit tests (`npm test`) and a type check (`npm run typecheck`) run on every push, on Node 22 and 24. The tests in
+  `tests/db` (`npm run test:db`) run against a real Postgres they start and remove themselves.
 
 ## Code map
 
 | Folder | What's there |
 | --- | --- |
 | `src/sources/` | Discovery sources (Overture, Overpass, YC, Wikidata, HN, Geoapify, Foursquare, GitHub, MCA, startup lists) |
-| `src/services/` | Crawling, email grading, mailbox checks, scoring, product signs, AI check, opening lines, send order, sending, inbox |
-| `src/jobs/` | The jobs (discover, enrich, fitcheck, contacts, personalize, pick, send, inbox), most also runnable from the CLI |
+| `src/services/` | Crawling, email grading, mailbox checks, scoring, product signs, company types, who to email, job boards, AI check, opening lines, send order, sending, inbox |
+| `src/jobs/` | The jobs (discover, enrich, fitcheck, contacts, personalize, pick, openings, send, inbox), most also runnable from the CLI |
 | `src/server/` | The API, the job queue and the autopilot |
 | `src/cli/` | City and review commands, and running the UI without a terminal |
 | `src/config/fields/` | One file per line of work: what to search for, scoring words, prompts |

@@ -23,8 +23,9 @@ How it works end to end (stages, data model, jobs, safeguards): [docs/ARCHITECTU
 
 > **Status:** under active development. Done so far: a Setup page for any field, cities,
 > company discovery (map listings and product startups), enrichment & scoring (with an optional AI check of
-> what each company does), opening lines, work sample matching, review, sending with follow-ups and
-> reply/bounce tracking, conversations after a reply, a daily LinkedIn list, the web UI, and an autopilot that does the daily routine.
+> what each company does), product companies before agencies, opening lines, work sample matching, review,
+> sending with follow-ups and reply/bounce tracking, conversations after a reply, a daily LinkedIn list, openings
+> at companies you watch, the web UI, and an autopilot that does the daily routine.
 > Stats and export are next.
 
 ## Requirements
@@ -91,6 +92,7 @@ While the UI runs, the autopilot does the daily routine; each step is an ordinar
   and rule-based lines in the review queue are rewritten by the model.
 - **New companies:** once a week, discovery in every active city, which queues scoring, the AI check and
   opening lines of what it finds.
+- **Openings:** once a day, the job boards of the companies you watch (software only).
 - **After a restart** it picks up the jobs the restart stopped.
 
 So your part is reviewing: approve the emails you like on the Review page, and answer replies in Gmail. The
@@ -110,13 +112,15 @@ Everything below can be done from the UI:
   (with Recalculate scores and AI check), recent jobs, per-city numbers, and which sources and services
   are on.
 - **Cities:** look up and add cities (shows whether OSM has official limits), enable or disable
-  them, and discover or score a city.
-- **Companies:** ranked by score, with filters (city, status, kind: product companies or hiring now,
+  them, and discover or score a city. **With maps** searches the map listings of one city while they're off.
+- **Companies:** in the order they'd be emailed (software) or by score, with filters (city or
+  "Remote / India", status, kind: product companies, agencies, unclear, hiring now or with an opening for you,
   source, minimum score, has email) and
   full-text search over name, domain, locality and tech. Click a company to see why it scored what
   it did, the AI check's verdict, its contacts and LinkedIn links, phone, address and homepage excerpt,
-  or to re-score it. Product companies and companies hiring now carry a badge, and an **Apply** link
-  opens their jobs or careers page.
+  to re-score it, or to say that it's a product company or an agency when the app got it wrong. Product
+  companies and companies hiring now carry a badge, and an **Apply** link opens their jobs or careers page.
+- **Openings** (software): see [Openings](#openings).
 - **Review:** one card per company, the ones that can be emailed now first, each part in the order the emails
   will go out. A company that can't be emailed yet says why, with buttons to look for someone else there or
   go to LinkedIn. Write opening lines (Ollama or
@@ -124,7 +128,8 @@ Everything below can be done from the UI:
   projects each email mentions, preview the full email (or send it to yourself as a test), and approve
   or reject it. Each card shows the start of the email as it will go out, and **Mark applied** next to
   the Apply link records that you also applied on their jobs page. Approved and rejected leads have
-  their own tabs; filters show only product companies or companies hiring now.
+  their own tabs; filters show only product companies or companies hiring now. When "Who to email" leaves a
+  company out, its card says why, with **Product company**, **Agency** and **Email anyway** to settle it.
 - **LinkedIn:** a short list for today of companies email can't reach, and every company that fits, with their LinkedIn page, people linked from their website, searches
   for HR and founders at the company, a ready connection note, and a "contacted" mark.
 - **Outreach:** send approved emails and due follow-ups, check the inbox, and see who is waiting and what
@@ -164,9 +169,12 @@ computer: your name, resume (upload a PDF), Gmail login and the switch for real 
 replies, and keeps the login only if both work; it sends nothing, and the password never goes back to the
 browser. These settings can only be changed from a page opened on this computer.
 
+In software, the page also has [Who to email](#who-to-email) and the switch for the map listings. Both are kept in
+the database and count at once.
+
 | Field | Looks for | Sources |
 |---|---|---|
-| Software | software, web and app companies, product startups | all of them |
+| Software | product startups first, then other software, web and app companies | YC, Hacker News, Wikidata, your own lists; maps when you switch them on |
 | Design | design studios | maps, MCA, your own lists |
 | Marketing | marketing and advertising agencies | maps, MCA, your own lists |
 | Finance and accounting | CA firms, accountants, finance companies | maps, MCA, your own lists |
@@ -219,6 +227,7 @@ npm run discover                                      # every active city, every
 npm run discover -- --city "Pune"                     # one city
 npm run discover -- --source overpass                 # one source
 npm run discover -- --source mca --file data/mca.csv  # import a data.gov.in company master CSV
+npm run discover -- --city "Pune" --maps              # with the map listings too, while they're off
 ```
 
 The target is small companies in your field. This section and the next describe the software field; the
@@ -238,6 +247,17 @@ already known. Re-running discovery is safe: existing companies only get their e
 | `wikidata` | nothing | Tech companies [Wikidata](https://www.wikidata.org) places in the city: entries with a website and a software, internet, fintech, edtech, AI or other tech industry, headquartered in the city or a part of it. Startups too new or too small for map listings often have one (Hasura, Sarvam AI, Xoxoday). Listed companies, subsidiaries and companies with over 1,000 people are left out. One query per city, 30–100 s for a big one. |
 | `hn` | nothing | Companies hiring in the city, from the last 6 months of Hacker News "Ask HN: Who is hiring?" threads (the public HN Algolia API). Mostly startups with a product of their own, marked as hiring, with the post's contact email and its careers or job-board link (else the post itself) as the Apply link. A few a month for Indian cities. |
 | `list` | `--file` | A list of startups you download as CSV: the DPIIT list of recognised startups (Startup India; dataful.in has it with websites and sectors), an accelerator's portfolio, or any CSV with a company name and a city (or address) column. Rows are matched to your saved cities; a list with an industry or sector column keeps only tech startups. `--product` marks every company on it as a product company (a portfolio). In the UI: **Import a list** on the Overview page. |
+
+In software the startup sources come first (`yc`, `hn`, `wikidata`, your lists), and the four map sources
+(`overpass`, `overture`, `geoapify`, `foursquare`) are **off** until you switch them on: Setup page, **Search maps
+too**. Most of what maps list are agencies. Switching maps off only stops new searches; every company already found
+stays. For a new city, **With maps** on the Cities page (or `--maps`) searches them once. The other fields search maps
+as before.
+
+A full software run also looks for companies **outside your cities that hire in your country** ("Remote / India"; the
+country most of your active cities are in): YC startups based elsewhere in it, or with a job there, and the two newest
+"Who is hiring?" threads, for posts whose first line says your country or worldwide. "Remote (US)" doesn't count. They
+have no city, so auto-approve leaves them for you when `AUTO_APPROVE_CITIES` is set.
 
 Sources without their key are skipped with a log line. A failing source doesn't stop the others. All
 sources are searched at the same time, then saved one after another with a few batched queries each (the
@@ -420,10 +440,17 @@ Keywords are matched on the homepage, services/technology, about and careers pag
 | Only generic or guessed emails | −1 |
 | Training institute or course seller: two or more of "job-oriented courses", "100% placement", "next batch", "our trainers", "diploma in"... | −5 |
 | Product company (a YC startup): qualifies on its own, and the site-builder and marketing penalties don't apply, since a startup's marketing site says nothing about how its product is built | +6 |
-| Sells its own product: the AI check names the product, and the company's own site backs that up (see [Product companies](#product-companies)); the same +6, the same penalties dropped | +6 |
+| Sells its own product: the AI check names the product, and the company's own site backs that up (see [Product companies and agencies](#product-companies-and-agencies)); the same +6, the same penalties dropped | +6 |
 | AI check (only when Ollama runs): builds software with backend work | +1 |
 | AI check: training institute, staffing agency, IT hardware/CCTV/AMC shop, marketing agency or other non-software business | −4 |
 | Large employer (on the excluded-domains list, but stored before it was listed): apply on their careers page instead | −10 |
+| Works for clients: an agency (see [Product companies and agencies](#product-companies-and-agencies)) | −4 |
+| Hiring now | +2 |
+| Has an opening for you: a backend, full-stack or intern role | +3 |
+| Signs of funding: a YC startup, a startup on your own list, or investors named on its site | +2 |
+
+The last four count only in fields that define them (`targeting` in [`src/config/fields/`](src/config/fields/)):
+software, for now. The others score as they always did.
 
 The training penalty exists because course sellers list every stack they teach plus "internship programmes",
 so they'd otherwise look like perfect fits. A company with backend work and a named contact scores 5 and
@@ -456,7 +483,7 @@ ask again, and `--recalculate` re-applies stored verdicts when these rules chang
 Ollama was running are caught up with `npm run fitcheck` (or **AI check** on the Overview page). The
 prompt and kinds are in each field's file in [`src/config/fields/`](src/config/fields/).
 
-### Product companies
+### Product companies and agencies
 
 Keyword scoring favours agencies: they list the stack they sell ("Node.js, Django, Flutter..."), while a
 product company's site talks about its product. So while reading a site, scoring also looks for what tells
@@ -472,12 +499,27 @@ the two apart ([`src/config/product.ts`](src/config/product.ts), editable):
 
 A site with more product signs than agency signs looks like a product's. Such companies get the AI check
 whatever their score, and when the model names the product they sell, they count as product companies:
-+6 like a YC startup, a **Product** badge, "Sells Zenskar" on their review card, and first in the queue at
-the same score. Both are needed: small models call many agencies product companies, and on a sample of
++6 like a YC startup, a **Product** badge, and "Sells Zenskar" on their review card. Both are needed: small models call many agencies product companies, and on a sample of
 real sites the signs alone flagged none of 40 agencies. A listing that carries another company's website (a
 Calendly booking link, a parent brand) doesn't count either: the site must name the company. The company's
 details show the signs found and why it counts or not. Companies scored before this read their sites again
 with **Re-read every site** (`npm run enrich -- --reread --no-hunter`); new ones get it as they're scored.
+
+In software, every scored company then has a type, and **the type comes before the score**: companies you added
+yourself, then product companies, unclear ones, other lines of business, and agencies last. The score decides only
+within each group, so an agency never passes a product company, however many technologies it lists.
+
+| Type | When |
+|---|---|
+| Product | A YC startup, one on a list you imported as startups, or a product the AI check names and the site backs up |
+| Agency | Three clear agency signs, or one when the AI check calls it an agency too. The AI alone is never enough |
+| Other | The AI check says it's another line of business (IT support, training, a shop) |
+| Unclear | Everything else, and any site not read for these signs yet |
+| Big company | On the field's list (Razorpay, Postman, Zoho...): never cold-emailed, see [Openings](#openings) |
+
+Your own answer counts more than all of this: **Product company** or **Agency** on a Review card, or in a company's
+details, with an undo. Companies that are unclear only because their site was read before the app looked for these
+signs are read again with **Check them now** on the Setup page (`npm run enrich -- --unchecked`), the best first.
 
 ### How you know the data is right
 
@@ -556,7 +598,8 @@ terminal (`--city`, `--min-score`):
   another person they name; **LinkedIn** opens their page, people and a note. Companies you're in touch
   with, or where someone who can be emailed is already approved, aren't listed; they come back if that
   email bounces.
-- One card per company, in the order the emails will go out: best score first; at the same score,
+- One card per company, in the order the emails will go out: in software your own companies, then product companies,
+  unclear ones and agencies; within each, best score first; at the same score,
   companies hiring now, then companies with a product of their own, then the most direct contact (a
   named person or founder, then HR). Each card has the company, city,
   website, score, keywords found, the contact (email, name, where it was found, confidence; switch to
@@ -577,6 +620,40 @@ terminal (`--city`, `--min-score`):
 Your decisions stick: re-scoring a company never changes a lead you approved, rejected or edited.
 With `AUTO_APPROVE_MIN_SCORE` set, leads with a HIGH-confidence contact at companies scoring at least
 that are approved automatically once their opening line is written.
+
+### Who to email
+
+In software, the Setup page asks who gets a first email:
+
+- **Every company that qualifies** (the default), or
+- **Product companies, and others that are hiring.** Agencies then never get one, even while they're hiring. An
+  unclear company waits, even if you approved it, until you say what it is on its Review card, or choose **Email
+  anyway** for that one company. A company in another line of business is written to only while it's hiring.
+
+It holds for auto-approve, the autopilot and Send now, and it's asked again just before each email goes out.
+Companies you add yourself always get theirs, and follow-ups to anyone you already wrote to go on. Big companies never
+get a cold email under either choice, unless you add the address of a person there yourself; a shared inbox isn't enough.
+Before you choose, the page says how many of the companies you approved would wait.
+
+## Openings
+
+In software, the **Openings** page lists jobs to apply for yourself: backend, full-stack and intern roles, without the senior
+and lead ones. Nothing is sent from it.
+
+- **Watch a company:** paste websites or job board links. Greenhouse, Lever and Ashby boards are read once a day
+  through their public APIs, without a key. Other boards can't be read: the company stays on the list with a link to
+  its careers page.
+- **Openings for you:** what's open there now in your country or open to anyone, newest first, with **Apply**, **Mark
+  applied** and **Not for me**. Openings in other countries are one click away.
+- **Apply on their site:** big companies such as Razorpay, Groww and CRED. They're on the list from the start, and
+  show up when they have an opening for you. You can take any of them off.
+
+A watched company that is also in your list gets the openings and the points for them there. In a terminal:
+
+```bash
+npm run openings                                       # read every board now
+npm run openings -- --add "acme.com https://jobs.lever.co/acme"
+```
 
 ## Companies you add yourself
 
@@ -790,6 +867,7 @@ Set `LOG_LEVEL=debug` for more detail.
 ```bash
 npm run ui                                  # web UI on http://localhost:3000
 npm test                                    # vitest unit tests
+npm run test:db                             # tests against a real database: a throwaway local Postgres
 npm run typecheck
 npm run db:migrate:dev -- --name <change>   # after editing prisma/schema.prisma
 npm run db:studio                           # browse data
@@ -799,7 +877,7 @@ npm run db:studio                           # browse data
 
 ```
 prisma/
-  schema.prisma          data model (City, Company, Lead, EmailLog, InboxEvent, ApiUsage, AppSetting)
+  schema.prisma          data model (City, Company, Lead, EmailLog, InboxEvent, Watch, Opening, ApiUsage, AppSetting)
   migrations/
 src/
   config/                env validation, targeting keywords, website host rules, product and agency signs,
@@ -809,12 +887,13 @@ src/
                          mca, list (startup CSVs), github
   services/              geocoder, cities, city membership, companies (dedupe/merge), crawler,
                          email extraction & classification, people and mailbox checks, LinkedIn links,
-                         scorer, product signals, AI fit check, rescoring, website resolver, enrichment,
+                         scorer, product signals, company types, who to email, openings, job boards and
+                         the watchlist, AI fit check, rescoring, website resolver, enrichment,
                          companies you add (picks), Hunter/GitHub contacts, quota, Ollama client,
                          personalizer, projects, templates, email composer, review, send order (priority),
                          mailer (Gmail SMTP / dry run), inbox (IMAP), outreach (sending runs, warm-up,
                          reply stats), shared settings
-  jobs/                  discover, enrich, fitcheck, contacts, personalize, pick, send, inbox
+  jobs/                  discover, enrich, fitcheck, contacts, personalize, pick, openings, send, inbox
   server/                web UI API (Fastify), background job runner, autopilot
   cli/                   interactive commands (city.ts, review.ts), running the UI without a terminal
                          (desktop.ts: autostart, desktop shortcut)
@@ -824,5 +903,5 @@ templates/               email templates (initial, followups, job-*), LinkedIn n
 deploy/                  running the sending on a Linux server
 docs/                    ARCHITECTURE.md: how the whole pipeline works
 public/                  web UI (plain HTML/CSS/JS modules, no build step)
-tests/                   vitest unit tests
+tests/                   vitest unit tests; tests/db: the ones that need a database
 ```
