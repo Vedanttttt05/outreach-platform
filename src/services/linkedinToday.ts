@@ -1,9 +1,12 @@
 import { env } from '../config/env.js';
 import { LINKEDIN_A_DAY } from '../config/sending.js';
-import { prisma, Prisma } from '../db/client.js';
+import { prisma, Prisma, type CompanyType } from '../db/client.js';
 import { startOfDay } from '../utils/time.js';
+import { activeField } from './activeProfile.js';
 import { parseStoredPeople } from './linkedin.js';
+import { typeRank } from './companyType.js';
 import { COMPANY_IN_TOUCH, firstEmailsConfirmedOnly, sendableWhere } from './outreach.js';
+import { rightTypeWhere, whoToEmail } from './whoToEmail.js';
 
 // The short daily list of companies to write to on LinkedIn: they fit, but no email can reach them.
 
@@ -25,13 +28,18 @@ interface Candidate {
   linkedinUrl: string | null;
   hasPeople: boolean;
   reason: LinkedinReason;
+  companyType?: CompanyType | null;
 }
 
-/** The ones you already chose first (their email bounced, or you approved it), then the best with someone to write to. */
+/**
+ * The ones you already chose first (their email bounced, or you approved it), then the best with someone to
+ * write to: product companies before the others where the field has types.
+ */
 export function compareCandidates(a: Candidate, b: Candidate): number {
   const chosen = (c: Candidate) => (c.reason === 'bounced' ? 0 : c.reason === 'approved' ? 1 : 2);
   return (
     chosen(a) - chosen(b) ||
+    (activeField().targeting ? typeRank(a.companyType) - typeRank(b.companyType) : 0) ||
     b.score - a.score ||
     Number(b.hasPeople) - Number(a.hasPeople) ||
     Number(b.linkedinUrl !== null) - Number(a.linkedinUrl !== null) ||
@@ -41,14 +49,28 @@ export function compareCandidates(a: Candidate, b: Candidate): number {
   );
 }
 
-/** Companies that qualify, aren't in touch, weren't turned down by you, and have nobody an email can go to. */
+/**
+ * Companies that qualify, aren't in touch, weren't turned down by you, and have nobody an email can go to. The
+ * ones that "Who to email" leaves out aren't written to here either.
+ */
 async function unreachableByEmail(): Promise<Prisma.CompanyWhereInput> {
-  const sendable = sendableWhere(await firstEmailsConfirmedOnly());
-  const named: Prisma.LeadWhereInput = env.SHARED_INBOXES ? {} : { OR: [{ confidence: { not: 'LOW' } }, { company: { pickedAt: { not: null } } }] };
+  const who = await whoToEmail();
+  const sendable = sendableWhere(await firstEmailsConfirmedOnly(), who);
+  const named: Prisma.LeadWhereInput = env.SHARED_INBOXES
+    ? {}
+    : {
+        OR: [
+          { confidence: { not: 'LOW' } },
+          { company: { pickedAt: { not: null } } },
+          // A product company's shared inbox that you approved (review.ts).
+          ...(activeField().targeting ? [{ status: 'READY' as const }] : []),
+        ],
+      };
   return {
     enrichedAt: { not: null },
     OR: [{ score: { gte: env.MIN_SCORE } }, { pickedAt: { not: null } }],
     linkedinContactedAt: null,
+    AND: [rightTypeWhere(who)],
     NOT: [
       COMPANY_IN_TOUCH,
       { leads: { some: { status: 'REJECTED', reviewedAt: { not: null } } } },
@@ -72,7 +94,7 @@ export async function linkedinToday(now = new Date()): Promise<{ done: number; g
   const [rows, done] = await Promise.all([
     prisma.company.findMany({
       where: await unreachableByEmail(),
-      select: { id: true, score: true, hiring: true, linkedinUrl: true, linkedinPeople: true, leads: { select: { status: true, confidence: true } } },
+      select: { id: true, score: true, hiring: true, companyType: true, linkedinUrl: true, linkedinPeople: true, leads: { select: { status: true, confidence: true } } },
     }),
     prisma.company.count({ where: { linkedinContactedAt: { gte: startOfDay(now, env.TIMEZONE) } } }),
   ]);

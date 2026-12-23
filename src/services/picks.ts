@@ -5,9 +5,10 @@ import { errorMessage, UserError } from '../utils/errors.js';
 import { fetchJson } from '../utils/http.js';
 import { createLogger } from '../utils/logger.js';
 import { cleanCompanyName, normalizeCompanyName, normalizeEmail, normalizeWebsite, shortCompanyName } from '../utils/normalize.js';
+import { activeField, isBigCompany } from './activeProfile.js';
 import type { Pitch } from './composer.js';
 import { fetchHtml } from './crawler.js';
-import { domainLabel, isFreeEmail, personNameFromLocal } from './emailExtractor.js';
+import { domainLabel, isFreeEmail, isSharedInbox, personNameFromLocal } from './emailExtractor.js';
 import { registrableDomain } from './productSignals.js';
 import { resolveWebsite } from './websiteResolver.js';
 
@@ -412,6 +413,10 @@ export async function addPick(request: PickRequest): Promise<Picked> {
   const { website, domain, email, notes } = found;
   const name = (request.name?.trim() ? cleanCompanyName(request.name) : null) || found.name || domain || website;
   const role = request.role?.trim() ? cleanRole(request.role) : found.role;
+  // Where the field knows its big companies, their shared inboxes are never written to (whoToEmail.ts).
+  if (email && activeField().targeting && isBigCompany(domain) && isSharedInbox(email)) {
+    throw new UserError(`${email} is a shared inbox, and ${name} is too big for a cold email to one: apply on its site, or add the address of a person there.`);
+  }
   const now = new Date();
   const values = {
     pitch: request.pitch,

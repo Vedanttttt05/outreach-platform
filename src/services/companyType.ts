@@ -1,8 +1,10 @@
 import { TARGETING_RULES } from '../config/keywords.js';
 import { PRODUCT_SIGNS, WEAK_AGENCY_SIGNS } from '../config/product.js';
 import type { CompanySource, CompanyType } from '../generated/prisma/enums.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { activeField, isBigCompany } from './activeProfile.js';
-import { parseStoredOpenings } from './openings.js';
+import { isProductCompany, PRODUCT_COMPANY_WHERE } from './fitCheck.js';
+import { isHiringNow, parseStoredOpenings } from './openings.js';
 import { looksLikeProduct, type ProductSignals } from './productSignals.js';
 import { ruleOf, scoreItem, type ScoreItem } from './scorer.js';
 
@@ -43,7 +45,7 @@ export function companyTypeOf(company: TypeFacts, { signals, kind }: TypeEvidenc
   if (!targeting) return null;
   if (isBigCompany(company.domain)) return 'LARGE';
   if (company.typeByYou) return company.typeByYou;
-  if (company.productCompany || company.productName) return 'PRODUCT';
+  if (isProductCompany(company)) return 'PRODUCT';
   if (!signals) return 'UNCLEAR';
   const agencySigns = strongAgencySigns(signals);
   if (agencySigns >= targeting.agencySigns && agencySigns > signals.product.length) return 'AGENCY';
@@ -52,23 +54,39 @@ export function companyTypeOf(company: TypeFacts, { signals, kind }: TypeEvidenc
   return 'UNCLEAR';
 }
 
-const isTypeItem = (item: ScoreItem) => (TARGETING_RULES as readonly (string | undefined)[]).includes(ruleOf(item));
+/** A product company: by its type where the field has types (once it's worked out), else by its product or the list it's on. */
+export const isProduct = (company: { companyType?: CompanyType | null; productCompany: boolean; productName: string | null }): boolean =>
+  activeField().targeting && company.companyType ? company.companyType === 'PRODUCT' : isProductCompany(company);
+
+/** Prisma filter for isProduct. */
+export const productWhere = (): Prisma.CompanyWhereInput =>
+  activeField().targeting ? { OR: [{ companyType: 'PRODUCT' }, { companyType: null, ...PRODUCT_COMPANY_WHERE }] } : PRODUCT_COMPANY_WHERE;
+
+const YOU_SAID_SO = 'you said so';
+const isTypeItem = (item: ScoreItem) =>
+  (TARGETING_RULES as readonly (string | undefined)[]).includes(ruleOf(item)) || (ruleOf(item) === 'ownProduct' && item.detail === YOU_SAID_SO);
+const isProductItem = (item: ScoreItem) => ruleOf(item) === 'productCompany' || ruleOf(item) === 'ownProduct';
 
 /** The breakdown without the penalty for working for clients, which can come from the AI check's answer. */
 export const withoutClientWork = (breakdown: readonly ScoreItem[]): ScoreItem[] => breakdown.filter((item) => ruleOf(item) !== 'clientWork');
 
 /**
  * The breakdown with the field's own points: off for working for clients; on for hiring now, for an opening
- * for you and for investors. In a field without types it has none of them.
+ * for you and for investors. When you said what the company is, it gets a product company's points, or loses
+ * them. In a field without types it has none of these.
  */
 export function withTypeItems(breakdown: readonly ScoreItem[], type: CompanyType | null, company: TypeFacts, signals: ProductSignals | null): ScoreItem[] {
-  const rest = breakdown.filter((item) => !isTypeItem(item));
+  let rest = breakdown.filter((item) => !isTypeItem(item));
   if (!activeField().targeting) return rest;
+  if (company.typeByYou === 'PRODUCT' && !rest.some(isProductItem)) rest.unshift(scoreItem('ownProduct', YOU_SAID_SO));
+  if (company.typeByYou === 'AGENCY') rest = rest.filter((item) => !isProductItem(item));
   const openings = parseStoredOpenings(company.openings);
-  if (type === 'AGENCY') rest.push(scoreItem('clientWork', company.typeByYou === 'AGENCY' ? 'you said so' : signals?.agency.join(', ')));
-  if (company.hiring === true || openings.length > 0) rest.push(scoreItem('hiringNow'));
+  if (type === 'AGENCY') rest.push(scoreItem('clientWork', company.typeByYou === 'AGENCY' ? YOU_SAID_SO : signals?.agency.join(', ')));
+  if (isHiringNow(company)) rest.push(scoreItem('hiringNow'));
   if (openings.length > 0) rest.push(scoreItem('matchingOpening', [...new Set(openings.map((opening) => opening.title))].slice(0, 3).join(', ')));
   if (company.source === 'YC') rest.push(scoreItem('funded', 'Y Combinator'));
+  // Found by another source first, then matched to a YC startup or a portfolio you imported.
+  else if (company.productCompany) rest.push(scoreItem('funded', 'a startup on YC’s or your own list'));
   else if (signals?.product.includes(PRODUCT_SIGNS.funding)) rest.push(scoreItem('funded', 'its site names them'));
   return rest;
 }

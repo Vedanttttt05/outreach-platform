@@ -6,6 +6,7 @@ import {
   extractEmailsFromText,
   extractPhones,
   filterEmailCandidates,
+  isSharedInbox,
   personNameFromLocal,
   rankEmails,
   type EmailCandidate,
@@ -144,6 +145,13 @@ describe('classifyEmail', () => {
     expect(personNameFromLocal('xkcd')).toBeNull(); // no vowel
     expect(personNameFromLocal('acme123')).toBeNull();
     expect(personNameFromLocal('rahul.sales')).toBeNull(); // department word in it
+  });
+});
+
+describe('isSharedInbox', () => {
+  it('tells a company’s mailboxes from a person’s, and doesn’t guess about the rest', () => {
+    for (const email of ['info@acme.in', 'careers@acme.in', 'hr.india@acme.in', 'mumbai@acme.in', 'acme@acme.in', 'support-team@acme.in']) expect(isSharedInbox(email), email).toBe(true);
+    for (const email of ['priya@acme.in', 'priya.patel@acme.in', 'ceo@acme.in', 'nk12@acme.in']) expect(isSharedInbox(email), email).toBe(false);
   });
 });
 

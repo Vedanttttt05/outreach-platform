@@ -9,7 +9,7 @@ import { companyTypeOf, typeRank, withTypeItems, type TypeFacts } from '../src/s
 import { rankByCompany, type RankedLead } from '../src/services/priority.js';
 import type { ProductSignals } from '../src/services/productSignals.js';
 import { rescored, type RescorableCompany } from '../src/services/rescore.js';
-import { scoreCompany, scoreTotals } from '../src/services/scorer.js';
+import { scoreCompany, scoreTotals, type ScoreItem } from '../src/services/scorer.js';
 
 const { agencySigns } = activeField().targeting!;
 const signs = (product: string[], agency: string[], namesCompany = true): ProductSignals => ({ product, agency, namesCompany });
@@ -89,7 +89,18 @@ describe('the points for it', () => {
       matchingOpening: [points.matchingOpening, 'Backend Intern'],
     });
     expect(items('PRODUCT', { source: 'YC' }, null)).toEqual({ funded: [points.funded, 'Y Combinator'] });
+    expect(items('PRODUCT', { source: 'OVERPASS', productCompany: true }, PRODUCT_SITE)).toEqual({ funded: [points.funded, expect.stringContaining('list')] });
     expect(items('UNCLEAR', {}, signs([PRODUCT_SIGNS.funding], []))).toEqual({ funded: [points.funded, 'its site names them'] });
+  });
+
+  it('follows your word: a product company’s points, or none of them', () => {
+    const product = [{ key: 'ownProduct' as const, rule: 'Sells its own product', points: SCORE_POINTS.ownProduct, detail: 'Nova' }];
+    const said = (typeByYou: 'PRODUCT' | 'AGENCY', before: ScoreItem[]) => withTypeItems(before, typeByYou, facts({ typeByYou }), null).map((item) => [item.key, item.points, item.detail]);
+    expect(said('PRODUCT', [])).toEqual([['ownProduct', SCORE_POINTS.ownProduct, 'you said so']]);
+    expect(said('PRODUCT', product)).toEqual([['ownProduct', SCORE_POINTS.ownProduct, 'Nova']]);
+    expect(said('AGENCY', product)).toEqual([['clientWork', points.clientWork, 'you said so']]);
+    // Taken back: nothing of it stays.
+    expect(withTypeItems(withTypeItems([], 'PRODUCT', facts({ typeByYou: 'PRODUCT' }), null), 'UNCLEAR', facts(), null)).toEqual([]);
   });
 
   it('replaces the items of an earlier score instead of adding to them', () => {

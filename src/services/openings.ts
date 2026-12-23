@@ -1,3 +1,4 @@
+import { Prisma } from '../generated/prisma/client.js';
 import { activeField } from './activeProfile.js';
 
 // Openings for you (Field.targeting.openings: backend, full-stack and intern roles, for software), wherever a
@@ -46,6 +47,14 @@ export function parseStoredOpenings(value: unknown): FoundOpening[] {
     (item): item is FoundOpening => typeof item === 'object' && item !== null && typeof item.title === 'string' && typeof item.source === 'string',
   );
 }
+
+/** Company.openings for these: null without any, so "has openings" is one check in the database. */
+export const openingsColumn = (openings: readonly FoundOpening[]) =>
+  openings.length > 0 ? (openings as unknown as Prisma.InputJsonValue) : Prisma.DbNull;
+
+/** Hiring now: a source said so, or it has an opening for you. */
+export const isHiringNow = (company: { hiring?: boolean | null; openings?: unknown }): boolean =>
+  company.hiring === true || parseStoredOpenings(company.openings).length > 0;
 
 /** The stored openings with this source's replaced by what it lists now. */
 export const withOpenings = (stored: unknown, source: OpeningSource, found: readonly FoundOpening[]): FoundOpening[] =>

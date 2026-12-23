@@ -1,11 +1,11 @@
 import type { CompanyType, Confidence, EmailSource, Prisma } from '../db/client.js';
 import { activeField } from './activeProfile.js';
-import { typeRank } from './companyType.js';
-import { isProductCompany } from './fitCheck.js';
+import { isProduct, typeRank } from './companyType.js';
 
 /** What ordering needs to know about a lead and its company. */
 export interface RankedLead {
   id: number;
+  email?: string;
   companyId: number | null;
   confidence: Confidence;
   emailSource: EmailSource;
@@ -16,18 +16,27 @@ export interface RankedLead {
     productCompany: boolean;
     productName: string | null;
     pickedAt?: Date | null;
+    // For who gets first emails (whoToEmail.ts).
+    domain?: string | null;
     companyType?: CompanyType | null;
+    openings?: unknown;
     emailAnywayAt?: Date | null;
   } | null;
 }
 
 export const RANKED_LEAD_SELECT = {
   id: true,
+  email: true,
   companyId: true,
   confidence: true,
   emailSource: true,
   mailboxCheck: true,
-  company: { select: { score: true, hiring: true, productCompany: true, productName: true, pickedAt: true, companyType: true, emailAnywayAt: true } },
+  company: {
+    select: {
+      score: true, hiring: true, productCompany: true, productName: true, pickedAt: true,
+      domain: true, companyType: true, openings: true, emailAnywayAt: true,
+    },
+  },
 } as const;
 
 const CONFIDENCE_RANK: Record<Confidence, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };
@@ -68,7 +77,7 @@ export function compareCompanies(a: RankedLead, b: RankedLead): number {
     compareTypes(a.company, b.company) ||
     (b.company?.score ?? 0) - (a.company?.score ?? 0) ||
     flag(b, (c) => c.hiring === true) - flag(a, (c) => c.hiring === true) ||
-    flag(b, isProductCompany) - flag(a, isProductCompany) ||
+    flag(b, isProduct) - flag(a, isProduct) ||
     compareContacts(a, b)
   );
 }

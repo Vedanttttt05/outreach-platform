@@ -24,7 +24,7 @@ import { verdictColumns, withFitVerdict, type FitChecker, type FitVerdict } from
 import { collectPeople, pickCompanyPage, type LinkedinPerson } from './linkedin.js';
 import type { MailboxCheck, MailboxChecker } from './mailboxCheck.js';
 import { findPersonContacts, fromLinkedin, mergePeople, parseStoredCompanyPeople, personFor, type Person } from './people.js';
-import { openingsInText, withOpenings } from './openings.js';
+import { openingsColumn, openingsInText, parseStoredOpenings, withOpenings } from './openings.js';
 import { detectProductSignals } from './productSignals.js';
 import { MAILBOX_NOT_GONE, untouchedLeads } from './rescore.js';
 import { scoreCompany, scoreTotals, withPickItem, withSizeItem, type ScoreResult } from './scorer.js';
@@ -301,7 +301,7 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
   const openings =
     pages.length > 0
       ? withOpenings(company.openings, 'site', openingsInText(careers.map((p) => p.text).join('\n')).map((title) => ({ title, url: careers[0]!.url, location: null, source: 'site' })))
-      : company.openings;
+      : parseStoredOpenings(company.openings);
   const columns = verdictColumns(fitCheck, signals);
   const typed = { ...company, ...columns, domain, openings };
   const companyType = companyTypeOf(typed, { signals, kind: fitCheck?.kind ?? null });
@@ -367,7 +367,7 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
       productSignals: signals ? (signals as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
       ...columns,
       companyType,
-      ...(pages.length > 0 && activeField().targeting ? { openings: openings as unknown as Prisma.InputJsonValue } : {}),
+      ...(pages.length > 0 && activeField().targeting ? { openings: openingsColumn(openings) } : {}),
       ...(fitCheck ? { fitCheck: fitCheck as unknown as Prisma.InputJsonValue } : {}),
       linkedinUrl,
       // Where to apply: a source's jobs page, else the careers page found on the site.

@@ -4,7 +4,7 @@ import { SCORE_POINTS } from '../config/keywords.js';
 import { Prisma, prisma, type Company, type Confidence, type Lead, type LeadStatus } from '../db/client.js';
 import { findCityByName } from '../services/cities.js';
 import { isFreeEmail } from '../services/emailExtractor.js';
-import { isProductCompany } from '../services/fitCheck.js';
+import { isProduct } from '../services/companyType.js';
 import { AWAITING_REPLY } from '../services/inbox.js';
 import { parseStoredPeople } from '../services/linkedin.js';
 import { MailboxChecker } from '../services/mailboxCheck.js';
@@ -98,7 +98,7 @@ async function companiesToCheck({ city, limit, force, companyId }: ContactsOptio
     });
   }
   const companies = await prisma.company.findMany({ where, orderBy: [{ score: 'desc' }, { id: 'asc' }] });
-  const productsFirst = companies.sort((a, b) => Number(isProductCompany(b)) - Number(isProductCompany(a)));
+  const productsFirst = companies.sort((a, b) => Number(isProduct(b)) - Number(isProduct(a)));
   return limit ? productsFirst.slice(0, limit) : productsFirst;
 }
 

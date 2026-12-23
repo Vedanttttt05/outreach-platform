@@ -19,5 +19,5 @@
     "outDir": "dist",
     "rootDir": "."
   },
-  "include": ["src", "tests", "prisma.config.ts", "vitest.config.ts"]
+  "include": ["src", "tests", "prisma.config.ts", "vitest.config.ts", "vitest.db.config.ts"]
 }

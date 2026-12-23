@@ -3,10 +3,12 @@ import { prisma, type LeadStatus, type Prisma } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, resumeAttachment, sendingSetupIssues, templateFor } from './composer.js';
 import { isDepartmentMailbox, isFreeEmail } from './emailExtractor.js';
-import { PRODUCT_COMPANY_WHERE } from './fitCheck.js';
+import { productWhere } from './companyType.js';
 import { companiesInTouch, COMPANY_IN_TOUCH, firstEmailsConfirmedOnly, holdFor, sendableWhere, type Hold } from './outreach.js';
 import { MAILBOX_NOT_GONE } from './rescore.js';
+import { activeField } from './activeProfile.js';
 import { compareContacts, rankByCompany, RANKED_LEAD_SELECT, type CompanyGroup, type RankedLead } from './priority.js';
+import { rightTypeLeadWhere, whoToEmail, type WhoToEmail } from './whoToEmail.js';
 
 /** Statuses a person can move a lead between before it's contacted. */
 const REVIEWABLE: readonly LeadStatus[] = ['NEW', 'READY', 'REJECTED'];
@@ -22,8 +24,8 @@ export interface LeadFilters {
   q?: string;
   /** Only leads whose opening line was written this way. */
   lineSource?: 'OLLAMA' | 'FALLBACK' | 'MANUAL' | 'NONE';
-  /** Only product companies, companies hiring now, or the ones you added yourself. */
-  kind?: 'all' | 'product' | 'hiring' | 'picked';
+  /** Only product companies, companies hiring now, or the ones you added yourself; where the field has types, also the unclear ones or agencies. */
+  kind?: 'all' | 'product' | 'unclear' | 'agency' | 'hiring' | 'picked';
   /** Only companies that get their email once approved ("now"), or the ones held back ("held"). */
   send?: 'any' | 'now' | 'held';
 }
@@ -33,14 +35,25 @@ export interface ReviewGroup extends CompanyGroup<RankedLead> {
   hold: Hold | null;
 }
 
+/** A contact who isn't just a shared inbox, unless those are fine: SHARED_INBOXES, or at a company you added yourself. */
+const directContact = (): Prisma.LeadWhereInput =>
+  env.SHARED_INBOXES ? {} : { OR: [{ confidence: { not: 'LOW' } }, { company: { pickedAt: { not: null } } }] };
+
+/** Where the field has types: the shared inbox of a product company that has nobody better. At a startup, the founders read it. */
+const productInbox = (): Prisma.LeadWhereInput | null =>
+  activeField().targeting && {
+    company: { companyType: 'PRODUCT', leads: { none: { confidence: { not: 'LOW' }, status: { notIn: ['REJECTED', 'BOUNCED'] }, ...MAILBOX_NOT_GONE } } },
+  };
+
 /**
  * Contacts worth an email: not a mailbox its mail server says doesn't exist, and (unless SHARED_INBOXES)
  * not a shared inbox like info@ or support@, which nobody who hires reads. At a company you added yourself
- * you see every contact, shared inboxes too, and decide.
+ * you see every contact, shared inboxes too, and decide; the same goes for a product company with nothing else.
  */
-const reachableContact = (): Prisma.LeadWhereInput => ({
-  AND: [MAILBOX_NOT_GONE, env.SHARED_INBOXES ? {} : { OR: [{ confidence: { not: 'LOW' } }, { company: { pickedAt: { not: null } } }] }],
-});
+const reachableContact = (): Prisma.LeadWhereInput => {
+  const inbox = productInbox();
+  return { AND: [MAILBOX_NOT_GONE, inbox ? { OR: [directContact(), inbox] } : directContact()] };
+};
 
 /** Nothing to decide at these companies: you're in touch, or someone there who can be emailed is approved. */
 const SETTLED: Prisma.CompanyWhereInput = { OR: [COMPANY_IN_TOUCH, { leads: { some: { status: 'READY', mailboxCheck: 'valid' } } }] };
@@ -60,7 +73,9 @@ export function leadWhere(filters: LeadFilters): Prisma.LeadWhereInput {
   if (filters.view === 'rejected') and.push({ status: 'REJECTED', reviewedAt: { not: null } });
   if (filters.city) and.push({ company: { cityId: filters.city } });
   if (filters.minScore !== undefined) and.push({ company: { score: { gte: filters.minScore } } });
-  if (filters.kind === 'product') and.push({ company: PRODUCT_COMPANY_WHERE });
+  if (filters.kind === 'product') and.push({ company: productWhere() });
+  if (filters.kind === 'unclear') and.push({ company: { OR: [{ companyType: 'UNCLEAR' }, { companyType: null }] } });
+  if (filters.kind === 'agency') and.push({ company: { companyType: 'AGENCY' } });
   if (filters.kind === 'hiring') and.push({ company: { hiring: true } });
   if (filters.kind === 'picked') and.push({ company: { pickedAt: { not: null } } });
   if (filters.lineSource === 'NONE') and.push({ personalizedLine: null });
@@ -102,6 +117,10 @@ export const LEAD_COMPANY_SELECT = {
   fitCheck: true,
   jobsUrl: true,
   hiring: true,
+  companyType: true,
+  typeByYou: true,
+  emailAnywayAt: true,
+  openings: true,
   appliedAt: true,
   pickedAt: true,
   pitch: true,
@@ -110,17 +129,26 @@ export const LEAD_COMPANY_SELECT = {
 } satisfies Prisma.CompanySelect;
 
 /**
- * Companies with their contacts, the ones that can be emailed now first. Within a company, a contact who can be
- * emailed comes before a better one who can't. `holds` has the reason for every contact.
+ * Companies with their contacts, the ones that can be emailed now first, then the ones that could be if you
+ * said so ("Who to email" leaves them out). Within a company, a contact who can be emailed comes before a
+ * better one who can't. `holds` has the reason for every contact.
  */
-export function groupBySendability(leads: readonly RankedLead[], inTouch: ReadonlySet<number>, confirmedOnly: boolean): { groups: ReviewGroup[]; holds: Map<number, Hold | null> } {
-  const holds = new Map(leads.map((lead) => [lead.id, holdFor(lead, { inTouch: lead.companyId !== null && inTouch.has(lead.companyId), confirmedOnly })]));
+export function groupBySendability(
+  leads: readonly RankedLead[],
+  inTouch: ReadonlySet<number>,
+  confirmedOnly: boolean,
+  who: WhoToEmail = 'everyone',
+): { groups: ReviewGroup[]; holds: Map<number, Hold | null> } {
+  const hold = (lead: RankedLead, to: WhoToEmail) => holdFor(lead, { inTouch: lead.companyId !== null && inTouch.has(lead.companyId), confirmedOnly, who: to });
+  const holds = new Map(leads.map((lead) => [lead.id, hold(lead, who)]));
   const groups = rankByCompany(leads).map((group) => {
     const contacts = [group.best, ...group.others];
     const [best, ...others] = contacts.sort((a, b) => Number(holds.get(a.id) !== null) - Number(holds.get(b.id) !== null) || compareContacts(a, b));
     return { best: best!, others, hold: holds.get(best!.id) ?? null };
   });
-  return { groups: [...groups.filter((g) => g.hold === null), ...groups.filter((g) => g.hold !== null)], holds };
+  const upToYou = (group: ReviewGroup) => group.hold !== null && hold(group.best, 'everyone') === null;
+  const place = (group: ReviewGroup) => (group.hold === null ? 0 : upToYou(group) ? 1 : 2);
+  return { groups: [0, 1, 2].flatMap((n) => groups.filter((group) => place(group) === n)), holds };
 }
 
 /**
@@ -129,8 +157,8 @@ export function groupBySendability(leads: readonly RankedLead[], inTouch: Readon
  */
 export async function reviewGroups(filters: LeadFilters): Promise<{ groups: ReviewGroup[]; holds: Map<number, Hold | null> }> {
   const leads = await prisma.lead.findMany({ where: leadWhere(filters), select: RANKED_LEAD_SELECT });
-  const [inTouch, confirmedOnly] = await Promise.all([companiesInTouch(leads.map((lead) => lead.companyId)), firstEmailsConfirmedOnly()]);
-  const { groups, holds } = groupBySendability(leads, inTouch, confirmedOnly);
+  const [inTouch, confirmedOnly, who] = await Promise.all([companiesInTouch(leads.map((lead) => lead.companyId)), firstEmailsConfirmedOnly(), whoToEmail()]);
+  const { groups, holds } = groupBySendability(leads, inTouch, confirmedOnly, who);
   const wanted = filters.send === 'now' ? groups.filter((g) => g.hold === null) : filters.send === 'held' ? groups.filter((g) => g.hold !== null) : groups;
   return { groups: wanted, holds };
 }
@@ -189,11 +217,15 @@ export async function approveLeads(ids: readonly number[]): Promise<number> {
 /**
  * Approves every queued contact with an opening line at companies scoring at least `minScore`. Only a
  * company's best contact is emailed; the others wait, and are used only if that one bounces. With `sendableOnly`,
- * contacts who wouldn't get an email yet stay in Review.
+ * contacts who wouldn't get an email yet stay in Review. Shared inboxes, and companies that "Who to email"
+ * leaves out, always stay: they're for you to look at one by one.
  */
 export async function approveAll(minScore: number, city?: number, sendableOnly = false): Promise<number> {
-  const sendable = sendableOnly ? [sendableWhere(await firstEmailsConfirmedOnly())] : [];
-  const where: Prisma.LeadWhereInput = { AND: [leadWhere({ view: 'review', city, minScore }), HAS_LINE, ...sendable] };
+  const who = await whoToEmail();
+  const sendable = sendableOnly ? [sendableWhere(await firstEmailsConfirmedOnly(), who)] : [];
+  const where: Prisma.LeadWhereInput = {
+    AND: [leadWhere({ view: 'review', city, minScore }), HAS_LINE, directContact(), rightTypeLeadWhere(who), ...sendable],
+  };
   const { count } = await prisma.lead.updateMany({ where, data: { status: 'READY', reviewedAt: new Date() } });
   return count;
 }
@@ -223,8 +255,8 @@ export const inAutoApproveArea = (city: string | null, locality: string | null, 
  * AUTO_APPROVE_MIN_SCORE: queued leads with a HIGH-confidence contact and an opening line, at companies
  * scoring at least that, become READY without a review. Contacts that don't look like a person's own
  * mailbox (autoApproveProblem), or whose mail server didn't confirm the mailbox (unless SEND_UNCONFIRMED),
- * stay in Review, as do companies you added yourself (you'll want to read what they get). Returns how many
- * (0 when disabled).
+ * stay in Review, as do companies you added yourself (you'll want to read what they get) and those that "Who to
+ * email" leaves out. Returns how many (0 when disabled).
  */
 export async function autoApprove(): Promise<number> {
   if (env.AUTO_APPROVE_MIN_SCORE === undefined) return 0;
@@ -235,6 +267,7 @@ export async function autoApprove(): Promise<number> {
         { confidence: 'HIGH' },
         HAS_LINE,
         { company: { pickedAt: null } },
+        rightTypeLeadWhere(await whoToEmail()),
         // Unconfirmed mailboxes get no first email (SEND_UNCONFIRMED), so they wait in Review.
         env.SEND_UNCONFIRMED ? {} : { mailboxCheck: 'valid' },
       ],
@@ -301,7 +334,7 @@ const countCompanies = async (where: Prisma.LeadWhereInput): Promise<number> =>
   (await prisma.lead.groupBy({ by: ['companyId'], where, _count: true })).reduce((sum, group) => sum + (group.companyId === null ? group._count : 1), 0);
 
 export async function reviewCounts(city?: number) {
-  const sendable = sendableWhere(await firstEmailsConfirmedOnly());
+  const sendable = sendableWhere(await firstEmailsConfirmedOnly(), await whoToEmail());
   const count = (where: Prisma.LeadWhereInput) => prisma.lead.count({ where });
   const [toReview, sharedOnly, products, contacts, withoutLine, ruleBased, ready, rejected, canSend, readyCompanies, readySendable] = await Promise.all([
     companiesToReview(city),

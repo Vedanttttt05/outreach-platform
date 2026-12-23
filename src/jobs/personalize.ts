@@ -4,6 +4,7 @@ import { prisma, type Prisma } from '../db/client.js';
 import { findCityByName } from '../services/cities.js';
 import { OLLAMA_OUTAGE_WAIT_MS, ollamaStatus, waitForOllama, type OllamaStatus } from '../services/ollama.js';
 import { writeOpeningLine, type OpeningLine } from '../services/personalizer.js';
+import { typesFirst } from '../services/priority.js';
 import { autoApprove } from '../services/review.js';
 import { loadProfile } from '../services/profile.js';
 import { errorMessage, UserError } from '../utils/errors.js';
@@ -68,7 +69,7 @@ async function companiesToPersonalize(options: PersonalizeOptions) {
   } else {
     where.OR = [{ city: { active: true } }, { cityId: null }];
   }
-  return prisma.company.findMany({ where, orderBy: [{ score: 'desc' }, { id: 'asc' }], take: options.limit });
+  return prisma.company.findMany({ where, orderBy: [...typesFirst(), { score: 'desc' }, { id: 'asc' }], take: options.limit });
 }
 
 /**

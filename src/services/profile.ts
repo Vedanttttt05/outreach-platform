@@ -96,7 +96,7 @@ export async function switchField(next: Profile): Promise<void> {
     }),
     prisma.company.updateMany({
       where: { enrichedAt: { not: null } },
-      data: { enrichedAt: null, score: 0, fitScore: 0, scoreBreakdown: Prisma.DbNull, productName: null, matchedKeywords: [] },
+      data: { enrichedAt: null, score: 0, fitScore: 0, scoreBreakdown: Prisma.DbNull, productName: null, companyType: null, openings: Prisma.DbNull, matchedKeywords: [] },
     }),
   ]);
   setActiveProfile(next);

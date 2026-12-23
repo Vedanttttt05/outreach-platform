@@ -216,6 +216,12 @@ function isCompanyMailbox(email: string): boolean {
   return local.length >= 4 && !isFreeEmail(email) && plain(domainLabel(domainOf(email))).startsWith(local);
 }
 
+/** A mailbox that isn't one person's, going by its name: info@, careers@, mumbai@, acme@acme.in. */
+export function isSharedInbox(email: string): boolean {
+  const tokens = email.slice(0, email.indexOf('@')).split(/[._+\-\d]+/).filter(Boolean);
+  return classifyEmail({ email, source: 'SCRAPED_SITE' }).kind === 'hiring' || isDepartmentMailbox(tokens) || isCompanyMailbox(email);
+}
+
 const CONFIDENCE_RANK: Record<Confidence, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };
 const KIND_RANK: Record<EmailKind, number> = { person: 0, leader: 1, hiring: 2, generic: 3, guess: 4 };
 const SOURCE_RANK: Record<EmailSource, number> = {
