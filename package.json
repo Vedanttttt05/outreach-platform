@@ -23,6 +23,7 @@
     "discover": "tsx src/jobs/discover.ts",
     "enrich": "tsx src/jobs/enrich.ts",
     "fitcheck": "tsx src/jobs/fitcheck.ts",
+    "contacts": "tsx src/jobs/contacts.ts",
     "personalize": "tsx src/jobs/personalize.ts",
     "review": "tsx src/cli/review.ts",
     "send": "tsx src/jobs/send.ts",

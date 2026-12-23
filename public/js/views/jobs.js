@@ -45,8 +45,9 @@ const LANE_LABEL = {
   send: 'mail',
   inbox: 'mail',
   recalculate: 'web + AI',
+  contacts: 'web',
 };
-const JOB_ICONS = { discover: 'globe', enrich: 'target', fitcheck: 'sparkles', personalize: 'pencil', recalculate: 'refresh', send: 'send', inbox: 'inbox' };
+const JOB_ICONS = { discover: 'globe', enrich: 'target', fitcheck: 'sparkles', personalize: 'pencil', recalculate: 'refresh', send: 'send', inbox: 'inbox', contacts: 'search' };
 
 const jobIcon = (job) => html`<span class="job-icon">${icon(JOB_ICONS[job.type] ?? 'activity')}</span>`;
 const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });

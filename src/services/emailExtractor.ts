@@ -185,14 +185,14 @@ export function classifyEmail(candidate: EmailCandidate, companyName = ''): Clas
   // to an address on a web page doesn't make a department or branch mailbox personal.
   const named = Boolean(candidate.name?.trim());
   if (named && OWNER_SOURCES.has(candidate.source)) return result('HIGH', 'person', null, null);
-  if (isDepartmentMailbox(tokens)) return result('LOW', 'generic', null, null);
+  if (isDepartmentMailbox(tokens) || isCompanyMailbox(candidate.email)) return result('LOW', 'generic', null, null);
   if (named) return result('HIGH', 'person', null, null);
   const name = personNameFromLocal(local, companyName);
   return name ? result('HIGH', 'person', name, null) : result('LOW', 'generic', null, null);
 }
 
 /** Sources whose name is the mailbox owner's, not text found near the address. */
-const OWNER_SOURCES: ReadonlySet<EmailSource> = new Set(['GITHUB_PROFILE', 'HUNTER', 'CSV']);
+export const OWNER_SOURCES: ReadonlySet<EmailSource> = new Set(['GITHUB_PROFILE', 'HUNTER', 'CSV', 'NAME_PATTERN']);
 
 /** Mailbox words long enough to spot inside a run-together local part ("uksales", "businessusa"). */
 const LONG_GENERIC_WORDS = GENERIC_MAILBOXES.filter((word) => word.length >= 5);
@@ -209,6 +209,13 @@ export function isDepartmentMailbox(tokens: readonly string[]): boolean {
   return tokens.some((token) => LONG_GENERIC_WORDS.some((word) => token.length > word.length && token.includes(word)));
 }
 
+/** "kosh@koshex.com", "acme@acme.in": the company's own name as a mailbox, not somebody's first name. */
+function isCompanyMailbox(email: string): boolean {
+  const plain = (text: string) => text.replace(/[._-]/g, '');
+  const local = plain(email.slice(0, email.indexOf('@')));
+  return local.length >= 4 && !isFreeEmail(email) && plain(domainLabel(domainOf(email))).startsWith(local);
+}
+
 const CONFIDENCE_RANK: Record<Confidence, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };
 const KIND_RANK: Record<EmailKind, number> = { person: 0, leader: 1, hiring: 2, generic: 3, guess: 4 };
 const SOURCE_RANK: Record<EmailSource, number> = {
@@ -217,7 +224,8 @@ const SOURCE_RANK: Record<EmailSource, number> = {
   GITHUB_PROFILE: 2,
   HUNTER: 3,
   CSV: 4,
-  PATTERN_GUESS: 5,
+  NAME_PATTERN: 5,
+  PATTERN_GUESS: 6,
 };
 
 /** Best contacts first: confidence, then kind, then the company's own domain, then source. */

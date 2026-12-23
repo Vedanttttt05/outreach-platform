@@ -5,21 +5,25 @@ import { hasMailServer, mailDeliverability } from '../utils/dns.js';
 import { createLogger } from '../utils/logger.js';
 import { isOnline, waitForConnection } from '../utils/network.js';
 import { cleanPhones, normalizeWebsite } from '../utils/normalize.js';
+import { ycFounders } from '../sources/yc.js';
 import { githubLanguages, githubMemberContacts, hunterContacts } from './contactSources.js';
 import { CrawlError, crawlSite, type CrawledPage } from './crawler.js';
 import {
   classifyEmail,
   filterEmailCandidates,
   isFreeEmail,
+  OWNER_SOURCES,
   rankEmails,
   type ClassifiedEmail,
   type EmailCandidate,
   type PageKind,
 } from './emailExtractor.js';
 import { verdictColumns, withFitVerdict, type FitChecker, type FitVerdict } from './fitCheck.js';
-import { collectPeople, pickCompanyPage } from './linkedin.js';
+import { collectPeople, pickCompanyPage, type LinkedinPerson } from './linkedin.js';
+import type { MailboxCheck, MailboxChecker } from './mailboxCheck.js';
+import { findPersonContacts, fromLinkedin, mergePeople, parseStoredCompanyPeople, personFor, type Person } from './people.js';
 import { detectProductSignals } from './productSignals.js';
-import { untouchedLeads } from './rescore.js';
+import { MAILBOX_NOT_GONE, untouchedLeads } from './rescore.js';
 import { scoreCompany, scoreTotals, withSizeItem, type ScoreResult } from './scorer.js';
 import { resolveWebsite } from './websiteResolver.js';
 
@@ -27,8 +31,15 @@ const log = createLogger('enrich');
 
 export const MAX_LEADS_PER_COMPANY = 2;
 const HOMEPAGE_TEXT_LIMIT = 2_000;
-/** Guessed only when nothing was found and the domain has a mail server. */
-const GUESSED_MAILBOXES = ['hr', 'careers', 'info'];
+/**
+ * Tried when nothing was found, and kept only if the company's mail server confirms the mailbox exists: an
+ * unconfirmed guess is the address most likely to bounce. A shared inbox ("info") is never guessed.
+ */
+const GUESSED_MAILBOXES = ['careers', 'hr', 'jobs'];
+/** Pages whose team cards are read for people (a homepage's cards are often clients' testimonials). */
+const PEOPLE_PAGES: readonly PageKind[] = ['about', 'team'];
+/** A longer name read off a run-together mailbox ("Nidhisingh") isn't how anyone is greeted. */
+const MAX_UNSPLIT_NAME = 10;
 /** Pages whose text is scored (contact/team pages add noise like addresses and names). */
 const SCORED_PAGES: readonly PageKind[] = ['home', 'services', 'technologies', 'about', 'careers'];
 
@@ -52,6 +63,11 @@ export interface EnrichCompanyOptions {
   signal?: AbortSignal;
   /** False skips Hunter (reading sites again shouldn't spend its tiny quota on domains it already searched). */
   useHunter?: boolean;
+  /**
+   * With one, the addresses of the people the company names are looked for, and contacts whose mailbox
+   * doesn't exist are dropped.
+   */
+  checker?: MailboxChecker | null;
 }
 
 function classifyAll(candidates: readonly EmailCandidate[], domain: string | null, companyName: string): ClassifiedEmail[] {
@@ -82,6 +98,27 @@ async function deliverableOnly(emails: readonly ClassifiedEmail[], companyName: 
     else log.debug({ company: companyName, email: email.email }, 'Dropped: its domain cannot receive mail');
   }
   return kept;
+}
+
+/**
+ * The contacts with what the company's own pages say about them: an address that belongs to a person it
+ * names gets that person's name and role ("nidhisingh@" is Nidhi Singh, Co-founder). A name that was only
+ * read off a long run-together mailbox is dropped, so the email opens "Hi there," rather than "Hi Nidhisingh,".
+ */
+export function namedPeople(emails: readonly ClassifiedEmail[], people: readonly Person[]): ClassifiedEmail[] {
+  return emails.map((email) => {
+    const local = email.email.slice(0, email.email.indexOf('@'));
+    const person = email.kind === 'person' || email.kind === 'generic' ? personFor(local, people) : null;
+    if (person) return { ...email, confidence: 'HIGH', kind: 'person', name: person.name, role: email.role ?? person.role };
+    const unsplit = email.name && !email.name.includes(' ') && email.name.length > MAX_UNSPLIT_NAME;
+    return email.kind === 'person' && unsplit && !OWNER_SOURCES.has(email.source) ? { ...email, name: null } : email;
+  });
+}
+
+/** Everyone the company names: its structured data, its team cards, the profiles it links, and earlier reads. */
+function peopleOf(company: Company, pages: readonly CrawledPage[], linkedinPeople: readonly LinkedinPerson[]): Person[] {
+  const onPages = pages.flatMap((page) => page.people.filter((p) => p.source === 'data' || PEOPLE_PAGES.includes(page.kind)));
+  return mergePeople(onPages, fromLinkedin(linkedinPeople), parseStoredCompanyPeople(company.people));
 }
 
 function scorePages(pages: readonly CrawledPage[], emailConfidences: readonly Confidence[], productCompany: boolean): ScoreResult {
@@ -183,26 +220,58 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
     ...company.discoveredEmails.map((email) => ({ email, source: 'LISTING' as const })),
   ];
   if (company.githubOrg) candidates.push(...(await githubMemberContacts(company.githubOrg)));
-  let emails = await deliverableOnly(classifyAll(candidates, domain, company.name), company.name);
-  let result = scorePages(pages, confidences(emails), company.productCompany);
 
-  // Hunter's free tier is tiny: spend it only on companies still lacking a named contact that would
-  // score HUNTER_MIN_SCORE+ with one (a named contact is itself worth points, so compare like that).
-  const hasNamedContact = emails.some((e) => e.confidence === 'HIGH');
-  if (options.useHunter !== false && domain && !hasNamedContact && scorePages(pages, ['HIGH'], company.productCompany).score >= HUNTER_MIN_SCORE) {
-    const hunter = await hunterContacts(domain);
-    if (hunter.length > 0) {
-      emails = await deliverableOnly(classifyAll([...candidates, ...hunter], domain, company.name), company.name);
-      result = scorePages(pages, confidences(emails), company.productCompany);
+  // LinkedIn: the company page and people linked from the site (kept from earlier runs if none now).
+  const linkedinLinks = pages.flatMap((p) => p.linkedin);
+  const linkedinUrl = pickCompanyPage(linkedinLinks, company.name, domain) ?? company.linkedinUrl;
+  const linkedinPeople = collectPeople(linkedinLinks, company.name, domain);
+  let people = peopleOf(company, pages, linkedinPeople);
+
+  const usable = async (found: readonly EmailCandidate[]) => namedPeople(await deliverableOnly(classifyAll(found, domain, company.name), company.name), people);
+  const score = () => scorePages(pages, confidences(emails), company.productCompany);
+  const { checker } = options;
+  let emails = await usable(candidates);
+  /** What the mail server said about each address asked about. */
+  const checks = new Map<string, MailboxCheck>();
+  const hasNamedContact = () => emails.some((e) => e.confidence === 'HIGH');
+  const scoreWithNamedContact = scorePages(pages, ['HIGH'], company.productCompany).score;
+
+  // Most sites publish only a shared inbox but name their founders: find the address of the people the
+  // company names (a YC startup's founders are on its YC page), confirmed by its mail server.
+  if (checker && domain && !isFreeEmail(`x@${domain}`) && !hasNamedContact() && scoreWithNamedContact >= env.MIN_SCORE) {
+    if (company.productCompany) people = mergePeople(await ycFounders(domain), people);
+    for (const { email, person, check } of await findPersonContacts(people, domain, emails.map(({ email, name }) => ({ email, name: name ?? null })), checker)) {
+      checks.set(email, check);
+      emails.push({ email, source: 'NAME_PATTERN', confidence: 'HIGH', kind: 'person', name: person.name, role: person.role });
     }
   }
 
-  // Last resort: common mailboxes, only on a domain that actually receives mail.
-  if (emails.length === 0 && domain && (await hasMailServer(domain))) {
-    const guesses = GUESSED_MAILBOXES.map((box) => ({ email: `${box}@${domain}`, source: 'PATTERN_GUESS' as const }));
-    emails = classifyAll(guesses, domain, company.name);
-    result = scorePages(pages, confidences(emails), company.productCompany);
+  // Hunter's free tier is tiny: spend it only on companies still lacking a named contact that would
+  // score HUNTER_MIN_SCORE+ with one (a named contact is itself worth points, so compare like that).
+  if (options.useHunter !== false && domain && !hasNamedContact() && scoreWithNamedContact >= HUNTER_MIN_SCORE) {
+    const known = new Set(emails.map((e) => e.email));
+    emails.push(...(await usable(await hunterContacts(domain))).filter((e) => !known.has(e.email)));
   }
+
+  // Last resort: the usual hiring mailboxes, kept only when the mail server confirms they exist.
+  if (emails.length === 0 && checker && domain && (await hasMailServer(domain))) {
+    const guesses = classifyAll(GUESSED_MAILBOXES.map((box) => ({ email: `${box}@${domain}`, source: 'PATTERN_GUESS' as const })), domain, company.name);
+    const answers = await checker.checkMany(guesses.map((g) => g.email));
+    const confirmed = guesses.find((g) => answers.get(g.email)?.status === 'valid');
+    if (confirmed) {
+      checks.set(confirmed.email, answers.get(confirmed.email)!);
+      emails = [{ ...confirmed, confidence: 'MEDIUM', kind: 'hiring' }];
+    }
+  }
+
+  // Before a company is queued, its best contacts are checked with its mail server: an address that
+  // doesn't exist would bounce, and bounces are what gets a sending account flagged.
+  if (checker && (score().score >= env.MIN_SCORE - 2 || company.productCompany)) {
+    const unasked = rankEmails(emails, domain).slice(0, MAX_LEADS_PER_COMPANY + 2).map((e) => e.email).filter((email) => !checks.has(email));
+    for (const [email, check] of await checker.checkMany(unasked)) checks.set(email, check);
+    emails = emails.filter((e) => checks.get(e.email)?.status !== 'invalid');
+  }
+  const result = score();
 
   const home = pages.find((p) => p.kind === 'home');
   const homepageText = home ? home.text.slice(0, HOMEPAGE_TEXT_LIMIT) : company.homepageText;
@@ -221,14 +290,9 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
       )
     : null;
   const breakdown = withSizeItem(withFitVerdict(result.breakdown, fitCheck, signals), domain);
-  const { score, fitScore } = scoreTotals(breakdown);
+  const totals = scoreTotals(breakdown);
 
-  // LinkedIn: the company page and people linked from the site (kept from earlier runs if none now).
-  const linkedinLinks = pages.flatMap((p) => p.linkedin);
-  const linkedinUrl = pickCompanyPage(linkedinLinks, company.name, domain) ?? company.linkedinUrl;
-  const linkedinPeople = collectPeople(linkedinLinks, company.name, domain);
-
-  const qualified = score >= env.MIN_SCORE;
+  const qualified = totals.score >= env.MIN_SCORE;
   const languages = company.githubOrg ? await githubLanguages(company.githubOrg) : [];
 
   const leadsCreated = await prisma.$transaction(async (tx) => {
@@ -242,14 +306,15 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
         emailLogs: { none: {} },
       },
     });
-    const existing = await tx.lead.findMany({ where: { companyId: company.id }, select: { email: true } });
+    const existing = await tx.lead.count({ where: { companyId: company.id, ...MAILBOX_NOT_GONE } });
     const taken = new Set(
       (await tx.lead.findMany({ where: { email: { in: emails.map((e) => e.email) } }, select: { email: true } })).map((l) => l.email),
     );
     const chosen = rankEmails(emails, domain)
       .filter((e) => !taken.has(e.email))
-      .slice(0, Math.max(0, MAX_LEADS_PER_COMPANY - existing.length));
+      .slice(0, Math.max(0, MAX_LEADS_PER_COMPANY - existing));
 
+    const now = new Date();
     await tx.lead.createMany({
       data: chosen.map((e) => ({
         companyId: company.id,
@@ -258,6 +323,8 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
         role: e.role,
         emailSource: e.source,
         confidence: e.confidence,
+        mailboxCheck: checks.get(e.email)?.status ?? null,
+        mailboxCheckedAt: checks.has(e.email) ? now : null,
         status: qualified ? ('NEW' as const) : ('REJECTED' as const),
       })),
       skipDuplicates: true,
@@ -275,8 +342,7 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
       mentionsInternship: result.mentionsInternship,
       techStack: [...new Set([...company.techStack, ...languages, ...result.techStack])],
       matchedKeywords: result.matchedKeywords,
-      score,
-      fitScore,
+      ...totals,
       scoreBreakdown: breakdown as unknown as Prisma.InputJsonValue,
       productSignals: signals ? (signals as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
       ...verdictColumns(fitCheck, signals),
@@ -285,8 +351,10 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
       // Where to apply: a source's jobs page, else the careers page found on the site.
       jobsUrl: company.jobsUrl ?? pages.find((p) => p.kind === 'careers')?.url ?? null,
       ...(linkedinPeople.length > 0 ? { linkedinPeople: linkedinPeople as unknown as Prisma.InputJsonValue } : {}),
+      ...(people.length > 0 ? { people: people as unknown as Prisma.InputJsonValue } : {}),
+      ...(checker ? { contactsCheckedAt: now } : {}),
       enrichError: error,
-      enrichedAt: new Date(),
+      enrichedAt: now,
     };
     await tx.company.update({ where: { id: company.id }, data });
     return chosen.map((e) => ({ email: e.email, confidence: e.confidence }));
@@ -295,7 +363,7 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
   return {
     companyId: company.id,
     name: company.name,
-    score,
+    score: totals.score,
     qualified,
     website,
     pagesCrawled: pages.length,

@@ -154,7 +154,7 @@ export interface AutopilotOptions {
  * The daily routine without clicking, while the UI runs (`npm run autostart -- on` starts it with Windows).
  * Every sending day, a few minutes after SEND_HOURS open, it sends due follow-ups and approved emails
  * (DAILY_LIMIT, the warm-up and the bounce guard apply as always); every two hours it checks the inbox;
- * once a day it brings AI checks and opening lines up to date; once a week it looks for new companies,
+ * once a day it brings AI checks, contacts and opening lines up to date; once a week it looks for new companies,
  * which are then scored, checked and given opening lines. Each step is an ordinary job on the Jobs page.
  *
  * It reads the database only when a step is due, so a hosted database (Neon) can sleep in between.
@@ -289,7 +289,9 @@ export class Autopilot {
         this.ollamaCheckedAt = now;
       } else {
         this.state.lastUpkeepAt = at;
-        started.push(start({ type: 'fitcheck' }), start({ type: 'personalize', redoFallback: true }));
+        // Contacts last: it checks mailboxes and finds the people companies name, then queues opening
+        // lines for whoever it found.
+        started.push(start({ type: 'fitcheck' }), start({ type: 'personalize', redoFallback: true }), start({ type: 'contacts' }));
       }
     }
 

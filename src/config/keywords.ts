@@ -560,7 +560,9 @@ export const GENERIC_MAILBOXES: readonly string[] = [
   'nodalofficer', 'onboard', 'onboarding', 'ping', 'posh', 'promotion', 'promotions', 'relations', 'resellers',
   'response', 'saas', 'secure', 'tag', 'tenders', 'tendors', 'tester', 'topup', 'trust', 'verification',
   'everification', 'sale', 'coffee', 'accommodation', 'accommodations', 'administration', 'administrations',
-  'administrator', 'eval', 'future', 'again', 'alive',
+  'administrator', 'eval', 'future', 'again', 'alive', 'comms', 'gov', 'govt', 'government', 'odr', 'bewithus',
+  'withus', 'workwithus', 'pr', 'ir', 'cs', 'cx', 'ombudsman', 'nodal', 'escalation', 'escalations', 'complaints',
+  'complaint', 'disputes', 'dispute', 'whistleblower', 'secretarial', 'cscare',
   // Places: a branch's mailbox, not a person ("mumbai@", "usa@")
   'mumbai', 'delhi', 'bangalore', 'banglore', 'bengaluru', 'kolkata', 'hyderabad', 'pune', 'chennai', 'noida',
   'gurgaon', 'gurugram', 'mysuru', 'mysore', 'ranchi', 'ahmedabad', 'jaipur', 'indore', 'kochi', 'australia', 'canada',

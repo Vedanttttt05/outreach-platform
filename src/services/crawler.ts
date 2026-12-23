@@ -6,6 +6,7 @@ import { createLogger } from '../utils/logger.js';
 import { RateLimiter } from '../utils/rateLimiter.js';
 import { decodeCloudflareEmail, extractEmailsFromText, extractPhones, type PageKind } from './emailExtractor.js';
 import { extractLinkedin, type LinkedinLink } from './linkedin.js';
+import { peopleInCards, peopleInJsonLd, type Person } from './people.js';
 
 const log = createLogger('crawler');
 
@@ -41,6 +42,8 @@ export interface ParsedPage {
   phones: string[];
   /** LinkedIn company pages and people's profiles linked from the page. */
   linkedin: LinkedinLink[];
+  /** People named with their role (team cards, structured data). */
+  people: Person[];
 }
 
 export interface CrawledPage extends ParsedPage {
@@ -116,6 +119,8 @@ export function parsePage(html: string, url: string, companyName = ''): ParsedPa
   $('body').append(jsonLd);
   const linkedin = extractLinkedin($, url, companyName);
   jsonLd.remove();
+  const structuredData = jsonLd.toArray().map((el) => $(el).text());
+  const people = [...peopleInJsonLd(structuredData, companyName), ...peopleInCards($, companyName)];
   const text = $('body').text().replace(/\s+/g, ' ').trim();
   for (const email of extractEmailsFromText(text)) emails.add(email);
 
@@ -128,6 +133,7 @@ export function parsePage(html: string, url: string, companyName = ''): ParsedPa
     emails: [...emails],
     phones: extractPhones([...phonesFromLinks, text].join(' \n ')),
     linkedin,
+    people,
   };
 }
 

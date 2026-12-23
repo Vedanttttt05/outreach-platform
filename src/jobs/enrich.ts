@@ -4,6 +4,7 @@ import { prisma, type Prisma } from '../db/client.js';
 import { findCityByName } from '../services/cities.js';
 import { enrichCompany, RETRY_UNREACHABLE_WHERE, type EnrichmentOutcome } from '../services/enrichment.js';
 import { FitChecker } from '../services/fitCheck.js';
+import { MailboxChecker } from '../services/mailboxCheck.js';
 import { ollamaStatus } from '../services/ollama.js';
 import { recalculateScores, type RecalculateSummary } from '../services/rescore.js';
 import { withDbRetry } from '../utils/dbRetry.js';
@@ -116,6 +117,7 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
   log.info(`Enriching ${total} companies (${options.concurrency ?? DEFAULT_CONCURRENCY} in parallel)...`);
   if (ollama?.problem === null) log.info(`Companies near or above MIN_SCORE also get a fit check by ${ollama.model}`);
 
+  const checker = env.MAILBOX_CHECKS ? new MailboxChecker() : null;
   const summary: EnrichSummary = {
     processed: 0,
     qualified: 0,
@@ -135,7 +137,7 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
   const scoreOne = async (company: (typeof companies)[number], lastTry: boolean) => {
     try {
       // A dropped database connection gets one more try (the crawl is repeated; nothing was saved).
-      const outcome = await withDbRetry(() => enrichCompany(company, { fitChecker, signal, useHunter: options.useHunter }));
+      const outcome = await withDbRetry(() => enrichCompany(company, { fitChecker, signal, useHunter: options.useHunter, checker }));
       if (!lastTry && isTimeout(outcome)) {
         timedOut.push(company);
         return;

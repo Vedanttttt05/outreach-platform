@@ -1,4 +1,4 @@
-import { writeLines } from '../actions.js';
+import { findContacts, writeLines } from '../actions.js';
 import { api } from '../api.js';
 import { closeDrawer, confidencePill, drawerClose, emptyState, fmt, html, icon, loading, openDrawer, pagerBar, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
 import { appliedControl, companyBadges, showCompany, toggleApplied } from './companies.js';
@@ -22,6 +22,17 @@ const EMAIL_SOURCES = {
   HUNTER: 'Hunter',
   PATTERN_GUESS: 'a guess',
   CSV: 'your import',
+  NAME_PATTERN: 'their name on the site',
+};
+/** What the company's mail server said about the mailbox. */
+const MAILBOX_NOTES = {
+  valid: ['mailbox exists', 'conf-high', 'Their mail server accepts this address and turns down a made-up one'],
+  catch_all: ['can’t be confirmed', 'conf-low', 'Their mail server accepts any address, so this one can’t be confirmed. It gets no first email unless SEND_UNCONFIRMED=true (1 in 6 of these bounced)'],
+  unknown: ['not confirmed', 'conf-low', 'Their mail server wouldn’t say whether this address exists. It gets no first email until it does, unless SEND_UNCONFIRMED=true (1 in 6 of these bounced)'],
+};
+const mailboxNote = (lead) => {
+  const note = MAILBOX_NOTES[lead.mailboxCheck];
+  return note ? html`<span>·</span><span class="pill ${note[1]}" title="${note[2]}">${note[0]}</span>` : '';
 };
 
 const EMPTY = {
@@ -53,6 +64,13 @@ function banners(status) {
       : html`<div class="banner banner-quiet">${icon('sparkles')}<div>Opening lines are written by <strong>${ollama.model}</strong>, running locally in Ollama.${counts.ruleBased > 0
           ? html` <span class="muted">${fmt.number(counts.ruleBased)} are rule-based (written while Ollama was busy or unreachable); “Rewrite” redoes them with the model.</span>`
           : ''}</div></div>`}
+    ${counts.sharedOnly > 0
+      ? html`<div class="banner banner-quiet">${icon('info')}<div>
+          <strong>${fmt.number(counts.sharedOnly)} more companies</strong> only publish a shared inbox (info@, support@, sales@), so they aren't queued:
+          nobody who hires reads those. “Find people” looks for the address of the founders and leads they name.
+          <span class="muted">The rest are on the LinkedIn page.</span>
+        </div></div>`
+      : ''}
     ${setupIssues.length > 0
       ? html`<div class="banner banner-warn">${icon('alert')}<div><strong>Fix before sending</strong> (reviewing works without these):
           <ul>${setupIssues.map((issue) => html`<li>${issue}</li>`)}</ul></div></div>`
@@ -69,6 +87,7 @@ function header(status) {
         <p>Check each email's opening line, fix the greeting if needed, and approve what you want sent. Nothing is sent from this page${dryRun ? ', and dry run is on' : ''}.</p>
       </div>
       <div class="actions">
+        <button class="btn" data-action="people" title="Checks queued contacts with their mail servers and finds the address of the people each company names. Nothing is sent.">${icon('search')}Find people</button>
         ${canRedo ? html`<button class="btn" data-action="redo" title="Runs in the background with ${ollama.model}">${icon('refresh')}Rewrite ${fmt.number(counts.ruleBased)} rule-based</button>` : ''}
         <button class="btn btn-primary" data-action="write" ${counts.withoutLine > 0 ? '' : 'disabled'}
           title="${counts.withoutLine > 0 ? 'Runs in the background; Ollama if available, otherwise rule-based' : 'Every queued lead has an opening line'}">
@@ -137,7 +156,7 @@ function leadCard(lead, view, minScore) {
                 ${[lead, ...lead.alternates].map((l) => html`<option value="${l.id}" ${l.id === lead.id ? 'selected' : ''}>${l.email} (${String(l.confidence).toLowerCase()})</option>`)}
               </select>`
             : html`<div class="to">${icon('mail')}<strong>${lead.email}</strong></div>`}
-          <div class="meta">${who ? html`<span>${who}</span><span>·</span>` : ''}${confidencePill(lead.confidence)}<span>via ${EMAIL_SOURCES[lead.emailSource] ?? lead.emailSource}</span></div>
+          <div class="meta">${who ? html`<span>${who}</span><span>·</span>` : ''}${confidencePill(lead.confidence)}<span>via ${EMAIL_SOURCES[lead.emailSource] ?? lead.emailSource}</span>${mailboxNote(lead)}</div>
         </div>
       </header>
       <div class="draft" title="The start of the email; “Preview” shows all of it">
@@ -360,6 +379,7 @@ export async function render(root, params) {
     }
     withBusy(target, async () => {
       if (action === 'applied') await toggleApplied(target);
+      if (action === 'people') await findContacts({ city: cityName() });
       if (action === 'write') await writeLines({ city: cityName() });
       if (action === 'redo') await writeLines({ city: cityName(), redoFallback: true });
       if (action === 'approve-all') {

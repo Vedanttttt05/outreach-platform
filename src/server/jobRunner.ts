@@ -10,7 +10,7 @@ const log = createLogger('jobs');
 const MAX_EVENTS = 400;
 const MAX_HISTORY = 25;
 
-export type JobType = 'discover' | 'enrich' | 'recalculate' | 'fitcheck' | 'personalize' | 'send' | 'inbox';
+export type JobType = 'discover' | 'enrich' | 'recalculate' | 'fitcheck' | 'personalize' | 'send' | 'inbox' | 'contacts';
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
 /**
@@ -27,6 +27,8 @@ export const JOB_LANES: Record<JobType, readonly JobLane[]> = {
   personalize: ['ai'],
   send: ['mail'],
   inbox: ['mail'],
+  // Changes contacts and scores, as scoring does: one after the other.
+  contacts: ['web'],
   // Rewrites every score from the stored breakdowns: not while scoring or AI checks change them.
   recalculate: ['web', 'ai'],
 };

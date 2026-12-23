@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { Prisma, prisma, type Company, type LeadStatus } from '../db/client.js';
 import { SOFTWARE_KINDS } from '../config/fitCheck.js';
+import { describeContactsEvent, findContacts } from '../jobs/contacts.js';
 import { discover, type DiscoverResult } from '../jobs/discover.js';
 import { enrich, recalculate, type EnrichSummary } from '../jobs/enrich.js';
 import { fitCheck, kindLabel, type FitCheckSummary } from '../jobs/fitcheck.js';
@@ -518,6 +519,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       setupIssues: await sendingSetupIssues(),
       minScore: env.MIN_SCORE,
       autoApproveMinScore: env.AUTO_APPROVE_MIN_SCORE ?? null,
+      sharedInboxes: env.SHARED_INBOXES,
       dryRun: env.DRY_RUN,
       // Follow-ups share the daily limit: each company takes up to 3 emails (the first and 2 follow-ups).
       dailyLimit: env.DAILY_LIMIT,
@@ -826,6 +828,28 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
     }, { type: 'personalize', ...params });
   };
 
+  const startContacts = (params: JobBodyOf<'contacts'>) => {
+    const label = `Contacts · ${params.city ?? 'all active cities'}${params.force ? ' · again' : ''}`;
+    return jobs.start('contacts', label, async (ctx) => {
+      const summary = await findContacts({
+        ...params,
+        signal: ctx.signal,
+        onProgress: (event) => {
+          ctx.progress(event.type === 'start' ? 0 : event.done, event.total);
+          for (const { message, level } of describeContactsEvent(event)) ctx.log(message, level);
+        },
+      });
+      ctx.log(
+        `${summary.companies} companies: ${summary.peopleFound} people's addresses found, ${summary.confirmed} mailboxes confirmed, ` +
+          `${summary.dead} that don't exist dropped, ${summary.unconfirmed} the mail server wouldn't confirm.`,
+      );
+      if (summary.stoppedBecause) ctx.log(summary.stoppedBecause, 'warn');
+      // The people just found need an opening line before they can be approved.
+      if (summary.peopleFound > 0 && !ctx.signal.aborted) ctx.log(`Queued next: ${startPersonalize({ city: params.city }).label}`);
+      return summary;
+    }, { type: 'contacts', ...params });
+  };
+
   const startSend = (params: JobBodyOf<'send'>) => {
     const what = params.followupsOnly ? 'follow-ups' : 'follow-ups and first emails';
     const label = `${env.DRY_RUN ? 'Dry run' : 'Send'} · ${what}${params.limit ? ` (up to ${params.limit})` : ''}`;
@@ -887,6 +911,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         return startDiscover(body);
       case 'enrich':
         return startScore(body);
+      case 'contacts':
+        return startContacts(body);
       case 'fitcheck':
         return startFitcheck(body);
       case 'personalize':

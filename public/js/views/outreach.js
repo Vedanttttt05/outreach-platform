@@ -38,7 +38,17 @@ function banners(status) {
       ? html`<div class="banner ${status.dryRun ? 'banner-warn' : 'banner-error'}">${icon('alert')}<div><strong>Fix before sending for real:</strong>
           <ul>${status.setupIssues.map((issue) => html`<li>${issue}</li>`)}</ul></div></div>`
       : ''}
-    ${status.bounceProblem ? html`<div class="banner banner-error">${icon('alert')}<div><strong>Sending is paused.</strong> ${status.bounceProblem}</div></div>` : ''}`;
+    ${status.bounceProblem ? html`<div class="banner banner-error">${icon('alert')}<div><strong>Sending is paused.</strong> ${status.bounceProblem}</div></div>` : ''}
+    ${!status.bounceProblem && status.bounceNote ? html`<div class="banner banner-warn">${icon('alert')}<div><strong>Confirmed mailboxes only.</strong> ${status.bounceNote}</div></div>` : ''}`;
+}
+
+/** Why approved contacts wait: a conversation with their company, or a mailbox nobody confirmed. */
+function waitingTitle(status) {
+  const busy = status.waiting - status.unconfirmed;
+  return [
+    busy > 0 ? `${busy} because their company already has a conversation going` : '',
+    status.unconfirmed ? `${status.unconfirmed} because their mail server didn’t confirm the mailbox (only confirmed ones get a first email)` : '',
+  ].filter(Boolean).join('; ');
 }
 
 function stats(status) {
@@ -47,7 +57,7 @@ function stats(status) {
   return html`
     <div class="kpis">
       ${kpi('send', 'tone-accent', 'Sent today', html`${status.sentToday}<span class="of">/ ${status.dailyLimit}</span>`, progressBar(status.sentToday, status.dailyLimit))}
-      ${kpi('checkSquare', '', 'Ready to send', fmt.number(status.readyToSend), status.waiting ? html`<div class="sub">+${status.waiting} waiting</div>` : '')}
+      ${kpi('checkSquare', '', 'Ready to send', fmt.number(status.readyToSend), status.waiting ? html`<div class="sub" title="${waitingTitle(status)}">+${status.waiting} waiting</div>` : '')}
       ${kpi('clock', '', 'Follow-ups due', fmt.number(status.followupsDue))}
       ${kpi('mail', '', 'Waiting for a reply', fmt.number(count(status, TABS[0].statuses)))}
       ${kpi('reply', 'tone-good', 'Replied', fmt.number(count(status, TABS[1].statuses)))}

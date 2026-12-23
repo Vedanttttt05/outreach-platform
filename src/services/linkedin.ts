@@ -103,9 +103,9 @@ export function looksLikePersonName(text: string, companyName = ''): boolean {
 }
 
 const clean = (text: string) => text.replace(/\s+/g, ' ').trim();
-const NAME_ELEMENTS = 'h1, h2, h3, h4, h5, h6, strong, b, [class*="name" i], [class*="title" i]';
+export const NAME_ELEMENTS = 'h1, h2, h3, h4, h5, h6, strong, b, [class*="name" i], [class*="title" i]';
 /** A team card is small; once the surrounding text is longer than this we've left it. */
-const MAX_CARD_TEXT = 400;
+export const MAX_CARD_TEXT = 400;
 
 /** Name and role printed next to a profile link (team cards, "Founded by <a>Rahul Sharma</a>"). */
 function personContext($: CheerioAPI, link: DomNode, companyName: string): { name: string | null; role: string | null } {
@@ -194,7 +194,7 @@ export function pickCompanyPage(links: readonly LinkedinLink[], companyName: str
   return links.find((link) => isCompanyProfile(link, own))?.url ?? null;
 }
 
-const rolePriority = (role: string | null) => {
+export const rolePriority = (role: string | null) => {
   if (!role) return ROLE_PRIORITY.length;
   return Math.min(...role.split(', ').map((r) => (ROLE_PRIORITY.indexOf(r) === -1 ? ROLE_PRIORITY.length : ROLE_PRIORITY.indexOf(r))));
 };

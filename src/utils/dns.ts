@@ -47,3 +47,25 @@ export async function mailDeliverability(domain: string): Promise<'yes' | 'no' |
     return isNoRecord(error) ? 'no' : 'unknown';
   }
 }
+
+/** The domain's mail servers, best first. [] when it takes no mail; null when DNS didn't answer. */
+export async function mailHosts(domain: string): Promise<string[] | null> {
+  try {
+    const records = await withTimeout(dns.resolveMx(domain));
+    if (records.length > 0) {
+      return records
+        .sort((a, b) => a.priority - b.priority)
+        .map((record) => record.exchange.replace(/\.+$/, ''))
+        .filter(Boolean);
+    }
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ENOTFOUND') return [];
+    if (!isNoRecord(error)) return null;
+  }
+  // No MX: mail goes to the domain's own address, when it has one.
+  try {
+    return (await withTimeout(dns.resolve4(domain))).length > 0 ? [domain] : [];
+  } catch (error) {
+    return isNoRecord(error) ? [] : null;
+  }
+}

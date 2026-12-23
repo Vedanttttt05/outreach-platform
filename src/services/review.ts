@@ -3,6 +3,7 @@ import { prisma, type LeadStatus, type Prisma } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, resumeFile, resumeName, sendingSetupIssues } from './composer.js';
 import { PRODUCT_COMPANY_WHERE } from './fitCheck.js';
+import { MAILBOX_NOT_GONE } from './rescore.js';
 import { rankByCompany, RANKED_LEAD_SELECT, type CompanyGroup, type RankedLead } from './priority.js';
 
 /** Statuses a person can move a lead between before it's contacted. */
@@ -24,13 +25,19 @@ export interface LeadFilters {
 }
 
 /**
- * review   NEW leads of companies scoring MIN_SCORE+ (the queue)
+ * Contacts worth an email: not a mailbox its mail server says doesn't exist, and (unless SHARED_INBOXES)
+ * not a shared inbox like info@ or support@, which nobody who hires reads.
+ */
+const reachableContact = (): Prisma.LeadWhereInput => ({ ...MAILBOX_NOT_GONE, ...(env.SHARED_INBOXES ? {} : { confidence: { not: 'LOW' } }) });
+
+/**
+ * review   NEW leads of companies scoring MIN_SCORE+ with a contact worth emailing (the queue)
  * ready    approved, waiting to be sent
  * rejected rejected by a person (score-based rejections aren't listed: they'd be thousands)
  */
 export function leadWhere(filters: LeadFilters): Prisma.LeadWhereInput {
   const and: Prisma.LeadWhereInput[] = [];
-  if (filters.view === 'review') and.push({ status: 'NEW', company: { score: { gte: env.MIN_SCORE }, enrichedAt: { not: null } } });
+  if (filters.view === 'review') and.push({ status: 'NEW', company: { score: { gte: env.MIN_SCORE }, enrichedAt: { not: null } } }, reachableContact());
   if (filters.view === 'ready') and.push({ status: 'READY' });
   if (filters.view === 'rejected') and.push({ status: 'REJECTED', reviewedAt: { not: null } });
   if (filters.city) and.push({ company: { cityId: filters.city } });
@@ -197,10 +204,25 @@ export async function companiesToReview(city?: number, kind: LeadFilters['kind']
   return groups.reduce((sum, group) => sum + (group.companyId === null ? group._count : 1), 0);
 }
 
+/** Qualifying companies that aren't in the queue because all they publish is a shared inbox. */
+export async function companiesWithSharedInboxOnly(city?: number): Promise<number> {
+  if (env.SHARED_INBOXES) return 0;
+  return prisma.company.count({
+    where: {
+      score: { gte: env.MIN_SCORE },
+      enrichedAt: { not: null },
+      ...(city ? { cityId: city } : {}),
+      leads: { some: { status: 'NEW' }, none: { status: { not: 'REJECTED' }, ...reachableContact() } },
+    },
+  });
+}
+
 export async function reviewCounts(city?: number) {
   const count = (where: Prisma.LeadWhereInput) => prisma.lead.count({ where });
-  const [toReview, products, contacts, withoutLine, ruleBased, ready, rejected] = await Promise.all([
+  const [toReview, sharedOnly, products, contacts, withoutLine, ruleBased, ready, rejected] = await Promise.all([
     companiesToReview(city),
+    // Companies in the queue's range whose only contacts are shared inboxes (reach them on LinkedIn).
+    companiesWithSharedInboxOnly(city),
     // Of those, companies selling their own product.
     companiesToReview(city, 'product'),
     count(leadWhere({ view: 'review', city })),
@@ -209,5 +231,5 @@ export async function reviewCounts(city?: number) {
     count(leadWhere({ view: 'ready', city })),
     count(leadWhere({ view: 'rejected', city })),
   ]);
-  return { toReview, products, contacts, withoutLine, ruleBased, ready, rejected };
+  return { toReview, sharedOnly, products, contacts, withoutLine, ruleBased, ready, rejected };
 }

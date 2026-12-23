@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { UserError } from '../utils/errors.js';
 
 // Real environment variables always win over .env (loadEnvFile never overrides).
-if (existsSync('.env')) process.loadEnvFile('.env');
+// COLD_EMAIL_NO_DOTENV: tests, which must not depend on (or use) your settings.
+if (!process.env.COLD_EMAIL_NO_DOTENV && existsSync('.env')) process.loadEnvFile('.env');
 
 /** Treat empty strings (e.g. `HUNTER_API_KEY=`) as "not set". */
 const blankToUndefined = (value: unknown) =>
@@ -71,6 +72,22 @@ const envSchema = z
 
     MIN_SCORE: intWithDefault(5),
     AUTO_APPROVE_MIN_SCORE: optionalInt,
+    /**
+     * Review and email shared inboxes too (info@, support@, sales@...). Off: a company is only emailed
+     * through a named person, a founder's mailbox or its HR/careers mailbox.
+     */
+    SHARED_INBOXES: boolWithDefault(false),
+    /**
+     * Ask each company's mail server whether a mailbox exists before it is queued or emailed (nothing is
+     * sent). Needs outgoing port 25; where that is blocked the checks simply come back "unknown".
+     */
+    MAILBOX_CHECKS: boolWithDefault(true),
+    /**
+     * Send first emails to mailboxes the mail server couldn't confirm too (it accepts any address, or won't
+     * say). Off: a first email only goes to a mailbox its server confirmed. Until Dec 2026, 8 of 46
+     * unconfirmed addresses bounced (17%) and none of 19 confirmed ones.
+     */
+    SEND_UNCONFIRMED: boolWithDefault(false),
 
     GEOAPIFY_API_KEY: optionalString,
     FOURSQUARE_API_KEY: optionalString,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifySmtpError, describeEmail, MailAccountError, RecipientRejectedError } from '../src/services/mailer.js';
-import { buildEmail, dailyLimitFor, followupDue, nextFollowupAt, outsideSendWindow, type OutreachLead } from '../src/services/outreach.js';
+import { buildEmail, dailyLimitFor, followupDue, nextFollowupAt, outsideSendWindow, type OutreachLead, mayGetFirstEmail, tooManyBounces } from '../src/services/outreach.js';
 import { describeSendWindow, formatLocal, inSendWindow, nextSendWindow, startOfDay, type SendWindow } from '../src/utils/time.js';
 
 const day = (iso: string) => new Date(iso);
@@ -140,4 +140,18 @@ describe('send window', () => {
       'Real emails go out Mon–Fri 10:00–17:00 (SEND_HOURS, SEND_WEEKENDS); the next window opens Mon 12 Oct, 10:00.',
     );
   });
+});
+
+it('the bounce guard needs 3 bounces and more than 8 percent', () => {
+  expect(tooManyBounces({ bounced: 2, sent: 10 })).toBe(false);
+  expect(tooManyBounces({ bounced: 4, sent: 50 })).toBe(false);
+  expect(tooManyBounces({ bounced: 6, sent: 50 })).toBe(true);
+  expect(tooManyBounces({ bounced: 3, sent: 0 })).toBe(true);
+});
+
+it('first emails go only to confirmed mailboxes, unless unconfirmed ones are allowed', () => {
+  expect(mayGetFirstEmail('valid', true)).toBe(true);
+  for (const check of ['catch_all', 'unknown', null, 'invalid']) expect(mayGetFirstEmail(check, true)).toBe(false);
+  for (const check of ['valid', 'catch_all', 'unknown', null]) expect(mayGetFirstEmail(check, false)).toBe(true);
+  expect(mayGetFirstEmail('invalid', false)).toBe(false);
 });

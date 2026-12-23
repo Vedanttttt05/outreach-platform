@@ -10,6 +10,7 @@ import { composeEmail, EMAIL_COMPANY_SELECT, resumeAttachment, sendingSetupIssue
 import { isFreeEmail } from './emailExtractor.js';
 import { isProductCompany } from './fitCheck.js';
 import { AWAITING_REPLY, checkInbox, type InboxSummary } from './inbox.js';
+import { MailboxChecker } from './mailboxCheck.js';
 import {
   createDryRunMailer,
   createGmailMailer,
@@ -20,6 +21,7 @@ import {
   type OutgoingEmail,
 } from './mailer.js';
 import { rankByCompany, RANKED_LEAD_SELECT } from './priority.js';
+import { MAILBOX_NOT_GONE } from './rescore.js';
 import type { TemplateName } from './template.js';
 
 const log = createLogger('outreach');
@@ -103,19 +105,49 @@ export async function todaysLimit(now = new Date()): Promise<DailyLimit> {
   return dailyLimitFor(first?.sentAt ?? null, now);
 }
 
-/** Why sending should pause because of bounces, or null when the bounce rate is fine. */
-export async function bounceRateProblem(now = new Date()): Promise<string | null> {
+export interface BounceState {
+  /** Why nothing goes out: even confirmed mailboxes bounce too often. Null: sending may go on. */
+  problem: string | null;
+  /** Too many bounces overall, but confirmed mailboxes are fine: only they get first emails for now. */
+  note: string | null;
+}
+
+const NO_BOUNCE_PROBLEM: BounceState = { problem: null, note: null };
+
+/** BOUNCE_GUARD: at least `minBounces` bounces, and more than `maxRate` of the emails sent. */
+export const tooManyBounces = ({ sent, bounced }: { sent: number; bounced: number }): boolean =>
+  bounced >= BOUNCE_GUARD.minBounces && bounced / Math.max(sent, 1) > BOUNCE_GUARD.maxRate;
+
+/**
+ * BOUNCE_GUARD over the first emails of the last days. Unconfirmed mailboxes bounce far more often than
+ * confirmed ones, so a high rate first narrows sending to confirmed mailboxes; it pauses only when those
+ * bounce too often as well.
+ */
+export async function bounceState(now = new Date()): Promise<BounceState> {
   const since = addDays(now, -BOUNCE_GUARD.days);
-  const recent = { emailLogs: { some: { type: 'INITIAL' as const, sentAt: { gte: since } } } };
-  const [sent, bounced] = await Promise.all([
-    prisma.lead.count({ where: recent }),
-    prisma.lead.count({ where: { ...recent, status: 'BOUNCED' } }),
-  ]);
-  if (bounced < BOUNCE_GUARD.minBounces || bounced / sent <= BOUNCE_GUARD.maxRate) return null;
-  return (
-    `${bounced} of the ${sent} first emails of the last ${BOUNCE_GUARD.days} days bounced (over ${Math.round(BOUNCE_GUARD.maxRate * 100)}%). ` +
-    'Sending is paused to protect your Gmail account: look at the bounced addresses on the Outreach page, and reject doubtful contacts (guessed or generic ones) before sending more.'
-  );
+  const count = async (extra: Prisma.LeadWhereInput) => {
+    const where: Prisma.LeadWhereInput = { ...extra, emailLogs: { some: { type: 'INITIAL', sentAt: { gte: since } } } };
+    const [sent, bounced] = await Promise.all([prisma.lead.count({ where }), prisma.lead.count({ where: { ...where, status: 'BOUNCED' } })]);
+    return { sent, bounced };
+  };
+  const all = await count({});
+  if (!tooManyBounces(all)) return NO_BOUNCE_PROBLEM;
+  const rate = `over ${Math.round(BOUNCE_GUARD.maxRate * 100)}%`;
+  const confirmed = await count({ mailboxCheck: 'valid' });
+  if (tooManyBounces(confirmed)) {
+    return {
+      problem:
+        `${confirmed.bounced} of the ${confirmed.sent} first emails of the last ${BOUNCE_GUARD.days} days to mailboxes their server had ` +
+        `confirmed bounced (${rate}). Sending is paused to protect your Gmail account: look at the bounced addresses on the Outreach page before sending more.`,
+      note: null,
+    };
+  }
+  return {
+    problem: null,
+    note:
+      `${all.bounced} of the ${all.sent} first emails of the last ${BOUNCE_GUARD.days} days bounced (${rate}), so to protect your Gmail ` +
+      'account, first emails only go to mailboxes their mail server confirmed until that drops.',
+  };
 }
 
 // ─── Queues ─────────────────────────────────────────────────────────────────
@@ -134,12 +166,27 @@ export async function dueFollowups(now = new Date()): Promise<OutreachLead[]> {
   });
 }
 
+export interface InitialQueue {
+  queue: OutreachLead[];
+  /** Approved contacts held back, for either reason. */
+  waiting: number;
+  /** Of those, the ones whose mail server didn't confirm the mailbox (the rest: a conversation is going). */
+  unconfirmed: number;
+}
+
+/** First emails go only to confirmed mailboxes: SEND_UNCONFIRMED is off, or too many bounced lately. */
+const confirmedOnlyNow = (bounces: BounceState) => !env.SEND_UNCONFIRMED || bounces.note !== null;
+
 /**
  * Approved leads to email, one per company: the best contact of each company we aren't already
- * talking to, best company first (services/priority.ts). `waiting` counts the approved contacts held back.
+ * talking to, best company first (services/priority.ts). With `confirmedOnly`, only contacts whose mail
+ * server confirmed the mailbox.
  */
-export async function initialQueue(): Promise<{ queue: OutreachLead[]; waiting: number }> {
-  const ready = await prisma.lead.findMany({ where: { status: 'READY' }, select: RANKED_LEAD_SELECT });
+export async function initialQueue(confirmedOnly: boolean): Promise<InitialQueue> {
+  const [approved, ready] = await Promise.all([
+    prisma.lead.count({ where: { status: 'READY' } }),
+    prisma.lead.findMany({ where: { status: 'READY', ...(confirmedOnly ? { mailboxCheck: 'valid' } : MAILBOX_NOT_GONE) }, select: RANKED_LEAD_SELECT }),
+  ]);
   const companyIds = [...new Set(ready.map((l) => l.companyId).filter((id): id is number => id !== null))];
   const inTouch = new Set(
     (await prisma.lead.findMany({ where: { companyId: { in: companyIds }, status: { in: [...IN_TOUCH] } }, select: { companyId: true } })).map(
@@ -153,7 +200,7 @@ export async function initialQueue(): Promise<{ queue: OutreachLead[]; waiting: 
     (await prisma.lead.findMany({ where: { id: { in: picked.map((l) => l.id) } }, include: OUTREACH_LEAD_INCLUDE })).map((l) => [l.id, l]),
   );
   const queue = picked.map((l) => leads.get(l.id)).filter((lead): lead is OutreachLead => lead !== undefined);
-  return { queue, waiting: ready.length - queue.length };
+  return { queue, waiting: approved - queue.length, unconfirmed: approved - ready.length };
 }
 
 // ─── Sending one email ──────────────────────────────────────────────────────
@@ -197,13 +244,47 @@ async function markBounced(leadId: number, reason: string): Promise<void> {
   ]);
 }
 
+/** A mailbox confirmed this recently isn't asked about again before its first email. */
+const MAILBOX_CHECK_FRESH_DAYS = 14;
+
+/** A first email may go to this contact ("invalid" never is: sendStep records it as bounced instead). */
+export const mayGetFirstEmail = (mailboxCheck: string | null, confirmedOnly: boolean): boolean =>
+  confirmedOnly ? mailboxCheck === 'valid' : mailboxCheck !== 'invalid';
+
+/**
+ * Why this contact's first email would bounce (its mail server says the mailbox doesn't exist), or null.
+ * Asks the server unless it answered recently, and remembers the answer on `lead` too.
+ */
+async function mailboxGone(lead: OutreachLead): Promise<string | null> {
+  const gone = `${lead.email} doesn't exist, according to its mail server`;
+  if (lead.mailboxCheck === 'invalid') return gone;
+  const answered = lead.mailboxCheck === 'valid' || lead.mailboxCheck === 'catch_all';
+  if (answered && lead.mailboxCheckedAt && lead.mailboxCheckedAt > addDays(new Date(), -MAILBOX_CHECK_FRESH_DAYS)) return null;
+  const check = await new MailboxChecker().check(lead.email);
+  // No answer this time (port 25 blocked on this network, the provider refusing): not a reason to forget
+  // what the server said before.
+  if (check.status === 'unknown' && answered) return null;
+  const now = new Date();
+  await prisma.lead.update({ where: { id: lead.id }, data: { mailboxCheck: check.status, mailboxCheckedAt: now } });
+  lead.mailboxCheck = check.status;
+  lead.mailboxCheckedAt = now;
+  return check.status === 'invalid' ? `${gone} (${check.detail})` : null;
+}
+
 const isUniqueViolation = (error: unknown) => (error as { code?: string }).code === 'P2002';
 
 /**
  * Sends one step of a lead's sequence. The EmailLog row is written before the email goes out (and
  * removed if sending fails), so a crash can't lead to the same email twice. Dry runs change nothing.
+ * With `confirmedOnly`, a first email whose mailbox its server no longer confirms waits (stays READY).
  */
-export async function sendStep(lead: OutreachLead, type: EmailType, mailer: Mailer, fromAddress: string): Promise<SendOutcome> {
+export async function sendStep(
+  lead: OutreachLead,
+  type: EmailType,
+  mailer: Mailer,
+  fromAddress: string,
+  confirmedOnly = false,
+): Promise<SendOutcome> {
   const step = STEPS[type];
   let rendered;
   try {
@@ -217,6 +298,19 @@ export async function sendStep(lead: OutreachLead, type: EmailType, mailer: Mail
     const reason = `${domain} can't receive email (the domain has no mail server or doesn't exist)`;
     if (!mailer.dryRun) await markBounced(lead.id, reason);
     return { status: 'bounced', lead, type, reason };
+  }
+
+  // A first email to a mailbox that doesn't exist is a bounce, and bounces get the account flagged: ask the
+  // mail server first. The company's next contact gets the email instead.
+  if (type === 'INITIAL' && !mailer.dryRun) {
+    const gone = env.MAILBOX_CHECKS ? await mailboxGone(lead) : null;
+    if (gone) {
+      await markBounced(lead.id, gone);
+      return { status: 'bounced', lead, type, reason: gone };
+    }
+    if (!mayGetFirstEmail(lead.mailboxCheck, confirmedOnly)) {
+      return { status: 'skipped', lead, type, reason: `its mail server didn't confirm ${lead.email}; it stays approved until it does` };
+    }
   }
 
   const email = buildEmail(lead, type, rendered, newMessageId(fromAddress));
@@ -287,7 +381,7 @@ export function outsideSendWindow(now = new Date(), window = sendWindow()): stri
 export type OutreachEvent =
   | { type: 'inbox'; summary: InboxSummary }
   | { type: 'inbox-failed'; reason: string }
-  | { type: 'plan'; dryRun: boolean; followups: number; initial: number; waiting: number; leftToday: number; total: number }
+  | { type: 'plan'; dryRun: boolean; followups: number; initial: number; waiting: number; unconfirmed: number; leftToday: number; total: number }
   | { type: 'email'; done: number; total: number; outcome: SendOutcome }
   | { type: 'waiting'; ms: number }
   | { type: 'stopped'; reason: string };
@@ -299,7 +393,7 @@ export interface OutreachSummary {
   bounced: number;
   failed: number;
   skipped: number;
-  /** Approved contacts held back because their company already has a conversation going. */
+  /** Approved contacts held back: a conversation is going with their company, or their mailbox isn't confirmed. */
   waiting: number;
   sentToday: number;
   dailyLimit: number;
@@ -359,11 +453,13 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
     }
   }
 
-  const bounceProblem = await bounceRateProblem();
-  if (bounceProblem && !options.ignoreBounceRate && !dryRun) {
-    stop(bounceProblem);
+  const bounces = options.ignoreBounceRate ? NO_BOUNCE_PROBLEM : await bounceState();
+  if (bounces.problem && !dryRun) {
+    stop(bounces.problem);
     return finish();
   }
+  if (bounces.note) log.warn(bounces.note);
+  const confirmedOnly = confirmedOnlyNow(bounces);
 
   // Emails that land at 3 a.m. or on a Sunday sit under the next morning's mail. Dry runs send nothing.
   const checkWindow = !dryRun && !options.ignoreSendWindow;
@@ -379,13 +475,14 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
   const leftToday = Math.max(0, dailyLimit - (await sentToday()));
   const budget = Math.min(leftToday, options.limit ?? Number.POSITIVE_INFINITY);
   const followups = options.followups !== false && (inboxChecked || dryRun) ? await dueFollowups() : [];
-  const { queue, waiting } = options.initial !== false ? await initialQueue() : { queue: [], waiting: 0 };
+  const { queue, waiting, unconfirmed }: InitialQueue =
+    options.initial !== false ? await initialQueue(confirmedOnly) : { queue: [], waiting: 0, unconfirmed: 0 };
   summary.waiting = waiting;
   const plan: Array<[OutreachLead, EmailType]> = [
     ...followups.map((lead): [OutreachLead, EmailType] => [lead, followupDue(lead) ?? 'FOLLOWUP_1']),
     ...queue.map((lead): [OutreachLead, EmailType] => [lead, 'INITIAL']),
   ].slice(0, budget);
-  emit({ type: 'plan', dryRun, followups: followups.length, initial: queue.length, waiting, leftToday, total: plan.length });
+  emit({ type: 'plan', dryRun, followups: followups.length, initial: queue.length, waiting, unconfirmed, leftToday, total: plan.length });
   if (budget <= 0) {
     stop(limitReached);
     return finish();
@@ -410,7 +507,7 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
       }
       let outcome: SendOutcome;
       try {
-        outcome = await sendStep(lead, type, mailer, fromAddress);
+        outcome = await sendStep(lead, type, mailer, fromAddress, confirmedOnly);
       } catch (error) {
         if (error instanceof MailAccountError) {
           stop(error.message);
@@ -454,14 +551,15 @@ const EXAMPLE_GMAIL_USER = 'you@gmail.com';
 
 /** Everything the Outreach page shows above the lists. */
 export async function outreachStatus() {
-  const [today, limit, setupIssues, queue, followups, byStatus, bounceProblem] = await Promise.all([
+  const bounces = await bounceState();
+  const confirmedOnly = confirmedOnlyNow(bounces);
+  const [today, limit, setupIssues, queue, followups, byStatus] = await Promise.all([
     sentToday(),
     todaysLimit(),
     sendingSetupIssues(),
-    initialQueue(),
+    initialQueue(confirmedOnly),
     dueFollowups(),
     prisma.lead.groupBy({ by: ['status'], _count: true, where: { status: { notIn: ['NEW', 'REJECTED'] } } }),
-    bounceRateProblem(),
   ]);
   return {
     dryRun: env.DRY_RUN,
@@ -475,10 +573,14 @@ export async function outreachStatus() {
     followupDays: [env.FOLLOWUP_1_DAYS, env.FOLLOWUP_2_DAYS],
     readyToSend: queue.queue.length,
     waiting: queue.waiting,
+    // Approved, but their mail server didn't confirm the mailbox: no first email while confirmedOnly.
+    unconfirmed: queue.unconfirmed,
+    confirmedOnly,
     followupsDue: followups.length,
     counts: Object.fromEntries(byStatus.map((row) => [row.status, row._count])) as Partial<Record<LeadStatus, number>>,
     setupIssues,
-    bounceProblem,
+    bounceProblem: bounces.problem,
+    bounceNote: bounces.note,
   };
 }
 

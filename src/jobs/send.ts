@@ -28,7 +28,7 @@ export function describeOutreachEvent(event: OutreachEvent): { message: string; 
         message:
           `${event.dryRun ? 'DRY RUN (writing to logs/dry-run.log, nothing is sent). ' : ''}` +
           `${event.followups} follow-ups due, ${event.initial} first emails ready` +
-          `${event.waiting ? ` (${event.waiting} more wait: their company already has a conversation going)` : ''}. ` +
+          `${waitingNote(event)}. ` +
           `Sending ${event.total} now (${event.leftToday} of today's limit left).`,
         level: 'info',
       };
@@ -39,6 +39,17 @@ export function describeOutreachEvent(event: OutreachEvent): { message: string; 
     case 'stopped':
       return { message: `Stopped: ${event.reason}`, level: 'warn' };
   }
+}
+
+/** " (5 more wait: 3 because ..., 2 until ...)". */
+function waitingNote({ waiting, unconfirmed }: { waiting: number; unconfirmed: number }): string {
+  if (!waiting) return '';
+  const busy = waiting - unconfirmed;
+  const reasons = [
+    ...(busy > 0 ? [`${busy} because their company already has a conversation going`] : []),
+    ...(unconfirmed > 0 ? [`${unconfirmed} until their mail server confirms the mailbox`] : []),
+  ];
+  return ` (${waiting} more wait: ${reasons.join(', ')})`;
 }
 
 function outcomeLine(outcome: SendOutcome, done: number, total: number): { message: string; level: 'info' | 'warn' | 'error' } {

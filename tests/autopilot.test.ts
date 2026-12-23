@@ -146,12 +146,12 @@ describe('Autopilot, the other steps', () => {
     h.now = later(h.now, 30 * MINUTE);
     expect(await h.tick()).toEqual([]); // Ollama is looked for again after an hour
     h.now = later(h.now, 31 * MINUTE);
-    expect(await h.tick()).toEqual(['fitcheck', 'personalize']);
+    expect(await h.tick()).toEqual(['fitcheck', 'personalize', 'contacts']);
     expect(h.started).toContainEqual({ type: 'personalize', redoFallback: true });
     h.now = later(h.now, 19 * HOUR);
     expect(await h.tick()).toEqual([]);
     h.now = later(h.now, HOUR);
-    expect(await h.tick()).toEqual(['fitcheck', 'personalize']);
+    expect(await h.tick()).toEqual(['fitcheck', 'personalize', 'contacts']);
   });
 
   it('looks for new companies weekly, without reading the database', async () => {

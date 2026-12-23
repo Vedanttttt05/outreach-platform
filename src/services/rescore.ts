@@ -12,6 +12,9 @@ export const untouchedLeads = (companyId: number): Prisma.LeadWhereInput => ({
   reviewedAt: null,
 });
 
+/** Not a mailbox its mail server says doesn't exist (never asked counts as fine). */
+export const MAILBOX_NOT_GONE = { OR: [{ mailboxCheck: null }, { mailboxCheck: { not: 'invalid' } }] } satisfies Prisma.LeadWhereInput;
+
 /** A stored Company.scoreBreakdown as items (anything malformed is dropped). */
 export function parseBreakdown(value: unknown): ScoreItem[] {
   if (!Array.isArray(value)) return [];
@@ -126,7 +129,7 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
     if (batch.length === 0) break;
     cursor = batch.at(-1)!.id;
     const contacts = await prisma.lead.findMany({
-      where: { companyId: { in: batch.map((company) => company.id) } },
+      where: { companyId: { in: batch.map((company) => company.id) }, ...MAILBOX_NOT_GONE },
       select: { id: true, companyId: true, email: true, name: true, role: true, emailSource: true, confidence: true },
     });
     const contactsOf = new Map<number | null, typeof contacts>();

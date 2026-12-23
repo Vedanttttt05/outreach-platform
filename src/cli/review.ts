@@ -23,6 +23,7 @@ const EMAIL_SOURCE: Record<EmailSource, string> = {
   GITHUB_PROFILE: 'GitHub',
   HUNTER: 'Hunter',
   PATTERN_GUESS: 'guessed',
+  NAME_PATTERN: 'named on the site, address confirmed',
   CSV: 'imported',
 };
 

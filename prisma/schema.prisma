@@ -34,6 +34,8 @@ enum EmailSource {
   HUNTER
   PATTERN_GUESS
   CSV
+  /// A person the company names, at the address its mail server confirmed (services/people.ts).
+  NAME_PATTERN
 }
 
 enum Confidence {
@@ -134,6 +136,11 @@ model Company {
   linkedinUrl         String?
   /// People's LinkedIn profiles linked from the website (team/about pages): [{ url, name, role }].
   linkedinPeople      Json?
+  /// People the company names (team page, structured data, its YC page, LinkedIn links):
+  /// [{ name, role, source, url }]. Their addresses are looked for (services/people.ts).
+  people              Json?
+  /// When its contacts were last checked with its mail server and its people's addresses looked for.
+  contactsCheckedAt   DateTime?
   /// When you marked the company as contacted on LinkedIn (from the UI).
   linkedinContactedAt DateTime?
   /// A source lists it as a product company (a YC startup): worth points, and filterable in the UI.
@@ -186,6 +193,10 @@ model Lead {
   role             String?
   emailSource      EmailSource
   confidence       Confidence
+  /// What the company's mail server said about this mailbox: valid, invalid, catch_all (the domain
+  /// accepts any address) or unknown (it wouldn't say). Null: not asked yet.
+  mailboxCheck     String?
+  mailboxCheckedAt DateTime?
   personalizedLine String?
   lineSource       LineSource?
   subject          String?

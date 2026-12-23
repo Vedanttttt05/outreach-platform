@@ -17,3 +17,4 @@ export const discoverCity = (city) => startJob({ type: 'discover', city });
 export const scoreCity = (city, limit) => startJob({ type: 'enrich', city, limit });
 export const rescoreCompany = (companyId) => startJob({ type: 'enrich', companyId, force: true });
 export const writeLines = (options = {}) => startJob({ type: 'personalize', ...options });
+export const findContacts = (options = {}) => startJob({ type: 'contacts', ...options });
