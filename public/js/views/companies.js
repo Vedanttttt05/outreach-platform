@@ -73,24 +73,13 @@ function rows(data) {
   );
 }
 
-const COMPANY_KINDS = {
-  software_products: 'builds its own software products',
-  software_services: 'builds software for clients',
-  it_hardware_networking: 'IT hardware, networking or maintenance',
-  training_institute: 'training institute or course seller',
-  staffing_recruitment: 'staffing or recruitment agency',
-  marketing_agency: 'marketing agency',
-  other: 'not a software business',
-  unclear: 'unclear from the website',
-};
-
 function fitNote(c) {
   if (!c.enrichedAt) return '';
   const verdict = c.fitCheck;
   return html`
     <p class="note">Fit score, ignoring which contacts were found: <strong>${c.fitScore}</strong>.</p>
     ${verdict
-      ? html`<p class="note">AI check by ${verdict.model} (${fmt.ago(verdict.checkedAt)}): ${COMPANY_KINDS[verdict.kind] ?? verdict.kind}${verdict.backendWork ? ', with backend work' : ''}. ${verdict.reason}</p>`
+      ? html`<p class="note">AI check by ${verdict.model} (${fmt.ago(verdict.checkedAt)}): ${verdict.label}${verdict.relevantWork ? `, with ${verdict.work}` : ''}. ${verdict.reason}</p>`
       : ''}`;
 }
 
@@ -174,7 +163,7 @@ function detail(c) {
       <h3 class="section-title">Details</h3>
       <dl class="kv">
         <dt>Website</dt><dd>${c.website ? html`<a href="${c.website}" target="_blank" rel="noopener">${c.website}</a>` : '—'}</dd>
-        <dt>Product</dt><dd>${productNote(c)}</dd>
+        ${c.productField ? html`<dt>Product</dt><dd>${productNote(c)}</dd>` : ''}
         <dt>Phone</dt><dd>${c.phone ?? '—'}</dd>
         <dt>Address</dt><dd>${c.address ?? '—'}</dd>
         <dt>Careers page</dt><dd>${c.jobsUrl ? html`<a href="${c.jobsUrl}" target="_blank" rel="noopener">${c.jobsUrl}</a>` : c.hasCareersPage ? 'Yes' : 'Not found'}${c.mentionsInternship ? ' · mentions interns/freshers' : ''}</dd>

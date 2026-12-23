@@ -20,6 +20,7 @@
     "city:enable": "tsx src/cli/city.ts enable",
     "city:disable": "tsx src/cli/city.ts disable",
     "city:remove": "tsx src/cli/city.ts remove",
+    "profile": "tsx src/cli/profile.ts",
     "discover": "tsx src/jobs/discover.ts",
     "enrich": "tsx src/jobs/enrich.ts",
     "fitcheck": "tsx src/jobs/fitcheck.ts",

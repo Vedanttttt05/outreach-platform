@@ -131,7 +131,7 @@ export async function render(root, params) {
       <div class="toolbar filters">
         <input type="search" name="q" placeholder="Search company or domain" value="${filters.q}">
         <select name="city" title="City">${option('', 'All cities', filters.city)}${cities.map((c) => option(c.id, c.name, filters.city))}</select>
-        <label title="The score without the email rules: backend tech is 3, interns/freshers on the careers page 2, apps 1">Fit at least <input type="number" name="minFit" value="${filters.minFit}"></label>
+        <label title="The score without the email rules: your kind of work on their site is 3, interns or freshers on the careers page 2, related work 1">Fit at least <input type="number" name="minFit" value="${filters.minFit}"></label>
         <select name="email" title="Email">
           ${option('any', 'With or without email', filters.email)}${option('without', 'No email found', filters.email)}${option('with', 'Has an email too', filters.email)}
         </select>

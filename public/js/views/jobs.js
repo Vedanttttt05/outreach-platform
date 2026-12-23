@@ -24,10 +24,10 @@ function summary(job) {
   if (typeof r.qualifiedAfter === 'number') {
     return `${fmt.number(r.changed)} of ${fmt.number(r.checked)} changed; ${fmt.number(r.qualifiedAfter)} qualify (was ${fmt.number(r.qualifiedBefore)})`;
   }
-  if (typeof r.notSoftware === 'number') {
-    return `${fmt.number(r.checked)} checked: ${fmt.number(r.software)} software` +
-      (typeof r.products === 'number' ? ` (${fmt.number(r.products)} with their own product)` : '') +
-      `, ${fmt.number(r.notSoftware)} not, ${fmt.number(r.unclear)} unclear` +
+  if (typeof r.notFitting === 'number') {
+    return `${fmt.number(r.checked)} checked: ${fmt.number(r.fitting)} in your field` +
+      (r.products ? ` (${fmt.number(r.products)} with their own product)` : '') +
+      `, ${fmt.number(r.notFitting)} not, ${fmt.number(r.unclear)} unclear` +
       (r.failed ? `, ${fmt.number(r.failed)} failed` : '') + stopped;
   }
   if (typeof r.processed === 'number') {

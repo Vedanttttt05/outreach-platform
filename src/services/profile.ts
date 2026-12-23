@@ -1,9 +1,13 @@
 import { prisma, Prisma } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
-import { activeField, EMPTY_PROFILE, profile, profileSaved, profileSchema, setActiveProfile, type Profile } from './activeProfile.js';
+import { env } from '../config/env.js';
+import { FIELD_KEYS, fieldFor } from '../config/fields/index.js';
+import { activeField, asProfile, EMPTY_PROFILE, profile, profileSaved, profileSchema, setActiveProfile, type Profile } from './activeProfile.js';
 import { setSendingPaused } from './appSettings.js';
-import { parseTemplate, TEMPLATE_NAMES, type TemplateName } from './template.js';
+import { HINTS, templateFor, templateValues } from './composer.js';
+import { openingLine } from './personalizer.js';
+import { parseTemplate, renderTemplate, TEMPLATE_NAMES, templateFile, type TemplateName } from './template.js';
 
 const log = createLogger('profile');
 
@@ -99,4 +103,34 @@ export async function switchField(next: Profile): Promise<void> {
   log.info(`Field changed from ${before} to ${activeField().label}; sending is paused`);
 }
 
-export { profileSaved };
+/** The email a company would get with this profile, before it's saved: a made-up company, the field's kind of opening line. */
+export async function previewProfile(next: Profile): Promise<{ subject: string | null; text: string }> {
+  const name = asProfile(next, () => templateFor('initial', null));
+  const source = next.templates[name] ?? (await templateFile(name));
+  return asProfile(next, () => {
+    const company = { name: 'Acme', openRole: null };
+    const lead = { name: 'Priya', personalizedLine: openingLine(company, activeField().line.examples[0]!) };
+    const values = { ...templateValues({ lead, company }, next.samples), ...(env.SENDER_NAME ? {} : { senderName: 'Your Name', senderFirstName: 'You' }) };
+    const { subject, text } = renderTemplate(parseTemplate(name, source), values, HINTS);
+    return { subject, text };
+  });
+}
+
+/** Everything the Setup page shows. */
+export async function setupView() {
+  const saved = await loadProfile();
+  const shipped = await Promise.all(TEMPLATE_NAMES.map(async (name) => [name, await templateFile(name)] as const));
+  return {
+    saved: profileSaved(),
+    profile: saved,
+    senderName: env.SENDER_NAME ?? null,
+    /** Templates as shipped, to start an edit from or go back to. */
+    templates: Object.fromEntries(shipped),
+    fields: FIELD_KEYS.map((key) => {
+      const { label, companies, defaults, experimental } = fieldFor(key, { name: '', siteWords: [], nameWords: [] });
+      return key === 'custom'
+        ? { key, label: 'Something else', companies: '', defaults: { role: '', jobTitle: '', intro: '' }, experimental }
+        : { key, label, companies, defaults, experimental };
+    }),
+  };
+}

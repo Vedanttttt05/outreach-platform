@@ -64,6 +64,17 @@ export function setActiveProfile(profile: Profile, saved = true): void {
   active = activate(profile, saved);
 }
 
+/** Runs `work` as if `other` were saved, for a preview. Synchronous only: nothing else may run meanwhile. */
+export function asProfile<T>(other: Profile, work: () => T): T {
+  const before = active;
+  active = activate(other, true);
+  try {
+    return work();
+  } finally {
+    active = before;
+  }
+}
+
 export const profile = (): Profile => active.profile;
 /** The Setup page has been filled in. */
 export const profileSaved = (): boolean => active.saved;

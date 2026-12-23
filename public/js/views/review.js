@@ -182,7 +182,7 @@ function leadCard(lead, view, minScore) {
             ${c.id ? pitchControl(c) : ''}
             ${c.productName ? html`<span class="fact" title="Its own product, named by the AI check and backed up by its site">${icon('box')}Sells <strong>${c.productName}</strong></span>` : ''}
             ${lead.project
-              ? html`<span class="fact" title="Picked from templates/projects.json by the tech and topics on their site">${icon('folder')}Mentions <strong>${lead.project.name}</strong>${lead.project.because.length ? ` (matches ${lead.project.because.join(', ')})` : ''}</span>`
+              ? html`<span class="fact" title="Picked from your work samples (Setup page) by the tools and topics on their site">${icon('folder')}Mentions <strong>${lead.project.name}</strong>${lead.project.because.length ? ` (matches ${lead.project.because.join(', ')})` : ''}</span>`
               : ''}
             ${keywords.length ? html`<span class="fact">${icon('cpu')}<span class="chips">${keywords.slice(0, 6).map((k) => html`<span class="chip">${k}</span>`)}${keywords.length > 6 ? html`<span class="chip chip-more">+${keywords.length - 6}</span>` : ''}</span></span>` : ''}
           </div>`
@@ -208,12 +208,12 @@ function leadCard(lead, view, minScore) {
 /** What the company's first email asks for, and the role for a job; changing it rewrites the email around the line. */
 function pitchControl(c) {
   const job = c.pitch === 'job';
-  return html`<span class="fact pitch" title="What the first email asks for. A job email says when you graduate and names the role (templates/job-initial.md).">${icon('briefcase')}Asks for
+  return html`<span class="fact pitch" title="What the first email asks for. A job email names the role, and says when you graduate if you filled that in.">${icon('briefcase')}Asks for
     <select name="pitch" data-company="${c.id}" aria-label="What the email asks for">
       <option value="internship" ${job ? '' : 'selected'}>an internship</option>
       <option value="job" ${job ? 'selected' : ''}>a full-time job</option>
     </select>
-    ${job ? html`<input type="text" name="role" data-company="${c.id}" value="${c.openRole ?? ''}" placeholder="Role: Backend engineer" maxlength="120" aria-label="The role they're hiring for">` : ''}</span>`;
+    ${job ? html`<input type="text" name="role" data-company="${c.id}" value="${c.openRole ?? ''}" placeholder="Role, as they name it" maxlength="120" aria-label="The role they're hiring for">` : ''}</span>`;
 }
 
 function addDrawer() {
@@ -242,8 +242,8 @@ function addDrawer() {
         </div>
       </fieldset>
       <label class="field" data-role-field><span class="field-label">Role <em>optional</em></span>
-        <input type="text" name="role" placeholder="Backend Engineer" maxlength="120">
-        <small>As their post names it: “I'd like to apply for the Backend Engineer role.” Left empty: “I'd like to join your team as a backend engineer.”</small>
+        <input type="text" name="role" placeholder="As their job post names it" maxlength="120">
+        <small>Left empty, the email asks to join as the job title on your Setup page.</small>
       </label>
       <div class="pick-found" id="pick-found" hidden></div>
       <div class="actions"><button class="btn btn-primary" type="submit">${icon('plus')}Add</button></div>
@@ -335,7 +335,7 @@ function previewDrawer(preview) {
     ${drawerClose()}
     <div class="drawer-head"><div class="grow">
       <h1>Email preview</h1>
-      <div class="sub-line">Exactly what this contact would receive. Change the wording in <code>${preview.template ?? 'templates/initial.md'}</code>.</div>
+      <div class="sub-line">Exactly what this contact would receive. Change the wording on the <a href="#/setup">Setup page</a>.</div>
     </div></div>
     ${preview.setupIssues.length
       ? html`<div class="banner banner-warn" style="margin-top:16px">${icon('alert')}<div><strong>Fix before sending:</strong><ul>${preview.setupIssues.map((i) => html`<li>${i}</li>`)}</ul></div></div>`

@@ -143,7 +143,7 @@ export function templateValues({ lead, company }: EmailParts, projects: readonly
   };
 }
 
-const HINTS: Record<string, string> = {
+export const HINTS: Record<string, string> = {
   company: 'this contact has no company',
   personalizedLine: 'run `npm run personalize` or write one when reviewing',
   senderName: 'set SENDER_NAME in .env',

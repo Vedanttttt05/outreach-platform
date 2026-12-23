@@ -252,7 +252,7 @@ function scoresCard(data) {
       <div class="card-foot">
         <button class="btn btn-sm" data-action="recalculate" title="After editing SCORE_POINTS or MIN_SCORE: applies them to every scored company in seconds, without reading sites again">${icon('refresh')}Recalculate</button>
         <button class="btn btn-sm" data-action="fitcheck" ${config.ollama.problem ? 'disabled' : ''}
-          title="${config.ollama.problem ?? `${config.ollama.model} reads each company near or above MIN_SCORE: training institutes, hardware shops and agencies lose 4 points, real software companies gain 1`}">${icon('sparkles')}AI check</button>
+          title="${config.ollama.problem ?? `${config.ollama.model} reads each company near or above MIN_SCORE: other kinds of business lose 4 points, companies that do ${config.field.work} gain 1`}">${icon('sparkles')}AI check</button>
         ${config.ollama.problem ? html`<span class="muted small">Needs Ollama: ${config.ollama.problem}.</span>` : ''}
       </div>
     </div>`;
@@ -266,7 +266,7 @@ function sourcesCard(config) {
     <div class="card">
       <div class="card-head"><div><h2>Sources and services</h2><p>Keys live in <code>.env</code>; restart the UI after changing them.</p></div></div>
       <ul class="source-grid">
-        ${SOURCES.map(([key, name, hint]) => {
+        ${SOURCES.filter(([key]) => key in config.sources).map(([key, name, hint]) => {
           const on = config.sources[key];
           if (on === true) return row('on', name, hint.includes('_') ? 'Key set' : hint, 'On');
           if (key === 'list') return row('on', name, hint, 'Import');
@@ -347,7 +347,7 @@ export async function render(root) {
     <div class="page-header">
       <div>
         <h1>Overview</h1>
-        <p>Find small software companies, score how well they fit a backend internship, then reach out.</p>
+        <p>Find ${data.config.field.companies}, score how well they fit you, then reach out. <a href="#/setup">Change what you look for</a></p>
       </div>
       ${data.config.dryRun ? html`<div class="actions"><span class="pill status-sent" title="DRY_RUN=true in .env: sending writes to logs/dry-run.log instead">${icon('info')}Dry run on</span></div>` : ''}
     </div>

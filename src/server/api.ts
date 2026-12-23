@@ -36,13 +36,15 @@ import {
   type LinkedinNoteCompany,
 } from '../services/composer.js';
 import { RETRY_UNREACHABLE_WHERE } from '../services/enrichment.js';
-import { isGoodKind, isProductCompany, kindLabel, PRODUCT_COMPANY_WHERE } from '../services/fitCheck.js';
+import { isGoodKind, isProductCompany, kindLabel, parseStoredVerdict, PRODUCT_COMPANY_WHERE } from '../services/fitCheck.js';
 import { bboxSizeKm, geocodeCity } from '../services/geocoder.js';
 import { checkInbox, type InboxSummary } from '../services/inbox.js';
 import { linkedinSearchLinks, parseStoredPeople } from '../services/linkedin.js';
 import { ollamaStatus } from '../services/ollama.js';
 import { markReplied, nextFollowupAt, outreachResults, outreachStatus, runOutreach, sendTestEmail, type OutreachSummary } from '../services/outreach.js';
 import { addPick, lookUp, setPitch } from '../services/picks.js';
+import { activeField, profile } from '../services/activeProfile.js';
+import { changesField, fieldChangeCost, parseProfile, previewProfile, saveProfile, setupView, switchField } from '../services/profile.js';
 import { loadProjects } from '../services/projects.js';
 import { quotaUsed } from '../services/quota.js';
 import type { RecalculateSummary } from '../services/rescore.js';
@@ -130,7 +132,7 @@ const outreachQuery = z.object({
 const linkedinQuery = z.object({
   q: z.string().trim().optional(),
   city: z.coerce.number().int().positive().optional(),
-  /** Fit score at least this (3 = backend work, whatever the contacts). */
+  /** Fit score at least this (3 = your kind of work on its site, whatever the contacts). */
   minFit: z.coerce.number().int().default(3),
   /** Companies with an email contact, without one, or either. */
   email: z.enum(['any', 'with', 'without']).default('any'),
@@ -250,6 +252,8 @@ const COMPANY_ORDER: Record<z.infer<typeof companyQuery>['sort'], Prisma.Company
 /** Startup lists uploaded from the UI (Overview > Import a list), read by the "list" source. */
 const IMPORTS_DIR = fileURLToPath(new URL('../../data/imports/', import.meta.url));
 const MAX_IMPORT_MB = 200;
+/** How long changing fields waits for running jobs to stop at their next step. */
+const FIELD_CHANGE_WAIT_MS = 20_000;
 
 export interface ApiOptions {
   autopilot?: Autopilot;
@@ -296,7 +300,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         minScore: env.MIN_SCORE,
         dryRun: env.DRY_RUN,
         dailyLimit: env.DAILY_LIMIT,
-        sources: {
+        sources: Object.fromEntries(Object.entries({
           overpass: true,
           overture: true,
           yc: true,
@@ -307,7 +311,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
           github: Boolean(env.GITHUB_TOKEN),
           list: 'import a CSV',
           mca: 'needs a CSV file (CLI only)',
-        },
+        }).filter(([name]) => activeField().sources.includes(name))),
+        field: { companies: activeField().companies, work: activeField().work },
         hunter: { enabled: Boolean(env.HUNTER_API_KEY), used: hunterUsed, limit: env.HUNTER_MONTHLY_LIMIT },
         ollama: { model: ollama.model, problem: ollama.problem },
       },
@@ -440,7 +445,17 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
     });
     if (!company) throw new NotFoundError('Company not found');
     const note = await linkedinNoteMaker();
-    return { ...company, city: company.city?.name ?? null, minScore: env.MIN_SCORE, linkedin: linkedinView(company, note), product: isProductCompany(company) };
+    const verdict = parseStoredVerdict(company.fitCheck);
+    return {
+      ...company,
+      city: company.city?.name ?? null,
+      minScore: env.MIN_SCORE,
+      linkedin: linkedinView(company, note),
+      product: isProductCompany(company),
+      // Products only count in fields that look for them (software).
+      productField: activeField().scoring.productBonus,
+      fitCheck: verdict && { ...verdict, label: kindLabel(verdict), work: activeField().work },
+    };
   });
 
   app.patch('/api/companies/:id/linkedin', async (request) => {
@@ -576,7 +591,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       return {
         ...lead,
         greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK,
-        company: company && { ...companyFields, city: company.city?.name ?? null, product: isProductCompany(company) },
+        company: company && { ...companyFields, pitch: company.pitch ?? profile().ask, city: company.city?.name ?? null, product: isProductCompany(company) },
         project: match && { name: match.project.name, because: match.sharedTech.length ? match.sharedTech : match.topics },
         // The email around the opening line, so the card reads like the email it edits.
         context: template ? lineContext(template, { lead, company }, projects) : null,
@@ -1003,6 +1018,36 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
   app.post('/api/jobs/interrupted/dismiss', async () => {
     jobs.takeInterrupted();
     return { ok: true };
+  });
+
+  // ─── Setup ────────────────────────────────────────────────────────────────
+
+  app.get('/api/profile', async () => setupView());
+
+  app.post('/api/profile/preview', async (request) => previewProfile(parseProfile(request.body)));
+
+  app.put('/api/profile', async (request) => {
+    const { confirmed, profile: input } = z.object({ confirmed: z.boolean().default(false), profile: z.unknown() }).parse(request.body);
+    const next = parseProfile(input);
+    const cost = changesField(next) ? await fieldChangeCost() : null;
+    if (!cost || (cost.scored === 0 && cost.approved === 0)) {
+      await saveProfile(next);
+      return { saved: true, started: [] };
+    }
+    // Another kind of company: every score and approval was for the old one, so ask before starting over.
+    if (!confirmed) return { saved: false, cost };
+    if (autopilot) await autopilot.setSendingPaused(true);
+    const { queued, running } = jobs.list();
+    for (const job of [...queued, ...running]) if (job.type !== 'inbox') jobs.cancel(job.id);
+    await jobs.waitForRunning(FIELD_CHANGE_WAIT_MS);
+    if (jobs.list().running.some((job) => job.type !== 'inbox')) {
+      throw new UserError('A job is still finishing its current step. Sending is paused; try again in a minute.');
+    }
+    await switchField(next);
+    const activeCities = await prisma.city.count({ where: { active: true } });
+    // Search again for the new kind of company, then score everything (new and known) for it.
+    const started = activeCities > 0 ? [startDiscover({}), startScore({})].map((job) => job.label) : [];
+    return { saved: true, started };
   });
 
   // ─── Importing a list ─────────────────────────────────────────────────────

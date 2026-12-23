@@ -7,8 +7,9 @@ import * as linkedin from './views/linkedin.js';
 import * as outreach from './views/outreach.js';
 import * as overview from './views/overview.js';
 import * as review from './views/review.js';
+import * as setup from './views/setup.js';
 
-const VIEWS = { '': overview, cities, companies, review, linkedin, outreach, jobs };
+const VIEWS = { '': overview, cities, companies, review, linkedin, outreach, jobs, setup };
 const root = document.getElementById('view');
 let currentView = overview;
 
@@ -94,7 +95,7 @@ let stale = false;
 /** Redraws the page with what a finished job changed, unless that would close an open drawer or throw away
  * what is being typed: then it waits until the drawer closes. */
 function showNewData() {
-  if (drawerOpen() || isEditing()) {
+  if (drawerOpen() || isEditing() || currentView.hasUnsaved?.()) {
     stale = true;
     return;
   }
@@ -174,7 +175,15 @@ themeSwitch.addEventListener('click', (event) => {
 });
 showTheme();
 
+/** A new install starts on the Setup page. */
+async function firstVisit() {
+  if (parseHash().name) return;
+  const { saved } = await api.profile().catch(() => ({ saved: true }));
+  if (!saved && !parseHash().name) location.hash = '#/setup';
+}
+
 renderRoute();
+firstVisit();
 poll();
 refreshNavCounts();
 setInterval(refreshNavCounts, 30_000);

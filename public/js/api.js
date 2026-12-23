@@ -15,6 +15,11 @@ const query = (params) => {
 };
 
 export const api = {
+  /** Who you are and what you look for (Setup page). */
+  profile: () => request('GET', '/api/profile'),
+  previewProfile: (profile) => request('POST', '/api/profile/preview', profile),
+  /** { saved: false, cost } when it changes the field and wasn't confirmed. */
+  saveProfile: (profile, confirmed) => request('PUT', '/api/profile', { profile, confirmed }),
   overview: () => request('GET', '/api/overview'),
   navCounts: () => request('GET', '/api/nav'),
   cities: () => request('GET', '/api/cities'),

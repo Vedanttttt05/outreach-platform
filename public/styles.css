@@ -3341,3 +3341,78 @@ details.explain p {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ─── Setup ──────────────────────────────────────────────────────────────── */
+
+.setup-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.setup-form {
+  gap: 0;
+  margin-top: 0;
+}
+
+.setup-form .card,
+.setup-group,
+.sample {
+  display: grid;
+  gap: 16px;
+}
+
+.setup-form .card-head {
+  margin-bottom: 0;
+}
+
+.setup-group[hidden] {
+  display: none;
+}
+
+.setup-form textarea {
+  width: 100%;
+  padding: 8px 10px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.sample {
+  padding: 14px 0 18px;
+  border-top: 1px solid var(--border);
+}
+
+.sample-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.setup-emails:not([open]) > :not(summary) {
+  display: none;
+}
+
+.setup-emails summary {
+  cursor: pointer;
+}
+
+.setup-emails summary h2 {
+  display: inline;
+  margin: 0;
+}
+
+.setup-preview {
+  position: sticky;
+  top: 18px;
+}
+
+@media (max-width: 1000px) {
+  .setup-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .setup-preview {
+    position: static;
+  }
+}
