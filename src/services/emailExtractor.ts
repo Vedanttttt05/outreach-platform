@@ -139,13 +139,13 @@ function isRoleCompound(token: string): boolean {
   return false;
 }
 
-/** "acme.infotech", "itsupport", "basudebit": a business or department rather than a person. */
+/** "acme.infotech", "itsupport", "rajendrait": a business or department rather than a person. */
 /** "salesva", "infoin", "careersx": a mailbox word with a few letters stuck on (a branch or person code). */
 export const isMailboxWithSuffix = (token: string): boolean => MAILBOX_PREFIX_REGEX.test(token);
 
 function looksLikeBusiness(local: string, tokens: readonly string[]): boolean {
   if (BUSINESS_WORDS_REGEX.test(local) || tokens.some((t) => isRoleWord(t) || isRoleCompound(t) || isMailboxWithSuffix(t))) return true;
-  // Plenty of names end in "it" (Amit, Abhijit, Harshit) but they're short; "basudebit" is "<name> IT".
+  // Plenty of names end in "it" (Amit, Abhijit, Harshit) but they're short; "rajendrait" is "<name> IT".
   return tokens.some((t) => t.length >= 9 && t.endsWith('it'));
 }
 
@@ -209,7 +209,7 @@ export function isDepartmentMailbox(tokens: readonly string[]): boolean {
   return tokens.some((token) => LONG_GENERIC_WORDS.some((word) => token.length > word.length && token.includes(word)));
 }
 
-/** "kosh@koshex.com", "acme@acme.in": the company's own name as a mailbox, not somebody's first name. */
+/** "acme@acmex.in", "acme@acme.in": the company's own name as a mailbox, not somebody's first name. */
 function isCompanyMailbox(email: string): boolean {
   const plain = (text: string) => text.replace(/[._-]/g, '');
   const local = plain(email.slice(0, email.indexOf('@')));

@@ -53,11 +53,11 @@ describe('Wikidata', () => {
 });
 
 describe('Hacker News', () => {
-  const zenskarPost = {
+  const acmebillPost = {
     id: 101,
     html:
-      'Zenskar | Bengaluru, India (Hybrid) | Senior Backend Engineer<p>Zenskar is a revenue automation platform.' +
-      ' Apply: <a href="https://evolve.keka.com/careers/applyjob/36861">keka</a> or write to nitya [at] zenskar.com',
+      'Acmebill | Bengaluru, India (Hybrid) | Senior Backend Engineer<p>Acmebill is a revenue automation platform.' +
+      ' Apply: <a href="https://evolve.keka.com/careers/applyjob/36861">keka</a> or write to asha [at] acmebill.com',
   };
   const logenPost = {
     id: 102,
@@ -69,10 +69,10 @@ describe('Hacker News', () => {
 
   it('reads the name, site, contact and where to apply from a post', () => {
     // The careers site is a job board, so the site comes from the contact's email.
-    expect(parsePost(zenskarPost)).toMatchObject({
-      name: 'Zenskar',
-      website: 'https://zenskar.com',
-      emails: ['nitya@zenskar.com'],
+    expect(parsePost(acmebillPost)).toMatchObject({
+      name: 'Acmebill',
+      website: 'https://acmebill.com',
+      emails: ['asha@acmebill.com'],
       jobsUrl: 'https://evolve.keka.com/careers/applyjob/36861',
       hiring: true,
       source: 'HN',
@@ -82,11 +82,11 @@ describe('Hacker News', () => {
   });
 
   it('keeps posts that name the city, with the HN link when there is no careers page', () => {
-    const mumbai = { id: 104, html: 'Mosaic Wellness | Mumbai, India | ONSITE<p>Email ayush@mosaicwellness.in' };
-    const found = postsInCity([zenskarPost, mumbai, seeker, zenskarPost], 'Bengaluru');
-    expect(found.map((c) => [c.name, c.locality])).toEqual([['Zenskar', 'Bengaluru']]);
+    const mumbai = { id: 104, html: 'Acme Wellness | Mumbai, India | ONSITE<p>Email kabir@acmewellness.in' };
+    const found = postsInCity([acmebillPost, mumbai, seeker, acmebillPost], 'Bengaluru');
+    expect(found.map((c) => [c.name, c.locality])).toEqual([['Acmebill', 'Bengaluru']]);
     expect(postsInCity([mumbai], 'Mumbai')).toMatchObject([
-      { website: 'https://mosaicwellness.in', jobsUrl: 'https://news.ycombinator.com/item?id=104' },
+      { website: 'https://acmewellness.in', jobsUrl: 'https://news.ycombinator.com/item?id=104' },
     ]);
   });
 
@@ -120,11 +120,11 @@ describe('Startup lists', () => {
   });
 
   it('needs a saved city, and a tech industry when there is one', () => {
-    const record = { name: 'Zenskar', city: 'Bangalore', website: 'https://zenskar.com', industry: 'Enterprise Software, SaaS' };
+    const record = { name: 'Acmebill', city: 'Bangalore', website: 'https://acmebill.com', industry: 'Enterprise Software, SaaS' };
     const options = { hasIndustry: true, product: false };
     expect(evaluateListRecord(record, cities, options)).toMatchObject({
       city: bengaluru,
-      company: { website: 'https://zenskar.com', locality: 'Bengaluru', source: 'CSV' },
+      company: { website: 'https://acmebill.com', locality: 'Bengaluru', source: 'CSV' },
     });
     expect(evaluateListRecord({ ...record, industry: 'Food & Beverages, Food Processing' }, cities, options)).toEqual({ skipped: 'industry' });
     expect(evaluateListRecord({ ...record, city: 'Kochi' }, cities, options)).toEqual({ skipped: 'city' });
@@ -137,7 +137,7 @@ describe('Startup lists', () => {
   it('reads a CSV and buckets its rows by city, whatever the encoding', async () => {
     const lines = [
       headers.join(','),
-      '05-10-2026,Karnataka,Bengaluru,Zenskár,ZENSKAR PRIVATE LIMITED,U1,https://zenskar.com,Scaling,Enterprise Software,SaaS,Billing',
+      '05-10-2026,Karnataka,Bengaluru,Acmebíll,ACMEBILL PRIVATE LIMITED,U1,https://acmebill.com,Scaling,Enterprise Software,SaaS,Billing',
       '05-10-2026,Maharashtra,Pune,Chai Co,CHAI CO PVT LTD,U2,https://chai.co,Validation,Food & Beverages,Food Processing,',
       '05-10-2026,Maharashtra,Pune,"Fleet, Inc.",FLEET PVT LTD,U3,fleet.in,Prototype,AI,Machine Learning,"Platform, SaaS"',
     ].join('\n');
@@ -147,7 +147,7 @@ describe('Startup lists', () => {
       await writeFile(join(dir, name), data);
       const source = new StartupListSource(join(dir, name), cities);
       expect(await source.discover(pune)).toMatchObject([{ name: 'Fleet, Inc.', description: 'AI, Machine Learning, Platform, SaaS' }]);
-      expect((await source.discover(bengaluru)).map((c) => c.name)).toEqual(['Zenskár']);
+      expect((await source.discover(bengaluru)).map((c) => c.name)).toEqual(['Acmebíll']);
     }
   });
 });

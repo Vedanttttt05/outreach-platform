@@ -22,10 +22,10 @@ describe('overpass', () => {
   it('maps tags to a company', () => {
     const result = mapOverpassElement(
       node({
-        name: 'Famic Technologies Pvt Ltd',
+        name: 'Acme Technologies Pvt Ltd',
         landuse: 'commercial', // real companies are sometimes mapped as campus areas
-        website: 'famictech.com',
-        'contact:email': 'info@famictech.com',
+        website: 'acmetech.com',
+        'contact:email': 'info@acmetech.com',
         phone: '+91 20 1234 5678',
         'addr:housenumber': 'Office 301',
         'addr:street': 'Magarpatta City',
@@ -35,10 +35,10 @@ describe('overpass', () => {
     );
     expect(result).toEqual({
       company: {
-        name: 'Famic Technologies Pvt Ltd',
+        name: 'Acme Technologies Pvt Ltd',
         source: 'OVERPASS',
-        website: 'famictech.com',
-        emails: ['info@famictech.com'],
+        website: 'acmetech.com',
+        emails: ['info@acmetech.com'],
         phone: '+91 20 1234 5678',
         address: 'Office 301, Magarpatta City, Pune, 411013',
         description: null,
@@ -205,7 +205,7 @@ describe('github', () => {
   });
 
   it('flags orgs with academic email or website domains', () => {
-    expect(looksLikeCommunityOrg({ ...org('labx', 'Lab X'), email: 'labx@siberindia.edu.in' })).toBe(true);
+    expect(looksLikeCommunityOrg({ ...org('labx', 'Lab X'), email: 'labx@acme.edu.in' })).toBe(true);
     expect(looksLikeCommunityOrg({ ...org('labx', 'Lab X'), blog: 'https://labx.ac.in/' })).toBe(true);
     expect(looksLikeCommunityOrg({ ...org('acme', 'Acme'), email: 'hello@education.com', blog: 'https://acme.edutech.io' })).toBe(
       false,

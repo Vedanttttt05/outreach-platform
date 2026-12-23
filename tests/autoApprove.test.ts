@@ -3,11 +3,11 @@ import { autoApproveProblem, inAutoApproveArea } from '../src/services/review.js
 
 it('approves people at their company automatically', () => {
   for (const [email, name] of [
-    ['akash@cashfree.com', 'Akash Sinha'],
-    ['sparsh@wingify.com', 'Sparsh'],
-    ['founders@cardboard.ai', null],
-    ['rohit.prakash@genvest.ai', 'Rohit Prakash'],
-    ['arun.nair@vayavyalabs.com', 'Arun Nair'],
+    ['asha@acme.in', 'Asha Rao'],
+    ['kabir@acme.in', 'Kabir'],
+    ['founders@acme.in', null],
+    ['rahul.verma@acme.in', 'Rahul Verma'],
+    ['priya.patel@acme.in', 'Priya Patel'],
   ] as const) {
     expect(autoApproveProblem(email, name), email).toBeNull();
   }
@@ -15,11 +15,11 @@ it('approves people at their company automatically', () => {
 
 it('leaves accounts, lists, companies and personal addresses for review', () => {
   for (const [email, name] of [
-    ['renewals@eonesolutions.com', 'Renewals'],
-    ['ttdemo@talentrackr.com', 'Ttdemo'],
-    ['niit@agentgrow.io', 'NIIT Limited'],
-    ['popular@gopareto.com', 'Popular Guides'],
-    ['dpuneesh@gmail.com', 'Dpuneesh'],
+    ['renewals@acme.in', 'Renewals'],
+    ['ttdemo@acme.in', 'Ttdemo'],
+    ['niit@acme.in', 'NIIT Limited'],
+    ['popular@acme.in', 'Popular Guides'],
+    ['kmahesh@gmail.com', 'Kmahesh'],
     ['sales.india@acme.com', null],
     ['support@acme.com', 'Acme Support'],
   ] as const) {

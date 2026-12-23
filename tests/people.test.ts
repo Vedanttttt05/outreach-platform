@@ -169,10 +169,10 @@ describe('contacts of a site', () => {
   const classified = (email: string, company = '') => classifyEmail({ email, source: 'SCRAPED_SITE' }, company);
 
   it("doesn't take shared inboxes for people", () => {
-    for (const email of ['comms@mitigata.com', 'gov@spectrocloud.com', 'odr@genvest.ai', 'bewithus@ammras.com', 'kosh@koshex.com', 'acme@acme.in']) {
+    for (const email of ['comms@acme.in', 'gov@acme.in', 'odr@acme.in', 'bewithus@acme.in', 'acme@acmex.in', 'acme@acme.in']) {
       expect(classified(email).confidence, email).toBe('LOW');
     }
-    expect(classified('sahil@retape.ai').confidence).toBe('HIGH');
+    expect(classified('kabir@acme.in').confidence).toBe('HIGH');
     // A person the mail server confirmed stays one, even with the company's name.
     const asha = classifyEmail({ email: 'asha@asha.ai', source: 'NAME_PATTERN', name: 'Asha Rao', role: 'Founder' });
     expect([asha.confidence, asha.kind, asha.name]).toEqual(['HIGH', 'person', 'Asha Rao']);

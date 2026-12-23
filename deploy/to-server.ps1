@@ -5,7 +5,7 @@
   Run it again after code changes to update the server.
 
 .EXAMPLE
-  .\deploy\to-server.ps1 -Server you@100.95.128.98
+  .\deploy\to-server.ps1 -Server you@your-server
 #>
 param(
     [Parameter(Mandatory)] [string] $Server,

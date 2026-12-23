@@ -18,7 +18,7 @@ to the server too. A run already under way on the server stops before its next e
 From the laptop, in the repo, with the server reachable over SSH (home network or Tailscale):
 
 ```powershell
-.\deploy\to-server.ps1 -Server you@100.95.128.98
+.\deploy\to-server.ps1 -Server you@your-server
 ```
 
 It copies the last commit, your `.env` (with `AUTOPILOT_TASKS=send,inbox`) and your resume, runs

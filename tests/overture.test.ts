@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { evaluateOverturePlace, type OverturePlace } from '../src/sources/overture.js';
 
 const place = (overrides: Partial<OverturePlace>): OverturePlace => ({
-  name: 'Skyscript Technologies',
+  name: 'Acmescript Technologies',
   category: 'software_development',
   basicCategory: 'technical_service',
-  websites: ['http://skyscript.net/'],
-  emails: ['info@skyscript.net'],
+  websites: ['http://acmescript.in/'],
+  emails: ['info@acmescript.in'],
   phones: ['+91 22 1234 5678', '+91 98765 43210'],
   street: 'Plot 5, Sector 30A',
   locality: 'Navi Mumbai',
@@ -18,12 +18,12 @@ const place = (overrides: Partial<OverturePlace>): OverturePlace => ({
 
 describe('evaluateOverturePlace', () => {
   it('maps an IT-category place, preferring the real website over a social page', () => {
-    expect(evaluateOverturePlace(place({ websites: ['https://www.facebook.com/skyscript', 'http://skyscript.net/'] }))).toEqual({
+    expect(evaluateOverturePlace(place({ websites: ['https://www.facebook.com/acmescript', 'http://acmescript.in/'] }))).toEqual({
       company: {
-        name: 'Skyscript Technologies',
+        name: 'Acmescript Technologies',
         source: 'OVERTURE',
-        website: 'http://skyscript.net/',
-        emails: ['info@skyscript.net'],
+        website: 'http://acmescript.in/',
+        emails: ['info@acmescript.in'],
         phone: '+91 22 1234 5678; +91 98765 43210',
         address: 'Plot 5, Sector 30A, Navi Mumbai, 400703',
         lat: 19.0771,
