@@ -175,15 +175,19 @@ themeSwitch.addEventListener('click', (event) => {
 });
 showTheme();
 
-/** A new install starts on the Setup page. */
-async function firstVisit() {
-  if (parseHash().name) return;
-  const { saved } = await api.profile().catch(() => ({ saved: true }));
-  if (!saved && !parseHash().name) location.hash = '#/setup';
+/** Draws the first page: Setup on a new install. Decided before drawing, so a slow Overview can't land on top of it. */
+async function start() {
+  if (!parseHash().name) {
+    const { saved } = await api.profile().catch(() => ({ saved: true }));
+    if (!saved && !parseHash().name) {
+      location.hash = '#/setup'; // draws it
+      return;
+    }
+  }
+  renderRoute();
 }
 
-renderRoute();
-firstVisit();
+start();
 poll();
 refreshNavCounts();
 setInterval(refreshNavCounts, 30_000);

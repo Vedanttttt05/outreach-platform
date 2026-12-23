@@ -147,7 +147,7 @@ export async function render(root) {
     root.querySelector('[data-custom]').hidden = chosen.key !== 'custom';
     root.querySelector('[data-field-note]').textContent =
       (chosen.companies ? `Looks for ${chosen.companies}.` : 'You describe the companies below.') +
-      (chosen.experimental ? ' This field is new: read the first emails closely before approving them.' : '');
+      (chosen.key === 'custom' ? ' Read the first emails closely before approving them.' : chosen.experimental ? ' This field is new: read the first emails closely before approving them.' : '');
     elements.role.placeholder = chosen.defaults.role || 'the work you want';
     elements.jobTitle.placeholder = chosen.defaults.jobTitle || 'what you’d be hired as';
     elements.intro.placeholder = chosen.defaults.intro || 'a final-year student';
@@ -185,7 +185,7 @@ export async function render(root) {
       const ok = confirm(
         `This looks for a different kind of company, so scoring starts over.\n\n` +
           `• Sending is paused until you resume it on the Outreach page\n` +
-          `• ${fmt.number(approved)} approved emails that haven't gone out return to Review\n` +
+          `• ${approved === 1 ? "1 approved email that hasn't gone out returns" : `${fmt.number(approved)} approved emails that haven't gone out return`} to Review\n` +
           `• ${fmt.number(scored)} companies are read and scored again, which can take hours\n\n` +
           `Emails already sent and their replies stay as they are. Continue?`,
       );
@@ -198,7 +198,10 @@ export async function render(root) {
       window.dispatchEvent(new CustomEvent('job:started'));
     } else {
       toast(data.saved ? 'Saved' : 'Saved. Next: add a city to search in.', 'success');
-      if (!data.saved) location.hash = '#/cities';
+      if (!data.saved) {
+        location.hash = '#/cities'; // draws that page
+        return;
+      }
     }
     await render(root);
   };
