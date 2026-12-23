@@ -30,6 +30,9 @@ const isValidTimeZone = (tz: string) => {
 export const AUTOPILOT_TASKS = ['send', 'inbox', 'upkeep', 'discovery'] as const;
 export type AutopilotTask = (typeof AUTOPILOT_TASKS)[number];
 
+/** "Navi-Mumbai " and "navi mumbai" are the same place. */
+export const placeKey = (name: string) => name.replace(/-/g, ' ').toLowerCase().trim().replace(/\s+/g, ' ');
+
 const envSchema = z
   .object({
     DATABASE_URL: z
@@ -76,6 +79,13 @@ const envSchema = z
 
     MIN_SCORE: intWithDefault(5),
     AUTO_APPROVE_MIN_SCORE: optionalInt,
+    /**
+     * Auto-approve only companies in these places (saved city, or the locality its listing states), comma-
+     * separated: "Mumbai,Navi Mumbai,Panvel,Raigad". Empty: any city. Everything else waits in Review.
+     */
+    AUTO_APPROVE_CITIES: z
+      .preprocess(blankToUndefined, z.string().default(''))
+      .transform((value) => value.split(',').map(placeKey).filter(Boolean)),
     /**
      * Review and email shared inboxes too (info@, support@, sales@...). Off: a company is only emailed
      * through a named person, a founder's mailbox or its HR/careers mailbox.

@@ -1,7 +1,8 @@
-import { env } from '../config/env.js';
+import { env, placeKey } from '../config/env.js';
 import { prisma, type LeadStatus, type Prisma } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, resumeFile, resumeName, sendingSetupIssues } from './composer.js';
+import { isDepartmentMailbox, isFreeEmail } from './emailExtractor.js';
 import { PRODUCT_COMPANY_WHERE } from './fitCheck.js';
 import { MAILBOX_NOT_GONE } from './rescore.js';
 import { rankByCompany, RANKED_LEAD_SELECT, type CompanyGroup, type RankedLead } from './priority.js';
@@ -158,15 +159,50 @@ export async function approveAll(minScore: number, city?: number): Promise<numbe
 }
 
 /**
+ * Words in a contact's name or mailbox that mean an organisation, a list or an account rather than a
+ * person: "NIIT Limited", "Popular Guides", renewals@, ttdemo@.
+ */
+const NOT_A_PERSON =
+  /(?:^|[^a-z])(?:limited|ltd|pvt|private|inc|llp|llc|corp|company|technologies|solutions|systems|services|guides?|team|support|admin|office|desk|renewals?|subscriptions?|orders?|noreply)(?:$|[^a-z])|demo|test/i;
+
+/** Why this contact needs a person's look before it's emailed, or null when auto-approve may send it. */
+export function autoApproveProblem(email: string, name: string | null): string | null {
+  const local = email.slice(0, email.indexOf('@')).toLowerCase();
+  if (isFreeEmail(email)) return "a personal address (Gmail...), not the company's";
+  if (NOT_A_PERSON.test(local) || isDepartmentMailbox(local.split(/[._+\-\d]+/).filter(Boolean))) {
+    return 'a department or account mailbox, not a person';
+  }
+  return name && NOT_A_PERSON.test(name) ? `the name "${name}" isn't a person's` : null;
+}
+
+/** AUTO_APPROVE_CITIES: the company's saved city or its listing's locality is one of them (any, when empty). */
+export const inAutoApproveArea = (city: string | null, locality: string | null, places: readonly string[]): boolean =>
+  places.length === 0 || [city, locality].some((place) => place !== null && places.includes(placeKey(place)));
+
+/**
  * AUTO_APPROVE_MIN_SCORE: queued leads with a HIGH-confidence contact and an opening line, at companies
- * scoring at least that, become READY without a review. Returns how many (0 when disabled).
+ * scoring at least that, become READY without a review. Contacts that don't look like a person's own
+ * mailbox (autoApproveProblem), or whose mail server didn't confirm the mailbox (unless SEND_UNCONFIRMED),
+ * stay in Review. Returns how many (0 when disabled).
  */
 export async function autoApprove(): Promise<number> {
   if (env.AUTO_APPROVE_MIN_SCORE === undefined) return 0;
-  const where: Prisma.LeadWhereInput = {
-    AND: [leadWhere({ view: 'review', minScore: env.AUTO_APPROVE_MIN_SCORE }), { confidence: 'HIGH' }, HAS_LINE],
-  };
-  const { count } = await prisma.lead.updateMany({ where, data: { status: 'READY' } });
+  const candidates = await prisma.lead.findMany({
+    where: {
+      AND: [
+        leadWhere({ view: 'review', minScore: env.AUTO_APPROVE_MIN_SCORE }),
+        { confidence: 'HIGH' },
+        HAS_LINE,
+        // Unconfirmed mailboxes get no first email (SEND_UNCONFIRMED), so they wait in Review.
+        env.SEND_UNCONFIRMED ? {} : { mailboxCheck: 'valid' },
+      ],
+    },
+    select: { id: true, email: true, name: true, company: { select: { locality: true, city: { select: { name: true } } } } },
+  });
+  const ids = candidates
+    .filter(({ email, name, company }) => inAutoApproveArea(company?.city?.name ?? null, company?.locality ?? null, env.AUTO_APPROVE_CITIES) && !autoApproveProblem(email, name))
+    .map((lead) => lead.id);
+  const { count } = await prisma.lead.updateMany({ where: { AND: [{ id: { in: ids }, status: 'NEW' }, HAS_LINE] }, data: { status: 'READY' } });
   return count;
 }
 
