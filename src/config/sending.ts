@@ -36,3 +36,9 @@ export const OPT_OUT = /\bunsubscribe\b|\bremove me\b|\bstop (?:emailing|mailing
 
 /** Where a reply stops and the quoted earlier email begins. */
 export const QUOTE_START = /^(?:>|On .{5,200}wrote:?$|-{2,}\s*Original Message\s*-{2,}|_{5,}|From: .+|Sent from my )/im;
+
+/** Answer replies within this many days: after that they're marked as waiting too long. */
+export const REPLY_WITHIN_DAYS = 2;
+
+/** Companies on the LinkedIn page's list each day. Many more invitations than this look like spam to LinkedIn. */
+export const LINKEDIN_A_DAY = 10;

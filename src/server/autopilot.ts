@@ -140,7 +140,7 @@ async function loadFacts(): Promise<Facts> {
   const issues = status.setupIssues;
   return {
     dryRun: status.dryRun,
-    blocked: status.bounceProblem ?? (issues.length > 0 ? `Fix this in .env first: ${issues.join('; ')}` : null),
+    blocked: status.bounceProblem ?? (issues.length > 0 ? `Fix this first: ${issues.join('; ')}` : null),
     mailReady: status.mailConfigured,
     readyToSend: status.readyToSend,
     followupsDue: status.followupsDue,
@@ -364,7 +364,7 @@ export class Autopilot {
     if (facts.sendingPaused) return 'Sending is paused: no email goes out until you resume it on the Outreach page.';
     if (!this.tasks.includes('send')) return "This computer doesn't send (AUTOPILOT_TASKS in .env): your server does, in the same hours.";
     if (!this.state.enabled) return 'Autopilot is off: nothing goes out unless you press Send.';
-    if (facts.dryRun) return 'Dry run is on (DRY_RUN=true in .env): the autopilot only sends for real.';
+    if (facts.dryRun) return 'Dry run is on: the autopilot only sends once real sending is switched on, on the Setup page.';
     return facts.blocked;
   }
 

@@ -106,6 +106,16 @@ export function createGmailMailer(config: MailConfig): Mailer {
   };
 }
 
+/** Logs in to Gmail's SMTP server without sending anything. */
+export async function verifySmtp(config: Pick<MailConfig, 'user' | 'appPassword'>): Promise<void> {
+  const transport = nodemailer.createTransport({ host: GMAIL_SMTP.host, port: GMAIL_SMTP.port, secure: true, auth: { user: config.user, pass: config.appPassword } });
+  try {
+    await transport.verify();
+  } finally {
+    transport.close();
+  }
+}
+
 /** Readable record of an email for logs/dry-run.log. */
 export function describeEmail(from: string, email: OutgoingEmail, when = new Date()): string {
   return [

@@ -43,6 +43,8 @@ export interface ContactsOptions {
   limit?: number;
   /** Look again at companies checked in the last month. */
   force?: boolean;
+  /** Only this company: asks again, and looks for someone else when nobody's mailbox is confirmed. */
+  companyId?: number;
   signal?: AbortSignal;
   onProgress?: (event: ContactsProgress) => void;
 }
@@ -69,7 +71,8 @@ export interface ContactsSummary {
 }
 
 /** Companies that would be worth an email with a named contact, product companies and the best first. */
-async function companiesToCheck({ city, limit, force }: ContactsOptions): Promise<Company[]> {
+async function companiesToCheck({ city, limit, force, companyId }: ContactsOptions): Promise<Company[]> {
+  if (companyId !== undefined) return prisma.company.findMany({ where: { id: companyId, domain: { not: null }, leads: { none: { status: { in: IN_TOUCH } } } } });
   const where: Prisma.CompanyWhereInput = {
     enrichedAt: { not: null },
     domain: { not: null },
@@ -107,8 +110,11 @@ export interface CompanyContacts {
   unconfirmed: number;
 }
 
-/** Checks one company's contacts and looks for its people's addresses. Saves what it learns. */
-export async function checkCompanyContacts(company: Company & { domain: string }, checker: MailboxChecker): Promise<CompanyContacts> {
+/**
+ * Checks one company's contacts and looks for its people's addresses. Saves what it learns. With `askAgain`, answers
+ * from this month are asked again, and a named contact whose mailbox isn't confirmed doesn't end the search.
+ */
+export async function checkCompanyContacts(company: Company & { domain: string }, checker: MailboxChecker, askAgain = false): Promise<CompanyContacts> {
   const leads = await prisma.lead.findMany({ where: { companyId: company.id }, orderBy: { id: 'asc' } });
   let people = mergePeople(parseStoredCompanyPeople(company.people), fromLinkedin(parseStoredPeople(company.linkedinPeople)));
   const now = new Date();
@@ -128,7 +134,7 @@ export async function checkCompanyContacts(company: Company & { domain: string }
   const stale = addDays(now, -RECHECK_AFTER_DAYS);
   const toAsk = leads.filter((lead) => {
     const queued = QUEUED.includes(lead.status) || (lead.status === 'REJECTED' && lead.reviewedAt === null);
-    const fresh = lead.mailboxCheck !== null && lead.mailboxCheckedAt !== null && lead.mailboxCheckedAt > stale;
+    const fresh = !askAgain && lead.mailboxCheck !== null && lead.mailboxCheckedAt !== null && lead.mailboxCheckedAt > stale;
     return queued && !fresh;
   });
   const answers = await checker.checkMany(toAsk.map((lead) => lead.email));
@@ -146,7 +152,8 @@ export async function checkCompanyContacts(company: Company & { domain: string }
   const alive = leads.filter((lead) => !dead.includes(lead.email) && lead.mailboxCheck !== 'invalid');
   const confidences: Confidence[] = alive.map((lead) => (named.has(lead.id) ? 'HIGH' : lead.confidence));
   let found: FoundContact[] = [];
-  if (!confidences.includes('HIGH') && !isFreeEmail(`x@${company.domain}`)) {
+  const reachable = alive.some((lead) => (updates.get(lead.id)?.mailboxCheck ?? lead.mailboxCheck) === 'valid' && (named.has(lead.id) || lead.confidence === 'HIGH'));
+  if ((askAgain ? !reachable : !confidences.includes('HIGH')) && !isFreeEmail(`x@${company.domain}`)) {
     if (company.productCompany) people = mergePeople(await ycFounders(company.domain), people);
     found = await findPersonContacts(people, company.domain, leads, checker);
   }
@@ -219,7 +226,7 @@ export async function findContacts(options: ContactsOptions = {}): Promise<Conta
         return;
       }
       try {
-        const result = await withDbRetry(() => checkCompanyContacts({ ...company, domain: company.domain! }, checker));
+        const result = await withDbRetry(() => checkCompanyContacts({ ...company, domain: company.domain! }, checker, options.companyId !== undefined));
         summary.companies++;
         summary.peopleFound += result.found.length;
         summary.peopleNamed += result.named;

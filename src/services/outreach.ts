@@ -7,6 +7,7 @@ import { errorMessage, UserError } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
 import { addDays, describeSendWindow, formatLocal, inSendWindow, nextSendWindow, startOfDay, type SendWindow } from '../utils/time.js';
 import { sendingPaused } from './appSettings.js';
+import { recordReply } from './conversations.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, resumeAttachment, sendingSetupIssues } from './composer.js';
 import { isFreeEmail } from './emailExtractor.js';
 import { isProductCompany } from './fitCheck.js';
@@ -28,7 +29,7 @@ import type { TemplateName } from './template.js';
 const log = createLogger('outreach');
 
 /** We're talking to the company through one of its contacts: the others wait (one conversation per company). */
-const IN_TOUCH: readonly LeadStatus[] = [...AWAITING_REPLY, 'REPLIED', 'UNSUBSCRIBED'];
+export const IN_TOUCH: readonly LeadStatus[] = [...AWAITING_REPLY, 'REPLIED', 'UNSUBSCRIBED'];
 
 const STEPS: Record<EmailType, { template: TemplateName; status: LeadStatus }> = {
   INITIAL: { template: 'initial', status: 'SENT' },
@@ -201,6 +202,7 @@ export async function markReplied(leadId: number): Promise<number> {
   const lead = await prisma.lead.findUnique({ where: { id: leadId } });
   if (!lead) throw new UserError(`Lead #${leadId} not found`);
   if (!AWAITING_REPLY.includes(lead.status)) throw new UserError(`${lead.email} isn't waiting for a reply (status ${lead.status}).`);
+  if (lead.companyId !== null) await recordReply(lead.companyId, new Date(), 'other');
   const { count } = await prisma.lead.updateMany({
     where: { ...(lead.companyId === null ? { id: lead.id } : { companyId: lead.companyId }), status: { in: [...AWAITING_REPLY] } },
     data: { status: 'REPLIED' },
@@ -229,6 +231,38 @@ const mayGetFirstEmailWhere = (confirmedOnly: boolean): Prisma.LeadWhereInput =>
 
 /** First emails go only to confirmed mailboxes: SEND_UNCONFIRMED is off, or too many bounced lately. */
 const confirmedOnlyNow = (bounces: BounceState) => !env.SEND_UNCONFIRMED || bounces.note !== null;
+export const firstEmailsConfirmedOnly = async (): Promise<boolean> => !env.SEND_UNCONFIRMED || confirmedOnlyNow(await bounceState());
+
+/** Companies we're already talking to, by email or on LinkedIn. */
+export const COMPANY_IN_TOUCH = {
+  OR: [{ leads: { some: { status: { in: [...IN_TOUCH] } } } }, { conversation: { isNot: null } }],
+} satisfies Prisma.CompanyWhereInput;
+
+/** Contacts who would get a first email once approved: a mailbox we may write to, at a company not in touch yet. */
+export const sendableWhere = (confirmedOnly: boolean): Prisma.LeadWhereInput => ({
+  AND: [mayGetFirstEmailWhere(confirmedOnly), { OR: [{ companyId: null }, { company: { NOT: COMPANY_IN_TOUCH } }] }],
+});
+
+/**
+ * Why a contact gets no first email for now: a conversation is going with the company, the mail server says the
+ * mailbox doesn't exist, it wouldn't confirm it, or it hasn't been asked yet.
+ */
+export type Hold = 'in_touch' | 'gone' | 'unconfirmed' | 'unchecked';
+
+export function holdFor(lead: Pick<Lead, 'emailSource'> & { mailboxCheck?: string | null; company: { pickedAt?: Date | null } | null }, { inTouch, confirmedOnly }: { inTouch: boolean; confirmedOnly: boolean }): Hold | null {
+  if (inTouch) return 'in_touch';
+  const check = lead.mailboxCheck ?? null;
+  const chosen = chosenByYou({ emailSource: lead.emailSource, company: lead.company && { pickedAt: lead.company.pickedAt ?? null } });
+  if (mayGetFirstEmail(check, confirmedOnly, chosen)) return null;
+  return check === 'invalid' ? 'gone' : check === null ? 'unchecked' : 'unconfirmed';
+}
+
+/** Which of these companies we're already talking to. */
+export async function companiesInTouch(ids: ReadonlyArray<number | null>): Promise<Set<number>> {
+  const companyIds = [...new Set(ids.filter((id): id is number => id !== null))];
+  const rows = await prisma.company.findMany({ where: { id: { in: companyIds }, ...COMPANY_IN_TOUCH }, select: { id: true } });
+  return new Set(rows.map((row) => row.id));
+}
 
 /**
  * Approved leads to email, one per company: the best contact of each company we aren't already
@@ -240,12 +274,7 @@ export async function initialQueue(confirmedOnly: boolean): Promise<InitialQueue
     prisma.lead.count({ where: { status: 'READY' } }),
     prisma.lead.findMany({ where: { status: 'READY', ...mayGetFirstEmailWhere(confirmedOnly) }, select: RANKED_LEAD_SELECT }),
   ]);
-  const companyIds = [...new Set(ready.map((l) => l.companyId).filter((id): id is number => id !== null))];
-  const inTouch = new Set(
-    (await prisma.lead.findMany({ where: { companyId: { in: companyIds }, status: { in: [...IN_TOUCH] } }, select: { companyId: true } })).map(
-      (l) => l.companyId,
-    ),
-  );
+  const inTouch = await companiesInTouch(ready.map((lead) => lead.companyId));
   const picked = rankByCompany(ready)
     .map((group) => group.best)
     .filter((lead) => lead.companyId === null || !inTouch.has(lead.companyId));
@@ -519,7 +548,7 @@ export async function runOutreach(options: OutreachOptions = {}): Promise<Outrea
 
   if (!dryRun) {
     const issues = await sendingSetupIssues();
-    if (issues.length > 0) throw new UserError(`Fix these in .env before sending for real (or keep DRY_RUN=true):\n  - ${issues.join('\n  - ')}`);
+    if (issues.length > 0) throw new UserError(`Fix these before sending for real (or stay in dry run):\n  - ${issues.join('\n  - ')}`);
   }
 
   // Replies and bounces first: nobody who answered gets a follow-up. Without that check, no follow-ups.
@@ -646,7 +675,7 @@ const EXAMPLE_GMAIL_USER = 'you@gmail.com';
 export async function outreachStatus() {
   const bounces = await bounceState();
   const confirmedOnly = confirmedOnlyNow(bounces);
-  const [today, picksToday, limit, setupIssues, queue, followups, byStatus] = await Promise.all([
+  const [today, picksToday, limit, setupIssues, queue, followups, byStatus, conversations] = await Promise.all([
     sentToday('found'),
     sentToday('yours'),
     todaysLimit(),
@@ -654,8 +683,10 @@ export async function outreachStatus() {
     initialQueue(confirmedOnly),
     dueFollowups(),
     prisma.lead.groupBy({ by: ['status'], _count: true, where: { status: { notIn: ['NEW', 'REJECTED'] } } }),
+    prisma.conversation.count(),
   ]);
   return {
+    conversations,
     dryRun: env.DRY_RUN,
     mailConfigured: Boolean(env.GMAIL_USER && env.GMAIL_APP_PASSWORD && env.GMAIL_USER !== EXAMPLE_GMAIL_USER),
     sender: env.GMAIL_USER ?? null,

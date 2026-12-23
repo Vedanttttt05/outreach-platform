@@ -2,6 +2,9 @@ import { existsSync } from 'node:fs';
 import { z } from 'zod';
 import { UserError } from '../utils/errors.js';
 
+/** Settings given outside .env (they win over it). */
+const GIVEN = new Set(Object.keys(process.env));
+
 // Real environment variables always win over .env (loadEnvFile never overrides).
 // COLD_EMAIL_NO_DOTENV: tests, which must not depend on (or use) your settings.
 if (!process.env.COLD_EMAIL_NO_DOTENV && existsSync('.env')) process.loadEnvFile('.env');
@@ -157,10 +160,27 @@ function loadEnv(): Env {
     console.error(`Invalid environment configuration (check your .env):\n${details}`);
     process.exit(1);
   }
-  return Object.freeze(result.data);
+  return result.data;
 }
 
-export const env = loadEnv();
+const current = loadEnv();
+export const env: Readonly<Env> = current;
+
+/** The settings the Setup page can change. */
+export type SetupSetting = 'GMAIL_USER' | 'GMAIL_APP_PASSWORD' | 'SENDER_NAME' | 'RESUME_PATH' | 'JOB_RESUME_PATH' | 'DRY_RUN';
+
+/** Whether saving this setting in .env would have an effect (a real environment variable wins over it). */
+export const isGivenOutside = (key: SetupSetting): boolean => GIVEN.has(key);
+
+/** Checks changed settings (throws when one isn't valid) and returns what makes them count, without a restart. */
+export function checkSettings(values: Partial<Record<SetupSetting, string>>): () => void {
+  const result = envSchema.safeParse({ ...process.env, ...values });
+  if (!result.success) throw new UserError(result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; '));
+  return () => {
+    Object.assign(process.env, values);
+    Object.assign(current, result.data);
+  };
+}
 
 export interface MailConfig {
   user: string;
@@ -175,7 +195,7 @@ export function requireMailConfig(): MailConfig {
     (key) => !env[key],
   );
   if (missing.length > 0) {
-    throw new UserError(`Missing mail configuration in .env: ${missing.join(', ')}`);
+    throw new UserError(`Missing mail settings: ${missing.join(', ')}. Fill them in on the Setup page (or in .env).`);
   }
   return {
     user: env.GMAIL_USER!,

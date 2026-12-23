@@ -184,6 +184,8 @@ model Company {
 
   city  City?  @relation(fields: [cityId], references: [id], onDelete: Restrict)
   leads Lead[]
+  /// Set once they answered, by email or on LinkedIn.
+  conversation Conversation?
 
   @@unique([normalizedName, cityId])
   @@index([cityId])
@@ -274,6 +276,26 @@ model ApiUsage {
   count    Int    @default(0)
 
   @@unique([provider, month])
+}
+
+/// A company that answered: where the conversation stands, and what comes next (services/conversations.ts).
+model Conversation {
+  companyId  Int       @id
+  /// Where they answered: "email", "linkedin" or "other" (a call...).
+  channel    String    @default("email")
+  /// "replied", "call", "task", "interview", "offer" or "closed".
+  stage      String    @default("replied")
+  notes      String?
+  /// Their last message.
+  repliedAt  DateTime
+  /// When you last answered (seen in Gmail, or marked by you). Before repliedAt: it's your turn.
+  answeredAt DateTime?
+  /// The call, interview or deadline to remember.
+  nextAt     DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @default(now()) @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
 }
 
 /// Settings every computer running the app shares through this database ("sending paused"), so pausing on

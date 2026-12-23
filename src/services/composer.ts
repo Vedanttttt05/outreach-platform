@@ -15,9 +15,9 @@ import { article, jobNoun, linksLine, plural, upperFirst } from './wording.js';
 export const GREETING_FALLBACK = 'there';
 
 /** .env.example values that would otherwise go out in real emails. */
-const EXAMPLE_SENDER_NAME = 'Your Name';
+export const EXAMPLE_SENDER_NAME = 'Your Name';
 const EXAMPLE_GITHUB_URL = /github\.com\/your-username/i;
-const EXAMPLE_GMAIL_USER = 'you@gmail.com';
+export const EXAMPLE_GMAIL_USER = 'you@gmail.com';
 
 /**
  * The first name to greet, or null when the stored name isn't safely a person's first name: initials
@@ -147,8 +147,8 @@ export function templateValues({ lead, company }: EmailParts, projects: readonly
 export const HINTS: Record<string, string> = {
   company: 'this contact has no company',
   personalizedLine: 'run `npm run personalize` or write one when reviewing',
-  senderName: 'set SENDER_NAME in .env',
-  senderFirstName: 'set SENDER_NAME in .env',
+  senderName: 'add your name on the Setup page',
+  senderFirstName: 'add your name on the Setup page',
   githubUrl: 'add your GitHub link on the Setup page',
   graduation: 'say when you graduate on the Setup page, e.g. "May 2027"',
   ...Object.fromEntries(
@@ -250,10 +250,10 @@ export function resumeAttachment(company?: MaybeCompany<'pitch'>): { path: strin
 /** Settings that must be fixed before real emails go out (shown in the review screen, checked before sending). */
 export async function sendingSetupIssues(): Promise<string[]> {
   const issues: string[] = [];
-  if (!profileSaved()) issues.push('Fill in the Setup page: who you are and the work you want.');
-  if (!env.SENDER_NAME || env.SENDER_NAME === EXAMPLE_SENDER_NAME) issues.push('SENDER_NAME in .env is still "Your Name"; emails are signed with it.');
+  if (!profileSaved()) issues.push('Say who you are and the work you want on the Setup page.');
+  if (!env.SENDER_NAME || env.SENDER_NAME === EXAMPLE_SENDER_NAME) issues.push('Add your name on the Setup page: emails are signed with it.');
   if (EXAMPLE_GITHUB_URL.test(githubUrl() ?? '')) issues.push('Your GitHub link is still the example one: change it on the Setup page.');
-  if (!resumeFile()) issues.push(`No resume at ${env.RESUME_PATH ?? '(RESUME_PATH not set)'}; add your PDF there or change RESUME_PATH.`);
+  if (!resumeFile()) issues.push(`No resume${env.RESUME_PATH ? ` at ${env.RESUME_PATH}` : ' yet'}: upload your PDF on the Setup page.`);
   const initial = await loadTemplate('initial').catch(() => null);
   if (initial && usesPlaceholder(initial, 'projectLine')) {
     try {
@@ -264,8 +264,6 @@ export async function sendingSetupIssues(): Promise<string[]> {
     }
   }
   if (env.JOB_RESUME_PATH && !resumeFile({ pitch: 'job' })) issues.push(`No resume at JOB_RESUME_PATH (${env.JOB_RESUME_PATH}): add it there, or remove the setting to attach RESUME_PATH's.`);
-  const missingMail = (['GMAIL_USER', 'GMAIL_APP_PASSWORD'] as const).filter((key) => !env[key]);
-  if (env.GMAIL_USER === EXAMPLE_GMAIL_USER) issues.push('GMAIL_USER in .env is still the example address.');
-  if (missingMail.length > 0) issues.push(`${missingMail.join(' and ')} not set in .env (only needed to send).`);
+  if (!env.GMAIL_USER || !env.GMAIL_APP_PASSWORD || env.GMAIL_USER === EXAMPLE_GMAIL_USER) issues.push('Connect Gmail on the Setup page (only needed to send).');
   return issues;
 }

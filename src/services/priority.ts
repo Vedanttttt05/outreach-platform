@@ -7,7 +7,8 @@ export interface RankedLead {
   companyId: number | null;
   confidence: Confidence;
   emailSource: EmailSource;
-  company: { score: number; hiring: boolean | null; productCompany: boolean; productName: string | null } | null;
+  mailboxCheck?: string | null;
+  company: { score: number; hiring: boolean | null; productCompany: boolean; productName: string | null; pickedAt?: Date | null } | null;
 }
 
 export const RANKED_LEAD_SELECT = {
@@ -15,7 +16,8 @@ export const RANKED_LEAD_SELECT = {
   companyId: true,
   confidence: true,
   emailSource: true,
-  company: { select: { score: true, hiring: true, productCompany: true, productName: true } },
+  mailboxCheck: true,
+  company: { select: { score: true, hiring: true, productCompany: true, productName: true, pickedAt: true } },
 } as const;
 
 const CONFIDENCE_RANK: Record<Confidence, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };

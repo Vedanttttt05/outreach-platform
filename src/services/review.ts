@@ -4,8 +4,9 @@ import { UserError } from '../utils/errors.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, resumeAttachment, sendingSetupIssues, templateFor } from './composer.js';
 import { isDepartmentMailbox, isFreeEmail } from './emailExtractor.js';
 import { PRODUCT_COMPANY_WHERE } from './fitCheck.js';
+import { companiesInTouch, COMPANY_IN_TOUCH, firstEmailsConfirmedOnly, holdFor, sendableWhere, type Hold } from './outreach.js';
 import { MAILBOX_NOT_GONE } from './rescore.js';
-import { rankByCompany, RANKED_LEAD_SELECT, type CompanyGroup, type RankedLead } from './priority.js';
+import { compareContacts, rankByCompany, RANKED_LEAD_SELECT, type CompanyGroup, type RankedLead } from './priority.js';
 
 /** Statuses a person can move a lead between before it's contacted. */
 const REVIEWABLE: readonly LeadStatus[] = ['NEW', 'READY', 'REJECTED'];
@@ -23,6 +24,13 @@ export interface LeadFilters {
   lineSource?: 'OLLAMA' | 'FALLBACK' | 'MANUAL' | 'NONE';
   /** Only product companies, companies hiring now, or the ones you added yourself. */
   kind?: 'all' | 'product' | 'hiring' | 'picked';
+  /** Only companies that get their email once approved ("now"), or the ones held back ("held"). */
+  send?: 'any' | 'now' | 'held';
+}
+
+export interface ReviewGroup extends CompanyGroup<RankedLead> {
+  /** Why `best` would get no email yet; null when it would. */
+  hold: Hold | null;
 }
 
 /**
@@ -34,14 +42,20 @@ const reachableContact = (): Prisma.LeadWhereInput => ({
   AND: [MAILBOX_NOT_GONE, env.SHARED_INBOXES ? {} : { OR: [{ confidence: { not: 'LOW' } }, { company: { pickedAt: { not: null } } }] }],
 });
 
+/** Nothing to decide at these companies: you're in touch, or someone there who can be emailed is approved. */
+const SETTLED: Prisma.CompanyWhereInput = { OR: [COMPANY_IN_TOUCH, { leads: { some: { status: 'READY', mailboxCheck: 'valid' } } }] };
+
 /**
- * review   NEW leads of companies scoring MIN_SCORE+ with a contact worth emailing (the queue)
+ * review   NEW leads of companies scoring MIN_SCORE+ with a contact worth emailing (the queue), unless the
+ *          company is settled: they come back if that contact's email bounces
  * ready    approved, waiting to be sent
  * rejected rejected by a person (score-based rejections aren't listed: they'd be thousands)
  */
 export function leadWhere(filters: LeadFilters): Prisma.LeadWhereInput {
   const and: Prisma.LeadWhereInput[] = [];
-  if (filters.view === 'review') and.push({ status: 'NEW', company: { score: { gte: env.MIN_SCORE }, enrichedAt: { not: null } } }, reachableContact());
+  if (filters.view === 'review') {
+    and.push({ status: 'NEW', company: { score: { gte: env.MIN_SCORE }, enrichedAt: { not: null } } }, reachableContact(), { company: { NOT: SETTLED } });
+  }
   if (filters.view === 'ready') and.push({ status: 'READY' });
   if (filters.view === 'rejected') and.push({ status: 'REJECTED', reviewedAt: { not: null } });
   if (filters.city) and.push({ company: { cityId: filters.city } });
@@ -96,12 +110,29 @@ export const LEAD_COMPANY_SELECT = {
 } satisfies Prisma.CompanySelect;
 
 /**
- * The review queue as the emails will go out: one entry per company (its best contact, plus the
- * others to switch to), best company first. See services/priority.ts.
+ * Companies with their contacts, the ones that can be emailed now first. Within a company, a contact who can be
+ * emailed comes before a better one who can't. `holds` has the reason for every contact.
  */
-export async function reviewGroups(filters: LeadFilters): Promise<Array<CompanyGroup<RankedLead>>> {
+export function groupBySendability(leads: readonly RankedLead[], inTouch: ReadonlySet<number>, confirmedOnly: boolean): { groups: ReviewGroup[]; holds: Map<number, Hold | null> } {
+  const holds = new Map(leads.map((lead) => [lead.id, holdFor(lead, { inTouch: lead.companyId !== null && inTouch.has(lead.companyId), confirmedOnly })]));
+  const groups = rankByCompany(leads).map((group) => {
+    const contacts = [group.best, ...group.others];
+    const [best, ...others] = contacts.sort((a, b) => Number(holds.get(a.id) !== null) - Number(holds.get(b.id) !== null) || compareContacts(a, b));
+    return { best: best!, others, hold: holds.get(best!.id) ?? null };
+  });
+  return { groups: [...groups.filter((g) => g.hold === null), ...groups.filter((g) => g.hold !== null)], holds };
+}
+
+/**
+ * The review queue, or the approved list, one entry per company (its best contact, plus the others to switch
+ * to): companies that can be emailed now first, each part best company first. See services/priority.ts.
+ */
+export async function reviewGroups(filters: LeadFilters): Promise<{ groups: ReviewGroup[]; holds: Map<number, Hold | null> }> {
   const leads = await prisma.lead.findMany({ where: leadWhere(filters), select: RANKED_LEAD_SELECT });
-  return rankByCompany(leads);
+  const [inTouch, confirmedOnly] = await Promise.all([companiesInTouch(leads.map((lead) => lead.companyId)), firstEmailsConfirmedOnly()]);
+  const { groups, holds } = groupBySendability(leads, inTouch, confirmedOnly);
+  const wanted = filters.send === 'now' ? groups.filter((g) => g.hold === null) : filters.send === 'held' ? groups.filter((g) => g.hold !== null) : groups;
+  return { groups: wanted, holds };
 }
 
 async function getReviewableLead(id: number) {
@@ -157,10 +188,12 @@ export async function approveLeads(ids: readonly number[]): Promise<number> {
 
 /**
  * Approves every queued contact with an opening line at companies scoring at least `minScore`. Only a
- * company's best contact is emailed; the others wait, and are used only if that one bounces.
+ * company's best contact is emailed; the others wait, and are used only if that one bounces. With `sendableOnly`,
+ * contacts who wouldn't get an email yet stay in Review.
  */
-export async function approveAll(minScore: number, city?: number): Promise<number> {
-  const where: Prisma.LeadWhereInput = { AND: [leadWhere({ view: 'review', city, minScore }), HAS_LINE] };
+export async function approveAll(minScore: number, city?: number, sendableOnly = false): Promise<number> {
+  const sendable = sendableOnly ? [sendableWhere(await firstEmailsConfirmedOnly())] : [];
+  const where: Prisma.LeadWhereInput = { AND: [leadWhere({ view: 'review', city, minScore }), HAS_LINE, ...sendable] };
   const { count } = await prisma.lead.updateMany({ where, data: { status: 'READY', reviewedAt: new Date() } });
   return count;
 }
@@ -248,8 +281,7 @@ export async function previewEmail(id: number): Promise<EmailPreview> {
 
 /** Companies with a contact in the queue: one email each (contacts without a company count alone). */
 export async function companiesToReview(city?: number, kind: LeadFilters['kind'] = 'all'): Promise<number> {
-  const groups = await prisma.lead.groupBy({ by: ['companyId'], where: leadWhere({ view: 'review', city, kind }), _count: true });
-  return groups.reduce((sum, group) => sum + (group.companyId === null ? group._count : 1), 0);
+  return countCompanies(leadWhere({ view: 'review', city, kind }));
 }
 
 /** Qualifying companies that aren't in the queue because all they publish is a shared inbox. */
@@ -265,9 +297,13 @@ export async function companiesWithSharedInboxOnly(city?: number): Promise<numbe
   });
 }
 
+const countCompanies = async (where: Prisma.LeadWhereInput): Promise<number> =>
+  (await prisma.lead.groupBy({ by: ['companyId'], where, _count: true })).reduce((sum, group) => sum + (group.companyId === null ? group._count : 1), 0);
+
 export async function reviewCounts(city?: number) {
+  const sendable = sendableWhere(await firstEmailsConfirmedOnly());
   const count = (where: Prisma.LeadWhereInput) => prisma.lead.count({ where });
-  const [toReview, sharedOnly, products, contacts, withoutLine, ruleBased, ready, rejected] = await Promise.all([
+  const [toReview, sharedOnly, products, contacts, withoutLine, ruleBased, ready, rejected, canSend, readyCompanies, readySendable] = await Promise.all([
     companiesToReview(city),
     // Companies in the queue's range whose only contacts are shared inboxes (reach them on LinkedIn).
     companiesWithSharedInboxOnly(city),
@@ -278,6 +314,23 @@ export async function reviewCounts(city?: number) {
     count({ AND: [leadWhere({ view: 'review', city }), { lineSource: 'FALLBACK' }] }),
     count(leadWhere({ view: 'ready', city })),
     count(leadWhere({ view: 'rejected', city })),
+    countCompanies({ AND: [leadWhere({ view: 'review', city }), sendable] }),
+    countCompanies(leadWhere({ view: 'ready', city })),
+    countCompanies({ AND: [leadWhere({ view: 'ready', city }), sendable] }),
   ]);
-  return { toReview, sharedOnly, products, contacts, withoutLine, ruleBased, ready, rejected };
+  return {
+    // Of the companies to review, the ones whose email goes out once approved.
+    sendable: canSend,
+    // Approved companies whose email doesn't go out for now.
+    held: readyCompanies - readySendable,
+    readyCompanies,
+    toReview,
+    sharedOnly,
+    products,
+    contacts,
+    withoutLine,
+    ruleBased,
+    ready,
+    rejected,
+  };
 }

@@ -16,6 +16,7 @@ import { prisma, type InboxEventType, type LeadStatus } from '../db/client.js';
 import { errorMessage } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
 import { addDays } from '../utils/time.js';
+import { recordAnswer, recordReply } from './conversations.js';
 import { isFreeEmail } from './emailExtractor.js';
 
 const log = createLogger('inbox');
@@ -161,6 +162,17 @@ export function toInbound(parsed: ParsedMail): InboundMessage {
   };
 }
 
+/** The company an email you sent went to (its thread, a contact there, or anyone at its domain), or null. */
+export function answeredLead(message: { to: readonly string[]; thread: readonly string[] }, index: LeadIndex): number | null {
+  for (const id of message.thread) if (index.byMessageId.has(id)) return index.byMessageId.get(id)!;
+  for (const raw of message.to) {
+    const email = raw.toLowerCase();
+    const leadId = index.byEmail.get(email) ?? (isFreeEmail(email) ? undefined : index.byDomain.get(domainOf(email)));
+    if (leadId !== undefined) return leadId;
+  }
+  return null;
+}
+
 export interface InboxSummary {
   mailbox: string;
   /** Messages since the first email still waiting for an answer. */
@@ -169,6 +181,8 @@ export interface InboxSummary {
   autoReplies: number;
   bounces: number;
   optOuts: number;
+  /** Conversations where you wrote back since. */
+  answered: number;
 }
 
 const HEADERS = ['references', 'in-reply-to', 'auto-submitted', 'x-failed-recipients', 'content-type'];
@@ -190,18 +204,24 @@ async function mailboxToScan(client: ImapFlow): Promise<string> {
 
 /**
  * Reads Gmail over IMAP for replies, automatic answers and bounces to the emails we sent, records
- * each as an InboxEvent and updates the lead: REPLIED, UNSUBSCRIBED or BOUNCED. Safe to run again.
+ * each as an InboxEvent and updates the lead: REPLIED, UNSUBSCRIBED or BOUNCED. In conversations already going,
+ * notes who wrote last, them or you. Safe to run again.
  */
 export async function checkInbox(options: { signal?: AbortSignal } = {}): Promise<InboxSummary> {
   const config = requireMailConfig();
-  const summary: InboxSummary = { mailbox: '', scanned: 0, replies: 0, autoReplies: 0, bounces: 0, optOuts: 0 };
-  const waiting = await prisma.lead.findMany({
-    where: { status: { in: [...AWAITING_REPLY] } },
-    select: { id: true, email: true, emailLogs: { select: { messageId: true, sentAt: true } } },
-  });
-  const firstSent = waiting.flatMap((l) => l.emailLogs.map((e) => e.sentAt)).sort((a, b) => a.getTime() - b.getTime())[0];
+  const summary: InboxSummary = { mailbox: '', scanned: 0, replies: 0, autoReplies: 0, bounces: 0, optOuts: 0, answered: 0 };
+  const select = { id: true, email: true, companyId: true, emailLogs: { select: { messageId: true, sentAt: true } } } as const;
+  const [waiting, talking] = await Promise.all([
+    prisma.lead.findMany({ where: { status: { in: [...AWAITING_REPLY] } }, select }),
+    prisma.lead.findMany({ where: { status: 'REPLIED', company: { conversation: { isNot: null } } }, select }),
+  ]);
+  const watched = [...talking, ...waiting];
+  const firstSent = watched.flatMap((l) => l.emailLogs.map((e) => e.sentAt)).sort((a, b) => a.getTime() - b.getTime())[0];
   if (!firstSent) return summary;
-  const index = buildLeadIndex(waiting.map((l) => ({ id: l.id, email: l.email, messageIds: l.emailLogs.map((e) => e.messageId) })));
+  const index = buildLeadIndex(watched.map((l) => ({ id: l.id, email: l.email, messageIds: l.emailLogs.map((e) => e.messageId) })));
+  const companyOf = new Map(watched.map((l) => [l.id, l.companyId]));
+  const inConversation = new Set(talking.map((l) => l.id));
+  const answers: Array<{ leadId: number; at: Date }> = [];
   const own = config.user.toLowerCase();
 
   const client = new ImapFlow({
@@ -231,9 +251,15 @@ export async function checkInbox(options: { signal?: AbortSignal } = {}): Promis
       if (uids.length > 0) {
         for await (const msg of client.fetch(uids, { uid: true, envelope: true, headers: HEADERS }, { uid: true })) {
           const from = (msg.envelope?.from?.[0]?.address ?? '').toLowerCase();
-          if (from === own) continue;
           const headers = parseHeaderBlock(msg.headers?.toString('utf8') ?? '');
           const thread = [...messageIds(msg.envelope?.inReplyTo), ...messageIds(headers.get('references'))];
+          if (from === own) {
+            // Yours: an answer to them, unless the app sent it.
+            const to = [...(msg.envelope?.to ?? []), ...(msg.envelope?.cc ?? [])].flatMap((a) => (a.address ? [a.address] : []));
+            const leadId = index.byMessageId.has(msg.envelope?.messageId ?? '') ? null : answeredLead({ to, thread }, index);
+            if (leadId !== null && msg.envelope?.date) answers.push({ leadId, at: new Date(msg.envelope.date) });
+            continue;
+          }
           const related =
             BOUNCE_SENDER.test(`${from} ${msg.envelope?.from?.[0]?.name ?? ''}`) ||
             headers.has('x-failed-recipients') ||
@@ -249,7 +275,10 @@ export async function checkInbox(options: { signal?: AbortSignal } = {}): Promis
         if (!full || !full.source) continue;
         const msg = toInbound(await simpleParser(full.source));
         const classified = classifyMessage(msg, index);
-        if (classified) found.push({ ...classified, msg });
+        // Once they've answered, anything they write is the next message (and their signature isn't an opt-out).
+        if (classified && inConversation.has(classified.leadId)) {
+          if (classified.type === 'REPLY' || classified.type === 'OPT_OUT') found.push({ ...classified, type: 'REPLY', msg });
+        } else if (classified) found.push({ ...classified, msg });
       }
     } finally {
       lock.release();
@@ -258,7 +287,8 @@ export async function checkInbox(options: { signal?: AbortSignal } = {}): Promis
     await client.logout().catch(() => client.close());
   }
 
-  for (const event of found) {
+  // The oldest first, so the last message decides whose turn it is.
+  for (const event of found.sort((a, b) => a.msg.date.getTime() - b.msg.date.getTime())) {
     const messageId = event.msg.messageId ?? `<no-id-${event.leadId}-${event.msg.date.getTime()}@inbox>`;
     const created = await prisma.inboxEvent.createMany({
       data: [{
@@ -272,6 +302,8 @@ export async function checkInbox(options: { signal?: AbortSignal } = {}): Promis
       }],
       skipDuplicates: true,
     });
+    const companyId = companyOf.get(event.leadId) ?? null;
+    if (event.type === 'REPLY' && companyId !== null) await recordReply(companyId, event.msg.date, 'email');
     if (created.count === 0) continue; // recorded by an earlier check
     if (event.type === 'REPLY') summary.replies++;
     if (event.type === 'AUTO_REPLY') summary.autoReplies++;
@@ -283,6 +315,10 @@ export async function checkInbox(options: { signal?: AbortSignal } = {}): Promis
       await prisma.lead.updateMany({ where: { id: event.leadId, status: { in: [...AWAITING_REPLY] } }, data: { status } });
       log.info({ leadId: event.leadId, from: event.msg.from }, `${event.type.toLowerCase().replace('_', ' ')}: ${event.snippet ?? ''}`);
     }
+  }
+  for (const { leadId, at } of answers) {
+    const companyId = companyOf.get(leadId) ?? null;
+    if (companyId !== null && (await recordAnswer(companyId, at))) summary.answered++;
   }
   return summary;
 }
