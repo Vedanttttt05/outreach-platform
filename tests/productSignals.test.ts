@@ -30,6 +30,22 @@ const AGENCY = `<html><head><title>Webcraft Infotech - Web Development Company i
 const pages = (html: string, url: string, kind: CrawledPage['kind'] = 'home'): CrawledPage[] => [{ ...parsePage(html, url), kind }];
 const signals = (product: string[] = [], agency: string[] = [], namesCompany = false): ProductSignals => ({ product, agency, namesCompany });
 
+describe('white-label', () => {
+  const says = (text: string) => detectProductSignals(pages(`<title>Acme</title><p>${text}</p>`, 'https://acme.example/'), 'acme.example', 'Acme').agency;
+
+  it('counts for services done under someone else’s brand', () => {
+    for (const text of ['White Label SEO Services', 'white-label web design', 'White Label Development', 'White-label engineering', 'white label digital marketing services', 'White label mobile app development', 'White label for agencies']) {
+      expect(says(text), text).toContain('hires out developers');
+    }
+  });
+
+  it('is a product’s feature otherwise', () => {
+    for (const text of ['a white-label cloud management and billing platform', 'White label mobile apps', 'White-label OCPP charging management system', 'White Label Marketplace', 'White-Label Reseller Pricing', 'fully white-labeled under your firm’s brand', 'White Label Solution']) {
+      expect(says(text), text).toEqual([]);
+    }
+  });
+});
+
 describe('detectProductSignals', () => {
   it('reads a product site from its links and text', () => {
     const found = detectProductSignals(pages(SAAS, 'https://www.zenskar.com/'), 'www.zenskar.com', 'Zenskar Technologies');

@@ -66,6 +66,8 @@ export interface EnrichCompanyOptions {
   signal?: AbortSignal;
   /** False skips Hunter (reading sites again shouldn't spend its tiny quota on domains it already searched). */
   useHunter?: boolean;
+  /** Reads the site for what the company is, not for contacts: the stored ones all stay, and count in the score. */
+  keepContacts?: boolean;
   /**
    * With one, the addresses of the people the company names are looked for, and contacts whose mailbox
    * doesn't exist are dropped.
@@ -248,13 +250,18 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
   const linkedinPeople = collectPeople(linkedinLinks, company.name, domain);
   let people = peopleOf(company, pages, linkedinPeople);
 
+  // Its contacts already stored, when this read isn't about looking for them again.
+  const kept = options.keepContacts
+    ? (await prisma.lead.findMany({ where: { companyId: company.id, ...MAILBOX_NOT_GONE }, select: { confidence: true } })).map((lead) => lead.confidence)
+    : [];
+
   const usable = async (found: readonly EmailCandidate[]) => namedPeople(await deliverableOnly(classifyAll(found, domain, company.name), company.name), people);
-  const score = () => scorePages(pages, confidences(emails), company);
+  const score = () => scorePages(pages, [...confidences(emails), ...kept], company);
   const { checker } = options;
   let emails = await usable(candidates);
   /** What the mail server said about each address asked about. */
   const checks = new Map<string, MailboxCheck>();
-  const hasNamedContact = () => emails.some((e) => e.confidence === 'HIGH');
+  const hasNamedContact = () => kept.includes('HIGH') || emails.some((e) => e.confidence === 'HIGH');
   const scoreWithNamedContact = scorePages(pages, ['HIGH'], company).score;
 
   // Most sites publish only a shared inbox but name their founders: find the address of the people the
@@ -331,16 +338,18 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
 
   const leadsCreated = await prisma.$transaction(async (tx) => {
     // Re-enrichment rebuilds leads nobody has acted on yet (better extraction may find better ones).
-    await tx.lead.deleteMany({
-      where: {
-        companyId: company.id,
-        status: { in: ['NEW', 'REJECTED'] },
-        personalizedLine: null,
-        reviewedAt: null,
-        emailSource: { not: 'MANUAL' }, // typed in by you
-        emailLogs: { none: {} },
-      },
-    });
+    if (!options.keepContacts) {
+      await tx.lead.deleteMany({
+        where: {
+          companyId: company.id,
+          status: { in: ['NEW', 'REJECTED'] },
+          personalizedLine: null,
+          reviewedAt: null,
+          emailSource: { not: 'MANUAL' }, // typed in by you
+          emailLogs: { none: {} },
+        },
+      });
+    }
     const existing = await tx.lead.count({ where: { companyId: company.id, ...MAILBOX_NOT_GONE } });
     const taken = new Set(
       (await tx.lead.findMany({ where: { email: { in: emails.map((e) => e.email) } }, select: { email: true } })).map((l) => l.email),

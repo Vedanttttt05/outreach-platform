@@ -90,8 +90,9 @@ export const QUOTE =
 /** How agencies talk about their work. */
 export const CLIENT_WORK =
   /\b(?:our (?:happy |satisfied |valued )?clients|(?:happy|satisfied|valued) clients|for (?:our|their|its) clients|clients (?:across|worldwide|globally|around the (?:world|globe))|\d[\d,]*\+? (?:happy |satisfied )?clients|client(?:'s)? (?:projects|requirements|needs)|projects delivered|\d[\d,]*\+? projects)\b/i;
+/** "White-label" only counts for services ("white-label web design"): a white-label platform or app is a product. */
 export const OUTSOURCING =
-  /\b(?:hire (?:dedicated |remote |expert |our )?(?:developers?|programmers?|engineers?)|hire (?:a )?dedicated team|dedicated (?:development|dev|software|remote|offshore) teams?|staff augmentation|outsourc\w*|offshore (?:development|team|software)|white[- ]label|team extension|it staffing)\b/i;
+  /\b(?:hire (?:dedicated |remote |expert |our )?(?:developers?|programmers?|engineers?)|hire (?:a )?dedicated team|dedicated (?:development|dev|software|remote|offshore) teams?|staff augmentation|outsourc\w*|offshore (?:development|team|software)|white[- ]label(?:led)? (?:for agencies|(?:(?:web|website|mobile|app|software|digital|marketing|seo|ppc|it) )*(?:design|development|engineering|services?|subcontracting|seo|ppc))|team extension|it staffing)\b/i;
 export const DEV_COMPANY =
   /\b(?:(?:custom )?software development (?:company|services|agency|firm)|(?:web|website|mobile app|app|android app|ios app|ecommerce|e-commerce) development (?:company|services|agency|firm)|(?:it|digital) (?:services|solutions|consulting) (?:company|provider|firm)|it consulting|software consulting|digital agency|development agency)\b/i;
 

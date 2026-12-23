@@ -46,7 +46,7 @@ export interface EnrichOptions {
   retryUnreachable?: boolean;
   /** Read again every site read before, for what newer rules look for (product signs...). */
   reread?: boolean;
-  /** Only read again the sites never checked for what the company is, the best first. Never uses Hunter. */
+  /** Only read again the sites never checked for what the company is, the best first. Keeps every contact, never uses Hunter. */
   unchecked?: boolean;
   /** False: no Hunter lookups in this run. */
   useHunter?: boolean;
@@ -145,7 +145,9 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
   const scoreOne = async (company: (typeof companies)[number], lastTry: boolean) => {
     try {
       // A dropped database connection gets one more try (the crawl is repeated; nothing was saved).
-      const outcome = await withDbRetry(() => enrichCompany(company, { fitChecker, signal, useHunter: options.unchecked ? false : options.useHunter, checker }));
+      const outcome = await withDbRetry(() =>
+        enrichCompany(company, { fitChecker, signal, useHunter: options.unchecked ? false : options.useHunter, keepContacts: options.unchecked, checker }),
+      );
       if (!lastTry && isTimeout(outcome)) {
         timedOut.push(company);
         return;

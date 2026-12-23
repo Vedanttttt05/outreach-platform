@@ -3,7 +3,7 @@ import { prisma } from '../../src/db/client.js';
 import { enrich } from '../../src/jobs/enrich.js';
 import { profileSchema, setActiveProfile } from '../../src/services/activeProfile.js';
 import { STUDENT } from '../profile.setup.js';
-import { company, emptyDatabase } from './factories.js';
+import { company, contact, emptyDatabase } from './factories.js';
 
 // Sites read before the app looked for what a company is are read again, and only those.
 
@@ -53,6 +53,17 @@ describe('reading the unchecked sites again', () => {
     // The ones read now are done; the rest follow.
     await enrich({ unchecked: true, concurrency: 1 });
     expect(read.slice(2)).toEqual(['Low with a product']);
+  });
+
+  it('keeps every contact, and counts them, even when the site no longer shows them', async () => {
+    const found = (source: 'HUNTER' | 'SCRAPED_SITE') => ({ emailSource: source, personalizedLine: null, lineSource: null });
+    const ledgerly = await company('Ledgerly', { ...UNREAD, score: 7 });
+    await contact(ledgerly, found('HUNTER'));
+    await contact(ledgerly, { ...found('SCRAPED_SITE'), confidence: 'LOW' });
+    await enrich({ unchecked: true, concurrency: 1 });
+    expect(await prisma.lead.count({ where: { companyId: ledgerly.id } })).toBe(2);
+    const { scoreBreakdown } = await prisma.company.findUniqueOrThrow({ where: { id: ledgerly.id } });
+    expect(scoreBreakdown).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'namedEmail' })]));
   });
 
   it('means nothing in a field without types', async () => {
