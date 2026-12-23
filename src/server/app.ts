@@ -1,0 +1,42 @@
+import { fileURLToPath } from 'node:url';
+import fastifyStatic from '@fastify/static';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { sendWindow } from '../services/outreach.js';
+import { onShutdown } from '../utils/lifecycle.js';
+import { registerApi } from './api.js';
+import { Autopilot, fileAutopilotStore } from './autopilot.js';
+import { fileJobStore, JobRunner } from './jobRunner.js';
+
+const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
+/** Jobs running or queued when the server stops, offered to resume on the next start. */
+const UNFINISHED_JOBS_FILE = fileURLToPath(new URL('../../data/jobs.json', import.meta.url));
+/** The autopilot's switch and when it last did each step. */
+const AUTOPILOT_FILE = fileURLToPath(new URL('../../data/autopilot.json', import.meta.url));
+/** How long a stopping server waits for running jobs to finish their current step. */
+const STOP_TIMEOUT_MS = 10_000;
+
+/** The app: the web UI and its API. */
+export async function buildApp(jobs: JobRunner, autopilot?: Autopilot): Promise<FastifyInstance> {
+  // Errors are logged by the API's error handler with the app logger; request logs would be noise.
+  const app = Fastify({ logger: false });
+  await app.register(fastifyStatic, { root: PUBLIC_DIR, index: 'index.html' });
+  registerApi(app, jobs, { autopilot });
+  return app;
+}
+
+/** The app with its real job runner and the autopilot, which runs while the server does. */
+export async function startApp(host: string, port: number): Promise<void> {
+  const jobs = new JobRunner(fileJobStore(UNFINISHED_JOBS_FILE));
+  const autopilot = new Autopilot({ jobs, store: fileAutopilotStore(AUTOPILOT_FILE), window: sendWindow });
+  const app = await buildApp(jobs, autopilot);
+
+  const stop = new AbortController();
+  onShutdown(async () => {
+    stop.abort();
+    jobs.abortAll();
+    await jobs.waitForRunning(STOP_TIMEOUT_MS);
+    await app.close();
+  });
+  await app.listen({ host, port });
+  void autopilot.run(stop.signal);
+}

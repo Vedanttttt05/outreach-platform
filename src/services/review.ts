@@ -192,20 +192,22 @@ export async function previewEmail(id: number): Promise<EmailPreview> {
 }
 
 /** Companies with a contact in the queue: one email each (contacts without a company count alone). */
-export async function companiesToReview(city?: number): Promise<number> {
-  const groups = await prisma.lead.groupBy({ by: ['companyId'], where: leadWhere({ view: 'review', city }), _count: true });
+export async function companiesToReview(city?: number, kind: LeadFilters['kind'] = 'all'): Promise<number> {
+  const groups = await prisma.lead.groupBy({ by: ['companyId'], where: leadWhere({ view: 'review', city, kind }), _count: true });
   return groups.reduce((sum, group) => sum + (group.companyId === null ? group._count : 1), 0);
 }
 
 export async function reviewCounts(city?: number) {
   const count = (where: Prisma.LeadWhereInput) => prisma.lead.count({ where });
-  const [toReview, contacts, withoutLine, ruleBased, ready, rejected] = await Promise.all([
+  const [toReview, products, contacts, withoutLine, ruleBased, ready, rejected] = await Promise.all([
     companiesToReview(city),
+    // Of those, companies selling their own product.
+    companiesToReview(city, 'product'),
     count(leadWhere({ view: 'review', city })),
     count({ AND: [leadWhere({ view: 'review', city }), { personalizedLine: null }] }),
     count({ AND: [leadWhere({ view: 'review', city }), { lineSource: 'FALLBACK' }] }),
     count(leadWhere({ view: 'ready', city })),
     count(leadWhere({ view: 'rejected', city })),
   ]);
-  return { toReview, contacts, withoutLine, ruleBased, ready, rejected };
+  return { toReview, products, contacts, withoutLine, ruleBased, ready, rejected };
 }

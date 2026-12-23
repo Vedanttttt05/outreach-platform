@@ -6,11 +6,16 @@ import {
   fitScoreItem,
   fitTextHash,
   isGenericProductName,
+  isOutdated,
+  ownProduct,
   parseFitAnswer,
+  verdictColumns,
   withFitVerdict,
+  worthChecking,
   type FitFacts,
   type FitVerdict,
 } from '../src/services/fitCheck.js';
+import type { ProductSignals } from '../src/services/productSignals.js';
 import { scoreItem, scoreTotals } from '../src/services/scorer.js';
 
 // Qualified "companies" from a real run: a CCTV/AMC shop and a product company.
@@ -180,5 +185,65 @@ describe('FitChecker', () => {
     for (let i = 0; i < 4; i++) expect(await checker.verdictFor(raja, null, 6)).toBeNull();
     expect(checker.active).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+const PRODUCT_SITE: ProductSignals = { product: ['pricing page', 'sign-up or login'], agency: [], namesCompany: true };
+const named = (product: string | null, kind: FitVerdict['kind'] = 'software_products'): FitVerdict => ({
+  ...verdict(kind, true, 'From the text.', instamojo),
+  product,
+});
+
+describe('ownProduct', () => {
+  it("needs a named product on the company's own product-looking site", () => {
+    expect(ownProduct(named('Instamojo'), PRODUCT_SITE)).toBe('Instamojo');
+    expect(ownProduct(named(null, 'software_services'), PRODUCT_SITE)).toBeNull();
+    expect(ownProduct(named('Instamojo'), null)).toBeNull();
+    const agency = { product: ['pricing page'], agency: ['services menu', 'asks for a quote'], namesCompany: true };
+    expect(ownProduct(named('Instamojo'), agency)).toBeNull();
+    expect(ownProduct(named('Instamojo'), { ...PRODUCT_SITE, namesCompany: false })).toBeNull();
+    expect(verdictColumns(named('Instamojo'), PRODUCT_SITE)).toEqual({ productName: 'Instamojo' });
+    expect(verdictColumns(null, PRODUCT_SITE)).toEqual({ productName: null });
+  });
+
+  it('adds its points first and drops the site-builder penalty', () => {
+    const base = [scoreItem('cmsOnly', 'WordPress'), scoreItem('onlyGenericEmails')];
+    const after = withFitVerdict(base, named('Instamojo'), PRODUCT_SITE);
+    expect(after.map((item) => item.key)).toEqual(['ownProduct', 'onlyGenericEmails', 'aiBuildsSoftware']);
+    expect(after[0]!.detail).toBe('Instamojo · pricing page, sign-up or login');
+    expect(scoreTotals(after).score).toBe(6 - 1 + 1);
+    // Asked again with the product gone: its points go too.
+    const again = withFitVerdict(after, named(null, 'software_services'), PRODUCT_SITE);
+    expect(again.map((item) => item.key)).toEqual(['onlyGenericEmails', 'aiBuildsSoftware']);
+  });
+
+  it('leaves a listed product company its own item instead', () => {
+    const yc = [scoreItem('productCompany'), scoreItem('onlyGenericEmails')];
+    const after = withFitVerdict(yc, named('Instamojo'), PRODUCT_SITE);
+    expect(after.map((item) => item.key)).toEqual(['productCompany', 'onlyGenericEmails', 'aiBuildsSoftware']);
+  });
+});
+
+it('product-looking sites are checked whatever their score', () => {
+  expect(worthChecking(0, PRODUCT_SITE)).toBe(true);
+  expect(worthChecking(0, { product: ['pricing page'], agency: ['services menu'], namesCompany: false })).toBe(false);
+  expect(worthChecking(0, null)).toBe(false);
+  expect(worthChecking(5, null)).toBe(true);
+});
+
+describe('outdated verdicts', () => {
+  it('are product verdicts without a product name', () => {
+    expect(isOutdated(named(null))).toBe(true);
+    expect(isOutdated(named('Instamojo'))).toBe(false);
+    expect(isOutdated(named(null, 'software_services'))).toBe(false);
+  });
+
+  it('are asked again even though the text is unchanged', async () => {
+    const answer = '{"kind":"software_products","product":"Instamojo","backendWork":true,"reason":"Online stores."}';
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ response: answer })));
+    vi.stubGlobal('fetch', fetchMock);
+    const fresh = await new FitChecker(true).verdictFor(instamojo, named(null), 0, PRODUCT_SITE);
+    expect(fresh?.product).toBe('Instamojo');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

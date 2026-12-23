@@ -3143,6 +3143,64 @@ details.explain p {
   }
 }
 
+/* ─── Today and the autopilot ───────────────────────────────────────────── */
+
+.today-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.today-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.today-list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.today-list .label-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  flex: none;
+}
+
+.today-list .label-icon .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.today-list .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.today-title {
+  font-weight: 600;
+}
+
+/* The autopilot's switch: the .switch toggle with its name next to it. */
+.switch-row {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.autopilot .kv {
+  margin-top: 4px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

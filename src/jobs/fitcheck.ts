@@ -2,22 +2,24 @@ import { parseArgs } from 'node:util';
 import { env } from '../config/env.js';
 import { COMPANY_KINDS, SOFTWARE_KINDS } from '../config/fitCheck.js';
 import { SCORE_POINTS } from '../config/keywords.js';
-import { prisma, type Prisma } from '../db/client.js';
+import { Prisma, prisma } from '../db/client.js';
 import { findCityByName } from '../services/cities.js';
 import {
   checkFit,
   fitTextHash,
   hasFitText,
-  inFitCheckRange,
+  isOutdated,
   parseStoredVerdict,
   verdictColumns,
   withFitVerdict,
   withoutFitItems,
+  worthChecking,
   type FitVerdict,
 } from '../services/fitCheck.js';
 import { OLLAMA_OUTAGE_WAIT_MS, ollamaStatus, waitForOllama } from '../services/ollama.js';
+import { parseStoredSignals } from '../services/productSignals.js';
 import { parseBreakdown, saveScore } from '../services/rescore.js';
-import { scoreTotals } from '../services/scorer.js';
+import { scoreTotals, withSizeItem } from '../services/scorer.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
@@ -61,29 +63,32 @@ export interface FitCheckSummary {
 }
 
 /**
- * Companies worth a verdict: scored, with site text, and near or above MIN_SCORE without any AI points.
- * The SQL bound is loose (an earlier verdict may have moved the score); the exact check is in memory.
+ * Companies worth a verdict: scored, with site text, and near or above MIN_SCORE without any AI points,
+ * or with a site that looks like a product's. The SQL bound is loose (an earlier verdict may have moved the score); the exact check is in memory.
  */
 async function companiesToCheck(options: FitCheckOptions) {
   const loosestScore = env.MIN_SCORE - SCORE_POINTS.aiBuildsSoftware + Math.min(0, SCORE_POINTS.aiNotSoftwareCompany);
   const where: Prisma.CompanyWhereInput = {
     enrichedAt: { not: null },
-    score: { gte: loosestScore },
-    OR: [{ homepageText: { not: null } }, { description: { not: null } }],
+    AND: [
+      { OR: [{ score: { gte: loosestScore } }, { productSignals: { path: ['product', '0'], not: Prisma.AnyNull } }] },
+      { OR: [{ homepageText: { not: null } }, { description: { not: null } }] },
+    ],
   };
   if (options.city) {
     const city = await findCityByName(options.city);
     if (!city) throw new UserError(`"${options.city}" isn't a saved city. Run \`npm run city:list\`.`);
     where.cityId = city.id;
   } else {
-    where.AND = [{ OR: [{ city: { active: true } }, { cityId: null }] }];
+    where.OR = [{ city: { active: true } }, { cityId: null }];
   }
   const companies = await prisma.company.findMany({ where, orderBy: [{ score: 'desc' }, { id: 'asc' }] });
   const due = companies.filter((company) => {
     if (!hasFitText(company)) return false;
-    if (!inFitCheckRange(scoreTotals(withoutFitItems(parseBreakdown(company.scoreBreakdown))).score)) return false;
+    const { score } = scoreTotals(withoutFitItems(parseBreakdown(company.scoreBreakdown)));
+    if (!worthChecking(score, parseStoredSignals(company.productSignals))) return false;
     const previous = parseStoredVerdict(company.fitCheck);
-    return options.force || !previous || previous.textHash !== fitTextHash(company);
+    return options.force || !previous || isOutdated(previous) || previous.textHash !== fitTextHash(company);
   });
   return options.limit ? due.slice(0, options.limit) : due;
 }
@@ -144,15 +149,15 @@ export async function fitCheck(options: FitCheckOptions = {}): Promise<FitCheckS
       if (!verdict) break;
       consecutiveFailures = 0;
       const before = company.score;
-      const { score } = await saveScore(company.id, withFitVerdict(parseBreakdown(company.scoreBreakdown), verdict), {
-        fitCheck: verdict as unknown as Prisma.InputJsonValue,
-        ...verdictColumns(verdict),
-      });
+      const signals = parseStoredSignals(company.productSignals);
+      const columns = verdictColumns(verdict, signals);
+      const breakdown = withSizeItem(withFitVerdict(parseBreakdown(company.scoreBreakdown), verdict, signals), company.domain);
+      const { score } = await saveScore(company.id, breakdown, { fitCheck: verdict as unknown as Prisma.InputJsonValue, ...columns });
       summary.checked++;
       if (SOFTWARE_KINDS.includes(verdict.kind)) summary.software++;
       else if (verdict.kind === 'unclear') summary.unclear++;
       else summary.notSoftware++;
-      if (verdict.product) summary.products++;
+      if (columns.productName) summary.products++;
       if (before < env.MIN_SCORE && score >= env.MIN_SCORE) summary.nowQualified++;
       if (before >= env.MIN_SCORE && score < env.MIN_SCORE) summary.noLongerQualified++;
       options.onProgress?.({ type: 'company', done: done(), total, company: company.name, verdict, before, after: score });

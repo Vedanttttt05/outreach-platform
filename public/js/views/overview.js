@@ -1,14 +1,17 @@
 import { discoverCity, scoreCity, startJob } from '../actions.js';
 import { api } from '../api.js';
-import { emptyState, fmt, html, icon, progressBar, statusPill, withBusy } from '../ui.js';
+import { autopilotSwitch, emptyState, fmt, html, icon, progressBar, statusPill, toast, withBusy } from '../ui.js';
 
 const SOURCES = [
   ['overture', 'Overture Maps', 'Open map data, no key needed'],
   ['overpass', 'OpenStreetMap', 'Overpass API, no key needed'],
   ['yc', 'YC startups', 'Open yc-oss directory of product companies'],
+  ['wikidata', 'Wikidata', 'Tech companies in the open knowledge base, no key needed'],
+  ['hn', 'HN “Who is hiring”', 'Companies hiring in your cities, from Hacker News'],
   ['geoapify', 'Geoapify', 'GEOAPIFY_API_KEY'],
   ['foursquare', 'Foursquare', 'FOURSQUARE_API_KEY (service key)'],
-  ['github', 'GitHub', 'GITHUB_TOKEN'],
+  ['github', 'GitHub', 'GITHUB_TOKEN: a free token with no permissions, from github.com/settings/personal-access-tokens'],
+  ['list', 'Startup lists', 'A CSV you import: the DPIIT startup list, a portfolio'],
   ['mca', 'MCA register', 'data.gov.in CSV'],
 ];
 const SENT_STATUSES = ['SENT', 'FOLLOWUP_1', 'FOLLOWUP_2', 'REPLIED', 'BOUNCED', 'UNSUBSCRIBED'];
@@ -61,6 +64,76 @@ function funnel(data, sent) {
   </div>`;
 }
 
+/** "Mon 19 Oct, 10:07" style times come from the server; these are relative ones. */
+const until = (iso) => {
+  const minutes = Math.round((new Date(iso).getTime() - Date.now()) / 60000);
+  if (minutes <= 1) return 'now';
+  if (minutes < 60) return `in ${minutes} min`;
+  if (minutes < 36 * 60) return `in ${Math.round(minutes / 60)} h`;
+  return `in ${Math.round(minutes / 1440)} days`;
+};
+
+/** What happens on its own today, and the few things that need you. */
+function today(data, pilot) {
+  const { review } = data;
+  const replied = data.leadsByStatus.REPLIED ?? 0;
+  const item = (iconName, tone, title, text, action = '') =>
+    html`<li><span class="label-icon ${tone}">${icon(iconName)}</span><div class="grow"><div class="today-title">${title}</div><div class="muted small">${text}</div></div>${action}</li>`;
+  const send = pilot?.send;
+  const waiting = send ? send.readyToSend + send.followupsDue : 0;
+  const days = send && send.dailyLimit ? Math.ceil(send.readyToSend / send.dailyLimit) : 0;
+  const sendItem = !pilot
+    ? ''
+    : send.problem
+      ? item('alert', 'tone-warn', 'Emails don’t go out on their own', send.problem, html`<a class="btn btn-sm" href="#/outreach">Outreach</a>`)
+      : waiting === 0
+        ? item('send', 'tone-warn', 'Nothing to send yet', 'Approve emails on the Review page: the autopilot sends them on the next sending day, best first.')
+        : item(
+            'send',
+            'tone-accent',
+            html`Next emails ${send.nextLabel} <span class="muted small">(${until(send.nextAt)})</span>`,
+            `Up to ${send.dailyLimit} that day: ${fmt.number(send.followupsDue)} follow-ups due and ${fmt.number(send.readyToSend)} approved${days > 1 ? `, about ${days} sending days’ worth` : ''}. ${send.note ?? ''}`,
+          );
+  return html`
+    <div class="card today">
+      <div class="card-head">
+        <div><h2>Today</h2><p>${pilot?.enabled ? 'The autopilot sends, follows up, checks the inbox and finds companies while this UI runs. Your part is below.' : 'The autopilot is off: switch it on to send and follow up without clicking.'}</p></div>
+        ${pilot ? autopilotSwitch(pilot.enabled) : ''}
+      </div>
+      <ul class="today-list">
+        ${replied ? item('reply', 'tone-good', `${fmt.number(replied)} ${replied === 1 ? 'person' : 'people'} replied`, 'Answer them from Gmail; their follow-ups stopped on their own.', html`<a class="btn btn-sm" href="#/outreach?view=replied">Replies</a>`) : ''}
+        ${item(
+          'checkSquare',
+          review.toReview ? 'tone-accent' : '',
+          review.toReview ? `${fmt.number(review.toReview)} companies to review` : 'Nothing waiting for review',
+          review.toReview
+            ? `${review.products ? `${fmt.number(review.products)} of them sell their own product and come first. ` : ''}Approve the ones you like; only approved emails go out.`
+            : 'New companies are found every week and land here once scored.',
+          review.toReview ? html`<a class="btn btn-sm ${review.toReview ? 'btn-primary' : ''}" href="#/review">Review</a>` : '',
+        )}
+        ${sendItem}
+        ${pilot?.enabled
+          ? item(
+              'inbox',
+              '',
+              'Inbox',
+              pilot.inbox.mailReady === false
+                ? 'Gmail isn’t set up in .env (GMAIL_USER, GMAIL_APP_PASSWORD), so replies can’t be read.'
+                : `${pilot.inbox.lastAt ? `Looked ${fmt.ago(pilot.inbox.lastAt)}` : 'Not looked at yet'}; every ${pilot.inbox.everyHours} hours from 08:00 to 23:00 while anyone may reply (${fmt.number(pilot.inbox.awaitingReply)} now).`,
+            )
+          : ''}
+        ${pilot?.enabled
+          ? item(
+              'globe',
+              '',
+              'New companies',
+              `${pilot.refresh.lastAt ? `Last looked ${fmt.ago(pilot.refresh.lastAt)}` : 'First look starts shortly'}; every week, in all your active cities (product startups included). Scoring, AI checks and opening lines follow on their own.`,
+            )
+          : ''}
+      </ul>
+    </div>`;
+}
+
 function pipeline(data, sent) {
   const { totals, review, config } = data;
   const pending = totals.companies - totals.enriched;
@@ -78,11 +151,13 @@ function pipeline(data, sent) {
     },
     {
       title: 'Discover companies',
-      desc: 'Map and business listings plus YC startups in every active city; new companies are scored next.',
+      desc: 'Map and business listings, YC startups, Wikidata and Hacker News hiring posts in every active city; new companies are scored next. You can also import a list of startups (CSV).',
       done: totals.companies > 0,
       actions: html`
+        <button class="btn btn-sm" data-action="import-list" ${none ? 'disabled' : ''} title="A CSV with company name, website and city columns: the DPIIT (Startup India) list from dataful.in, an accelerator's portfolio...">${icon('plus')}Import a list</button>
         <button class="btn btn-sm" data-action="discover-yc" ${none ? 'disabled' : ''} title="Only YC startups (product companies): takes seconds">Add YC startups</button>
-        <button class="btn btn-sm" data-action="discover-all" ${none ? 'disabled' : ''}>Discover all</button>`,
+        <button class="btn btn-sm" data-action="discover-all" ${none ? 'disabled' : ''}>Discover all</button>
+        <input type="file" accept=".csv,text/csv" name="list-file" hidden>`,
     },
     {
       title: 'Score companies',
@@ -92,6 +167,7 @@ function pipeline(data, sent) {
       tip: '24 sites are read at a time, at most one page a second per site; the AI check and opening lines follow as their own jobs.',
       done: totals.companies > 0 && pending === 0,
       actions: html`
+        ${totals.enriched ? html`<button class="btn btn-sm" data-action="reread" title="Reads every site read before again, for what newer rules look for (pricing pages, sign-up, docs: product companies). About an hour for 10,000 sites; no Hunter lookups.">${icon('refresh')}Re-read every site</button>` : ''}
         ${totals.unreachable ? html`<button class="btn btn-sm" data-action="retry-unreachable" title="Read again the sites whose homepage timed out or refused the connection">${icon('refresh')}Retry ${fmt.number(totals.unreachable)}</button>` : ''}
         <button class="btn btn-sm" data-action="score-sample" ${pending === 0 ? 'disabled' : ''}>Score 100</button>
         <button class="btn btn-sm ${pending > 0 ? 'btn-primary' : ''}" data-action="score-all" ${pending === 0 ? 'disabled' : ''}>Score all</button>`,
@@ -193,6 +269,7 @@ function sourcesCard(config) {
         ${SOURCES.map(([key, name, hint]) => {
           const on = config.sources[key];
           if (on === true) return row('on', name, hint.includes('_') ? 'Key set' : hint, 'On');
+          if (key === 'list') return row('on', name, hint, 'Import');
           if (typeof on === 'string') return row('', name, hint, 'CLI only');
           return row('', name, `Needs ${hint}`, 'Off');
         })}
@@ -258,7 +335,12 @@ function citiesCard(cities) {
 }
 
 export async function render(root) {
-  const [data, jobs] = await Promise.all([api.overview(), api.jobs().catch(() => ({ running: [], queued: [], history: [] }))]);
+  const [data, jobs, pilot] = await Promise.all([
+    api.overview(),
+    api.jobs().catch(() => ({ running: [], queued: [], history: [] })),
+    // An older server has no autopilot: the page works without the Today card's sending lines.
+    api.autopilot().catch(() => null),
+  ]);
   const sent = SENT_STATUSES.reduce((sum, status) => sum + (data.leadsByStatus[status] ?? 0), 0);
 
   root.innerHTML = html`
@@ -269,6 +351,8 @@ export async function render(root) {
       </div>
       ${data.config.dryRun ? html`<div class="actions"><span class="pill status-sent" title="DRY_RUN=true in .env: sending writes to logs/dry-run.log instead">${icon('info')}Dry run on</span></div>` : ''}
     </div>
+
+    ${today(data, pilot)}
 
     ${funnel(data, sent)}
 
@@ -283,14 +367,43 @@ export async function render(root) {
     ${citiesCard(data.cities)}
     ${sourcesCard(data.config)}`.toString();
 
+  const fileInput = root.querySelector('input[name="list-file"]');
+  root.onchange = (event) => {
+    if (event.target.matches('input[data-action="autopilot"]')) {
+      const on = event.target.checked;
+      withBusy(null, async () => {
+        await api.setAutopilot(on);
+        toast(on ? 'Autopilot on' : 'Autopilot off: nothing goes out unless you press Send', 'success');
+        await render(root);
+      });
+    }
+    if (event.target === fileInput && fileInput.files?.length) {
+      const file = fileInput.files[0];
+      fileInput.value = '';
+      const product = window.confirm(
+        `Import ${file.name}.\n\nDoes every company on this list build its own product (an accelerator's portfolio, say)?\n\nOK: yes, mark them all as product companies.\nCancel: no, let their websites and the AI check decide (the DPIIT list).`,
+      );
+      withBusy(null, async () => {
+        const job = await api.importList(file, product);
+        toast(`Importing ${file.name}: ${job.label}`, 'success');
+        window.dispatchEvent(new CustomEvent('job:started', { detail: job }));
+      });
+    }
+  };
+
   root.onclick = (event) => {
     const button = event.target.closest('button[data-action]');
     if (!button) return;
     const { action, city } = button.dataset;
+    if (action === 'import-list') {
+      fileInput?.click();
+      return;
+    }
     withBusy(button, async () => {
       if (action === 'discover-all') await startJob({ type: 'discover' });
       if (action === 'discover-yc') await startJob({ type: 'discover', source: 'yc' });
       if (action === 'retry-unreachable') await startJob({ type: 'enrich', retryUnreachable: true });
+      if (action === 'reread') await startJob({ type: 'enrich', reread: true, hunter: false });
       if (action === 'score-all') await startJob({ type: 'enrich' });
       if (action === 'score-sample') await startJob({ type: 'enrich', limit: 100 });
       if (action === 'discover') await discoverCity(city);

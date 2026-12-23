@@ -1,9 +1,11 @@
+import { hostMatches } from '../config/domains.js';
 import {
   APP_TERMS,
   BACKEND_TERMS,
   CMS_TERMS,
   CONTACT_RULES,
   DEV_SERVICE_TERMS,
+  EXCLUDED_COMPANY_DOMAINS,
   INTERNSHIP_REGEX,
   MARKETING_TERMS,
   SCORE_POINTS,
@@ -60,7 +62,7 @@ export const scoreItem = (key: ScoreRule, detail?: string): ScoreItem => ({
 });
 
 const RULE_BY_LABEL = new Map(Object.entries(SCORE_RULE_LABELS).map(([key, label]) => [label, key as ScoreRule]));
-const ruleOf = (item: ScoreItem): ScoreRule | undefined => item.key ?? RULE_BY_LABEL.get(item.rule);
+export const ruleOf = (item: ScoreItem): ScoreRule | undefined => item.key ?? RULE_BY_LABEL.get(item.rule);
 
 export function scoreTotals(breakdown: readonly ScoreItem[]): ScoreTotals {
   const sum = (items: readonly ScoreItem[]) => items.reduce((total, item) => total + item.points, 0);
@@ -82,7 +84,6 @@ export function repriceBreakdown(breakdown: readonly ScoreItem[]): ScoreItem[] {
   });
 }
 
-/** Rules that don't apply to product companies: their marketing site isn't their product. */
 /**
  * The breakdown with its contact items (named email / only generic emails) matching these contact
  * confidences, for when stored contacts are graded again. Items that stay keep their place, so an
@@ -100,7 +101,8 @@ export function withContactItems(breakdown: readonly ScoreItem[], emailConfidenc
   return [...kept, ...[...wanted].filter((rule) => !present.has(rule)).map((rule) => scoreItem(rule))];
 }
 
-const NOT_FOR_PRODUCTS: readonly ScoreRule[] = ['cmsOnly', 'marketingOnly'];
+/** Rules that don't apply to product companies: their marketing site isn't their product. */
+export const NOT_FOR_PRODUCTS: readonly ScoreRule[] = ['cmsOnly', 'marketingOnly'];
 
 /**
  * The breakdown with the product-company item matching the flag (a source can set it after scoring),
@@ -113,6 +115,15 @@ export function withProductItem(breakdown: readonly ScoreItem[], productCompany:
     return rule !== 'productCompany' && !(rule && NOT_FOR_PRODUCTS.includes(rule));
   });
   return [scoreItem('productCompany'), ...rest];
+}
+
+/**
+ * The breakdown with the large-employer item when the domain is on EXCLUDED_COMPANY_DOMAINS (a company
+ * stored before its domain was listed), and without it otherwise.
+ */
+export function withSizeItem(breakdown: readonly ScoreItem[], domain: string | null): ScoreItem[] {
+  const rest = breakdown.filter((item) => ruleOf(item) !== 'largeEmployer');
+  return domain && hostMatches(domain, EXCLUDED_COMPANY_DOMAINS) ? [...rest, scoreItem('largeEmployer', domain)] : rest;
 }
 
 /**

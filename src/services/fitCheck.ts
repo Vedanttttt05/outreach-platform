@@ -15,7 +15,8 @@ import { errorMessage } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
 import { shortCompanyName } from '../utils/normalize.js';
 import { generate } from './ollama.js';
-import { scoreItem, type ScoreItem } from './scorer.js';
+import { looksLikeProduct, type ProductSignals } from './productSignals.js';
+import { NOT_FOR_PRODUCTS, ruleOf, scoreItem, type ScoreItem } from './scorer.js';
 
 const log = createLogger('fit-check');
 
@@ -75,6 +76,16 @@ export const hasFitText = (facts: Pick<FitFacts, 'description' | 'homepageText'>
 
 /** Worth asking the model: companies that qualify without its verdict, or would with its bonus. */
 export const inFitCheckRange = (scoreWithoutAi: number): boolean => scoreWithoutAi + SCORE_POINTS.aiBuildsSoftware >= env.MIN_SCORE;
+
+/**
+ * Companies near or above MIN_SCORE, and any whose site looks like a product's: product sites rarely
+ * name their stack, so they score low until the check confirms the product they sell.
+ */
+export const worthChecking = (scoreWithoutAi: number, signals: ProductSignals | null): boolean =>
+  inFitCheckRange(scoreWithoutAi) || (signals !== null && looksLikeProduct(signals));
+
+/** A verdict from before the model named products: "sells its own product", but which one? Asked again. */
+export const isOutdated = (verdict: FitVerdict): boolean => verdict.kind === 'software_products' && verdict.product === null;
 
 export function parseStoredVerdict(value: unknown): FitVerdict | null {
   const parsed = verdictSchema.safeParse(value);
@@ -156,7 +167,8 @@ export async function checkFit(facts: FitFacts): Promise<FitVerdict> {
   return { ...answer, model: env.OLLAMA_MODEL, textHash: fitTextHash(facts), checkedAt: new Date().toISOString() };
 }
 
-const AI_RULES = new Set<string>(['aiBuildsSoftware', 'aiNotSoftwareCompany']);
+/** Items that come from the verdict (the product item needs its product name). */
+const AI_RULES = new Set<string>(['aiBuildsSoftware', 'aiNotSoftwareCompany', 'ownProduct']);
 const isFitItem = (item: ScoreItem) => (item.key ? AI_RULES.has(item.key) : item.rule.startsWith('AI check'));
 
 /** The breakdown item a verdict adds, or null when it changes nothing (unclear, or no backend work seen). */
@@ -167,7 +179,7 @@ export function fitScoreItem(verdict: Pick<FitVerdict, 'kind' | 'backendWork' | 
   return scoreItem('aiNotSoftwareCompany', `${COMPANY_KINDS[verdict.kind]}: ${verdict.reason}`);
 }
 
-/** Builds its own product: listed as one (YC), or the AI check found the product it sells. */
+/** Builds its own product: listed as one (YC), or it sells one its site backs up (see ownProduct). */
 export const isProductCompany = (company: { productCompany: boolean; productName: string | null }): boolean =>
   company.productCompany || company.productName !== null;
 
@@ -176,15 +188,37 @@ export const PRODUCT_COMPANY_WHERE = {
   OR: [{ productCompany: true }, { productName: { not: null } }],
 } satisfies Prisma.CompanyWhereInput;
 
+/**
+ * The product a company sells: the AI check names it, and the company's own site looks like a product's
+ * (pricing, sign-up, docs, its own app...) more than an agency's. Null otherwise: small models call many
+ * agencies product companies, and some listings carry another company's site.
+ */
+export const ownProduct = (verdict: FitAnswer | null, signals: ProductSignals | null): string | null =>
+  verdict?.product && signals?.namesCompany && looksLikeProduct(signals) ? verdict.product : null;
+
 /** The Company columns a verdict sets besides fitCheck itself. */
-export const verdictColumns = (verdict: FitVerdict | null) => ({ productName: verdict?.product ?? null });
+export const verdictColumns = (verdict: FitVerdict | null, signals: ProductSignals | null) => ({ productName: ownProduct(verdict, signals) });
 
 export const withoutFitItems = (breakdown: readonly ScoreItem[]): ScoreItem[] => breakdown.filter((item) => !isFitItem(item));
 
-/** The breakdown with its AI item replaced by this verdict's (removed for null). */
-export function withFitVerdict(breakdown: readonly ScoreItem[], verdict: FitVerdict | null): ScoreItem[] {
+/**
+ * The breakdown with its AI items replaced by this verdict's (removed for null): its point for building
+ * software or penalty for not, and "sells its own product" when it names a product the site backs up.
+ * That one goes first, like a YC startup's (which keeps its own item instead), and drops the site-builder
+ * and marketing penalties: a product company's marketing site isn't its product.
+ */
+export function withFitVerdict(breakdown: readonly ScoreItem[], verdict: FitAnswer | null, signals: ProductSignals | null = null): ScoreItem[] {
+  let rest = withoutFitItems(breakdown);
   const item = verdict ? fitScoreItem(verdict) : null;
-  return [...withoutFitItems(breakdown), ...(item ? [item] : [])];
+  const product = ownProduct(verdict, signals);
+  if (product && signals && !rest.some((entry) => ruleOf(entry) === 'productCompany')) {
+    const others = rest.filter((entry) => {
+      const rule = ruleOf(entry);
+      return !(rule && NOT_FOR_PRODUCTS.includes(rule));
+    });
+    rest = [scoreItem('ownProduct', `${product} · ${signals.product.join(', ')}`), ...others];
+  }
+  return [...rest, ...(item ? [item] : [])];
 }
 
 /** After this many failures in a row (Ollama crashed or keeps timing out), a run stops asking. */
@@ -203,10 +237,10 @@ export class FitChecker {
     return this.enabled;
   }
 
-  async verdictFor(facts: FitFacts, stored: unknown, scoreWithoutAi: number): Promise<FitVerdict | null> {
-    if (!hasFitText(facts) || !inFitCheckRange(scoreWithoutAi)) return null;
+  async verdictFor(facts: FitFacts, stored: unknown, scoreWithoutAi: number, signals: ProductSignals | null = null): Promise<FitVerdict | null> {
+    if (!hasFitText(facts) || !worthChecking(scoreWithoutAi, signals)) return null;
     const previous = parseStoredVerdict(stored);
-    if (previous && previous.textHash === fitTextHash(facts)) return previous;
+    if (previous && previous.textHash === fitTextHash(facts) && !isOutdated(previous)) return previous;
     if (!this.enabled) return previous;
     try {
       const verdict = await checkFit(facts);

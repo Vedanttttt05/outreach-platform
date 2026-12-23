@@ -140,6 +140,10 @@ export function closeDrawer() {
   document.getElementById('drawer-backdrop').hidden = true;
 }
 
+/** The autopilot's on/off switch (Overview and Outreach); its input has data-action="autopilot". */
+export const autopilotSwitch = (on) =>
+  html`<label class="switch-row" title="${on ? 'Turn the autopilot off: nothing goes out unless you press Send' : 'Turn the autopilot on'}"><span class="switch"><input type="checkbox" data-action="autopilot" ${on ? 'checked' : ''}><span></span></span>Autopilot ${on ? 'on' : 'off'}</label>`;
+
 /** The round close button at the top of the drawer. */
 export const drawerClose = () => html`<button class="icon-btn drawer-close" data-action="close" title="Close (Esc)">${icon('x')}</button>`;
 

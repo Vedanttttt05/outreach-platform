@@ -52,4 +52,17 @@ export const api = {
   cancelJob: (id) => request('POST', `/api/jobs/${id}/cancel`),
   resumeInterrupted: () => request('POST', '/api/jobs/interrupted/resume'),
   dismissInterrupted: () => request('POST', '/api/jobs/interrupted/dismiss'),
+  autopilot: () => request('GET', '/api/autopilot'),
+  setAutopilot: (enabled) => request('PATCH', '/api/autopilot', { enabled }),
+  /** Uploads a CSV of startups as it is; a discover job of the "list" source reads it. */
+  importList: async (file, product) => {
+    const response = await fetch(`/api/import/list${query({ name: file.name, product: product ? 'true' : '' })}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/csv' },
+      body: file,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `Upload failed (${response.status})`);
+    return data;
+  },
 };

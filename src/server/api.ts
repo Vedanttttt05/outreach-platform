@@ -1,3 +1,7 @@
+import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join, parse as parsePath } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { env } from '../config/env.js';
@@ -50,10 +54,11 @@ import {
   setLeadStatus,
 } from '../services/review.js';
 import { loadTemplate } from '../services/template.js';
-import { isSourceName, SOURCE_NAMES } from '../sources/index.js';
-import { UserError } from '../utils/errors.js';
+import { errorMessage, UserError } from '../utils/errors.js';
 import { parseBoundary } from '../utils/geo.js';
 import { createLogger } from '../utils/logger.js';
+import type { Autopilot } from './autopilot.js';
+import { jobBody, type JobBody, type JobBodyOf } from './jobBody.js';
 import type { JobRunner } from './jobRunner.js';
 
 const log = createLogger('ui');
@@ -76,44 +81,6 @@ const companyQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
 });
-
-const jobBody = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('discover'),
-    city: z.string().trim().min(1).optional(),
-    source: z.string().refine(isSourceName, `Source must be one of: ${SOURCE_NAMES.join(', ')}`).optional(),
-  }),
-  z.object({
-    type: z.literal('enrich'),
-    city: z.string().trim().min(1).optional(),
-    limit: z.number().int().positive().optional(),
-    force: z.boolean().optional(),
-    companyId: z.number().int().positive().optional(),
-    /** Re-score scored companies with at least this fit score (LinkedIn page: collect links). */
-    minFit: z.number().int().optional(),
-    /** Read again the companies whose homepage couldn't be reached. */
-    retryUnreachable: z.boolean().optional(),
-  }),
-  z.object({
-    type: z.literal('personalize'),
-    city: z.string().trim().min(1).optional(),
-    limit: z.number().int().positive().optional(),
-    redoFallback: z.boolean().optional(),
-  }),
-  z.object({ type: z.literal('recalculate'), city: z.string().trim().min(1).optional() }),
-  z.object({
-    type: z.literal('send'),
-    limit: z.number().int().positive().optional(),
-    followupsOnly: z.boolean().optional(),
-  }),
-  z.object({ type: z.literal('inbox') }),
-  z.object({
-    type: z.literal('fitcheck'),
-    city: z.string().trim().min(1).optional(),
-    limit: z.number().int().positive().optional(),
-    force: z.boolean().optional(),
-  }),
-]);
 
 const leadQuery = z.object({
   view: z.enum(['review', 'ready', 'rejected']).default('review'),
@@ -265,7 +232,16 @@ const COMPANY_ORDER: Record<z.infer<typeof companyQuery>['sort'], Prisma.Company
   newest: [{ discoveredAt: 'desc' }],
 };
 
-export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
+/** Startup lists uploaded from the UI (Overview > Import a list), read by the "list" source. */
+const IMPORTS_DIR = fileURLToPath(new URL('../../data/imports/', import.meta.url));
+const MAX_IMPORT_MB = 200;
+
+export interface ApiOptions {
+  autopilot?: Autopilot;
+  importsDir?: string;
+}
+
+export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, importsDir = IMPORTS_DIR }: ApiOptions = {}): void {
   app.setErrorHandler((thrown, _request, reply) => {
     const error = thrown instanceof Error ? thrown : new Error(String(thrown));
     if (error instanceof z.ZodError) {
@@ -309,9 +285,12 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
           overpass: true,
           overture: true,
           yc: true,
+          wikidata: true,
+          hn: true,
           geoapify: Boolean(env.GEOAPIFY_API_KEY),
           foursquare: Boolean(env.FOURSQUARE_API_KEY),
           github: Boolean(env.GITHUB_TOKEN),
+          list: 'import a CSV',
           mca: 'needs a CSV file (CLI only)',
         },
         hunter: { enabled: Boolean(env.HUNTER_API_KEY), used: hunterUsed, limit: env.HUNTER_MONTHLY_LIMIT },
@@ -692,12 +671,21 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
 
   // Each kind of job, startable from the API or queued by another job when it finishes.
 
-  const startDiscover = (params: { city?: string; source?: string }) => {
-    const label = `Discover · ${params.city ?? 'all active cities'} · ${params.source ?? 'all sources'}`;
+  const startDiscover = (params: JobBodyOf<'discover'>) => {
+    if (params.file && params.source !== 'list') throw new UserError('An imported file goes with source "list".');
+    if (params.source === 'list' && !params.file) {
+      throw new UserError('Source "list" needs an imported file: use Import a list on the Overview page.');
+    }
+    const listFile = params.file ? join(importsDir, params.file) : undefined;
+    if (listFile && !existsSync(listFile)) throw new UserError(`${params.file} isn't among the imported lists any more; import it again.`);
+    const what = params.file ? `list ${params.file}${params.product ? ' (product companies)' : ''}` : (params.source ?? 'all sources');
+    const label = `Discover · ${params.city ?? 'all active cities'} · ${what}`;
     return jobs.start('discover', label, async (ctx) => {
       const results: DiscoverResult[] = await discover({
         city: params.city,
-        source: params.source as (typeof SOURCE_NAMES)[number] | undefined,
+        source: params.source,
+        listFile,
+        listProduct: params.product,
         signal: ctx.signal,
         onProgress: (event) => {
           if (event.type === 'fetching') {
@@ -729,11 +717,12 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     }, { type: 'discover', ...params });
   };
 
-  const startScore = (params: { city?: string; limit?: number; force?: boolean; minFit?: number; companyId?: number; retryUnreachable?: boolean }) => {
+  const startScore = (params: JobBodyOf<'enrich'>) => {
     const target = params.companyId ? `company #${params.companyId}` : (params.city ?? 'all active cities');
     const label =
       `Score · ${target}${params.limit ? ` (up to ${params.limit})` : ''}${params.force ? ' · re-score' : ''}` +
-      `${params.minFit !== undefined ? ` · fit ${params.minFit}+ again` : ''}${params.retryUnreachable ? ' · unreachable sites again' : ''}`;
+      `${params.minFit !== undefined ? ` · fit ${params.minFit}+ again` : ''}${params.retryUnreachable ? ' · unreachable sites again' : ''}` +
+      `${params.reread ? ' · every site again' : ''}${params.hunter === false ? ' · without Hunter' : ''}`;
     // One company (re-scored from its page) gets its AI check at once; bulk runs queue the AI check
     // as its own job, so crawling never waits for the GPU and the next city can be scored meanwhile.
     const single = params.companyId !== undefined;
@@ -744,6 +733,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
         force: params.force,
         minFit: params.minFit,
         retryUnreachable: params.retryUnreachable,
+        reread: params.reread,
+        useHunter: params.hunter,
         companyIds: single ? [params.companyId!] : undefined,
         aiCheck: single,
         signal: ctx.signal,
@@ -776,7 +767,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     }, { type: 'enrich', ...params });
   };
 
-  const startFitcheck = (params: { city?: string; limit?: number; force?: boolean }) => {
+  const startFitcheck = (params: JobBodyOf<'fitcheck'>) => {
     const label = `AI check · ${params.city ?? 'all active cities'}${params.force ? ' · again' : ''}`;
     return jobs.start('fitcheck', label, async (ctx) => {
       const summary: FitCheckSummary = await fitCheck({
@@ -806,7 +797,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     }, { type: 'fitcheck', ...params });
   };
 
-  const startPersonalize = (params: { city?: string; limit?: number; redoFallback?: boolean }) => {
+  const startPersonalize = (params: JobBodyOf<'personalize'>) => {
     const label = `Opening lines · ${params.city ?? 'all active cities'}${params.redoFallback ? ' · redo rule-based' : ''}`;
     return jobs.start('personalize', label, async (ctx) => {
       const summary: PersonalizeSummary = await personalize({
@@ -835,7 +826,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
     }, { type: 'personalize', ...params });
   };
 
-  const startSend = (params: { limit?: number; followupsOnly?: boolean }) => {
+  const startSend = (params: JobBodyOf<'send'>) => {
     const what = params.followupsOnly ? 'follow-ups' : 'follow-ups and first emails';
     const label = `${env.DRY_RUN ? 'Dry run' : 'Send'} · ${what}${params.limit ? ` (up to ${params.limit})` : ''}`;
     return jobs.start('send', label, async (ctx) => {
@@ -872,7 +863,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
       { type: 'inbox' },
     );
 
-  const startRecalculate = (params: { city?: string }) =>
+  const startRecalculate = (params: JobBodyOf<'recalculate'>) =>
     jobs.start(
       'recalculate',
       `Recalculate scores · ${params.city ?? 'all cities'}`,
@@ -890,37 +881,80 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner): void {
       { type: 'recalculate', ...params },
     );
 
-  const startFromBody = (body: z.infer<typeof jobBody>) =>
-    body.type === 'discover'
-      ? startDiscover(body)
-      : body.type === 'send'
-        ? startSend(body)
-        : body.type === 'inbox'
-          ? startInbox()
-          : body.type === 'recalculate'
-            ? startRecalculate(body)
-            : body.type === 'fitcheck'
-              ? startFitcheck(body)
-              : body.type === 'personalize'
-                ? startPersonalize(body)
-                : startScore(body);
+  const startFromBody = (body: JobBody) => {
+    switch (body.type) {
+      case 'discover':
+        return startDiscover(body);
+      case 'enrich':
+        return startScore(body);
+      case 'fitcheck':
+        return startFitcheck(body);
+      case 'personalize':
+        return startPersonalize(body);
+      case 'recalculate':
+        return startRecalculate(body);
+      case 'send':
+        return startSend(body);
+      case 'inbox':
+        return startInbox();
+    }
+  };
 
   app.post('/api/jobs', async (request, reply) => {
     const job = startFromBody(jobBody.parse(request.body));
     return reply.status(202).send({ ...job, waitingFor: jobs.waitingFor(job.id) });
   });
 
-  // Jobs the last restart stopped: start them again (they pick up where they were), or forget them.
-  app.post('/api/jobs/interrupted/resume', async () => {
-    const resumed = jobs.takeInterrupted().flatMap((spec) => {
-      const body = jobBody.safeParse(spec.body);
-      return body.success ? [startFromBody(body.data).label] : [];
+  /** Starts the jobs the last restart stopped again (they pick up where they were). Returns their labels. */
+  const resumeInterrupted = (): string[] =>
+    jobs.takeInterrupted().flatMap((spec) => {
+      try {
+        return [startFromBody(jobBody.parse(spec.body)).label];
+      } catch (error) {
+        log.warn({ job: spec.label, reason: errorMessage(error) }, "Couldn't resume a job");
+        return [];
+      }
     });
-    return { resumed };
-  });
+
+  // Jobs the last restart stopped: start them again, or forget them.
+  app.post('/api/jobs/interrupted/resume', async () => ({ resumed: resumeInterrupted() }));
 
   app.post('/api/jobs/interrupted/dismiss', async () => {
     jobs.takeInterrupted();
     return { ok: true };
   });
+
+  // ─── Importing a list ─────────────────────────────────────────────────────
+
+  // The CSV comes as the request body (no form parsing needed); it's saved under data/imports and read
+  // by a discover job of the "list" source.
+  void app.register(async (scope) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: MAX_IMPORT_MB * 1024 * 1024 }, (_request, body, done) => done(null, body));
+    scope.post('/api/import/list', { bodyLimit: MAX_IMPORT_MB * 1024 * 1024 }, async (request, reply) => {
+      const { name, product } = z
+        .object({ name: z.string().default('startups.csv'), product: z.stringbool().default(false) })
+        .parse(request.query);
+      const data = request.body as Buffer | null | undefined;
+      if (!data || data.toString('latin1', 0, 1024).trim() === '') throw new UserError('The file is empty.');
+      const stem = parsePath(name).name.replace(/[^\w.-]+/g, '-').replace(/^[.-]+|[.-]+$/g, '').slice(0, 80) || 'startups';
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+      const file = `${stamp}-${stem}.csv`;
+      await mkdir(importsDir, { recursive: true });
+      await writeFile(join(importsDir, file), data);
+      const job = startDiscover({ source: 'list', file, product: product || undefined });
+      return reply.status(202).send({ ...job, waitingFor: jobs.waitingFor(job.id) });
+    });
+  });
+
+  // ─── Autopilot ────────────────────────────────────────────────────────────
+
+  if (autopilot) {
+    autopilot.bind(startFromBody, resumeInterrupted);
+    app.get('/api/autopilot', async () => autopilot.status());
+    app.patch('/api/autopilot', async (request) => {
+      autopilot.setEnabled(z.object({ enabled: z.boolean() }).parse(request.body).enabled);
+      return autopilot.status();
+    });
+  }
 }

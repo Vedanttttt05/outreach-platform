@@ -1,0 +1,41 @@
+import { z } from 'zod';
+import { isSourceName, SOURCE_NAMES } from '../sources/index.js';
+
+const city = z.string().trim().min(1).optional();
+const limit = z.number().int().positive().optional();
+
+/** What starts each kind of job: from the UI, the autopilot, or a restart that picks a stopped job up again. */
+export const jobBody = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('discover'),
+    city,
+    source: z.string().refine(isSourceName, `Source must be one of: ${SOURCE_NAMES.join(', ')}`).optional(),
+    /** An imported list (with source "list"): its name in data/imports only, so no other path is ever read. */
+    file: z.string().regex(/^[\w.-]{1,120}\.csv$/).optional(),
+    /** Every company on that list builds its own product. */
+    product: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal('enrich'),
+    city,
+    limit,
+    force: z.boolean().optional(),
+    companyId: z.number().int().positive().optional(),
+    /** Re-score scored companies with at least this fit score (LinkedIn page: collect links). */
+    minFit: z.number().int().optional(),
+    /** Read again the companies whose homepage couldn't be reached. */
+    retryUnreachable: z.boolean().optional(),
+    /** Read again every site read before (for newer rules, such as product signs). */
+    reread: z.boolean().optional(),
+    /** False: no Hunter lookups in this run. */
+    hunter: z.boolean().optional(),
+  }),
+  z.object({ type: z.literal('personalize'), city, limit, redoFallback: z.boolean().optional() }),
+  z.object({ type: z.literal('recalculate'), city }),
+  z.object({ type: z.literal('send'), limit, followupsOnly: z.boolean().optional() }),
+  z.object({ type: z.literal('inbox') }),
+  z.object({ type: z.literal('fitcheck'), city, limit, force: z.boolean().optional() }),
+]);
+
+export type JobBody = z.infer<typeof jobBody>;
+export type JobBodyOf<T extends JobBody['type']> = Omit<Extract<JobBody, { type: T }>, 'type'>;

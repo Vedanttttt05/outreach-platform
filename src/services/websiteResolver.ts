@@ -15,7 +15,7 @@ const GENERIC_FIRST_WORDS = new Set([
 ]);
 
 /** Words that don't help confirm a company's identity on its page. */
-const WEAK_WORDS = new Set([
+export const WEAK_WORDS: ReadonlySet<string> = new Set([
   'technologies', 'technology', 'solutions', 'solution', 'services', 'service', 'systems', 'software', 'infotech',
   'india', 'private', 'limited', 'pvt', 'ltd', 'llp', 'and', 'the', 'company', 'consultancy', 'consulting',
   'digital', 'web', 'labs', 'it', 'global',

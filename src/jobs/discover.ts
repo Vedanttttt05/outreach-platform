@@ -21,6 +21,10 @@ export interface DiscoverOptions {
   source?: SourceName;
   /** data.gov.in company master CSV for the MCA source. */
   mcaFile?: string;
+  /** CSV of startups for the list source (sources/startupList.ts). */
+  listFile?: string;
+  /** Every company on that list builds its own product. */
+  listProduct?: boolean;
   /** Stops before the next source when aborted (the UI's cancel button). */
   signal?: AbortSignal;
   onProgress?: (event: DiscoverProgress) => void;
@@ -61,7 +65,7 @@ async function resolveCities(cityName: string | undefined): Promise<City[]> {
 }
 
 function selectSources(options: DiscoverOptions, activeCities: readonly City[]): Source[] {
-  const sources = createSources({ cities: activeCities, mcaFile: options.mcaFile });
+  const sources = createSources({ cities: activeCities, mcaFile: options.mcaFile, listFile: options.listFile, listProduct: options.listProduct });
   if (options.source) {
     const source = sources.find((s) => s.name === options.source)!;
     if (!source.isEnabled()) throw new UserError(`Source "${source.name}" needs ${source.requirement}.`);
@@ -157,7 +161,9 @@ const USAGE = `Usage:
   npm run discover                                      all active cities, all enabled sources
   npm run discover -- --city "Pune"                     one city
   npm run discover -- --source overpass                 one source: ${SOURCE_NAMES.join(', ')}
-  npm run discover -- --source mca --file data/mca.csv  import a data.gov.in company master CSV`;
+  npm run discover -- --source mca --file data/mca.csv  import a data.gov.in company master CSV
+  npm run discover -- --source list --file startups.csv  import a list of startups (name, website, city)
+  npm run discover -- --source list --file portfolio.csv --product  ...that all build their own product`;
 
 function parseCli(): DiscoverOptions | null {
   let parsed;
@@ -167,6 +173,7 @@ function parseCli(): DiscoverOptions | null {
         city: { type: 'string' },
         source: { type: 'string' },
         file: { type: 'string' },
+        product: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -174,18 +181,26 @@ function parseCli(): DiscoverOptions | null {
     throw new UserError(`${errorMessage(error)}\n\n${USAGE}`);
   }
 
-  const { city, source, file, help } = parsed.values;
+  const { city, source, file, product, help } = parsed.values;
   if (help) return null;
   if (source !== undefined && !isSourceName(source)) {
     throw new UserError(`Unknown source "${source}". Valid sources: ${SOURCE_NAMES.join(', ')}`);
   }
-  if (source === 'mca' && !file) throw new UserError(`The mca source needs --file <path.csv>.\n\n${USAGE}`);
+  const readsFile = source === 'mca' || source === 'list';
+  if (readsFile && !file) throw new UserError(`The ${source} source needs --file <path.csv>.\n\n${USAGE}`);
+  if (file && !readsFile) throw new UserError('--file goes with --source mca or --source list.');
 
   // npm runs scripts from the project root; resolve relative paths against where npm was invoked.
-  const mcaFile = file ? resolve(process.env.INIT_CWD ?? process.cwd(), file) : undefined;
-  if (mcaFile && !existsSync(mcaFile)) throw new UserError(`MCA file not found: ${mcaFile}`);
+  const path = file ? resolve(process.env.INIT_CWD ?? process.cwd(), file) : undefined;
+  if (path && !existsSync(path)) throw new UserError(`File not found: ${path}`);
 
-  return { city, source, mcaFile };
+  return {
+    city,
+    source,
+    mcaFile: source === 'mca' ? path : undefined,
+    listFile: source === 'list' ? path : undefined,
+    listProduct: product,
+  };
 }
 
 if (isMainModule(import.meta.url)) {

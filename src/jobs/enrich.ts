@@ -41,6 +41,10 @@ export interface EnrichOptions {
   minFit?: number;
   /** Re-read companies whose homepage couldn't be reached last time (timeouts, resets). */
   retryUnreachable?: boolean;
+  /** Read again every site read before, for what newer rules look for (product signs...). */
+  reread?: boolean;
+  /** False: no Hunter lookups in this run. */
+  useHunter?: boolean;
   concurrency?: number;
   /**
    * Ask the local model about each company as it's scored (one at a time on the GPU). Off by default:
@@ -73,21 +77,23 @@ async function companiesToEnrich(options: EnrichOptions) {
   if (options.companyIds) return prisma.company.findMany({ where: { id: { in: options.companyIds } } });
   const where: Prisma.CompanyWhereInput = options.retryUnreachable
     ? { ...RETRY_UNREACHABLE_WHERE }
-    : options.minScore !== undefined || options.minFit !== undefined
-      ? {
-          enrichedAt: { not: null },
-          ...(options.minScore !== undefined ? { score: { gte: options.minScore } } : {}),
-          ...(options.minFit !== undefined ? { fitScore: { gte: options.minFit } } : {}),
-        }
-      : options.force
-        ? {}
-        : { enrichedAt: null };
+    : options.reread
+      ? { homepageText: { not: null } }
+      : options.minScore !== undefined || options.minFit !== undefined
+        ? {
+            enrichedAt: { not: null },
+            ...(options.minScore !== undefined ? { score: { gte: options.minScore } } : {}),
+            ...(options.minFit !== undefined ? { fitScore: { gte: options.minFit } } : {}),
+          }
+        : options.force
+          ? {}
+          : { enrichedAt: null };
   if (options.city) {
     const city = await findCityByName(options.city);
     if (!city) throw new UserError(`"${options.city}" isn't a saved city. Run \`npm run city:list\`.`);
     where.cityId = city.id;
   } else {
-    where.OR = [{ city: { active: true } }, { cityId: null }];
+    where.AND = [{ OR: [{ city: { active: true } }, { cityId: null }] }];
   }
   return prisma.company.findMany({
     where,
@@ -129,7 +135,7 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
   const scoreOne = async (company: (typeof companies)[number], lastTry: boolean) => {
     try {
       // A dropped database connection gets one more try (the crawl is repeated; nothing was saved).
-      const outcome = await withDbRetry(() => enrichCompany(company, { fitChecker, signal }));
+      const outcome = await withDbRetry(() => enrichCompany(company, { fitChecker, signal, useHunter: options.useHunter }));
       if (!lastTry && isTimeout(outcome)) {
         timedOut.push(company);
         return;
@@ -186,7 +192,9 @@ const USAGE = `Usage:
                                                without reading their sites again (takes seconds)
   npm run enrich -- --concurrency 20           sites crawled in parallel (default ${DEFAULT_CONCURRENCY})
   npm run enrich -- --no-ai                    skip the AI check that follows scoring when Ollama is up
-  npm run enrich -- --retry-unreachable        read again the sites whose homepage couldn't be reached`;
+  npm run enrich -- --retry-unreachable        read again the sites whose homepage couldn't be reached
+  npm run enrich -- --reread                   read every site read before again (for newer rules, such as product signs)
+  npm run enrich -- --no-hunter                no Hunter lookups in this run`;
 
 /** Runs `recalculateScores` for one city (by name) or all of them. */
 export async function recalculate(city?: string): Promise<RecalculateSummary> {
@@ -213,6 +221,8 @@ function parseCli(): (EnrichOptions & { recalculate?: boolean; noAi?: boolean })
         concurrency: { type: 'string' },
         'no-ai': { type: 'boolean' },
         'retry-unreachable': { type: 'boolean' },
+        reread: { type: 'boolean' },
+        'no-hunter': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -244,6 +254,8 @@ function parseCli(): (EnrichOptions & { recalculate?: boolean; noAi?: boolean })
     concurrency: positiveInt(concurrency, '--concurrency'),
     noAi: parsed.values['no-ai'],
     retryUnreachable: parsed.values['retry-unreachable'],
+    reread: parsed.values.reread,
+    useHunter: !parsed.values['no-hunter'],
   };
 }
 

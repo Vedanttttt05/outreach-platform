@@ -1,8 +1,9 @@
 import { env } from '../config/env.js';
 import { prisma, type Confidence, type EmailSource, type Prisma } from '../db/client.js';
 import { classifyEmail } from './emailExtractor.js';
-import { parseStoredVerdict, withFitVerdict } from './fitCheck.js';
-import { repriceBreakdown, scoreTotals, withContactItems, withProductItem, type ScoreItem, type ScoreTotals } from './scorer.js';
+import { ownProduct, parseStoredVerdict, withFitVerdict } from './fitCheck.js';
+import { parseStoredSignals } from './productSignals.js';
+import { repriceBreakdown, scoreTotals, withContactItems, withProductItem, withSizeItem, type ScoreItem, type ScoreTotals } from './scorer.js';
 
 /** Leads nobody has acted on: their status follows the company's score. */
 export const untouchedLeads = (companyId: number): Prisma.LeadWhereInput => ({
@@ -101,13 +102,24 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
     leadsRejected: 0,
     contactsRegraded: 0,
   };
-  const updates: Array<ScoreTotals & { id: number; breakdown: ScoreItem[] }> = [];
+  const updates: Array<ScoreTotals & { id: number; breakdown: ScoreItem[]; productName: string | null }> = [];
   const contactUpdates: Array<{ id: number; confidence: Confidence; name: string | null }> = [];
 
   for (let cursor = 0; ; ) {
     const batch = await prisma.company.findMany({
       where: { ...scope, id: { gt: cursor } },
-      select: { id: true, name: true, score: true, fitScore: true, scoreBreakdown: true, fitCheck: true, productCompany: true },
+      select: {
+        id: true,
+        name: true,
+        score: true,
+        fitScore: true,
+        scoreBreakdown: true,
+        fitCheck: true,
+        productCompany: true,
+        productName: true,
+        productSignals: true,
+        domain: true,
+      },
       orderBy: { id: 'asc' },
       take: BATCH,
     });
@@ -123,9 +135,12 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
       summary.checked++;
       const stored = parseBreakdown(company.scoreBreakdown);
       const verdict = parseStoredVerdict(company.fitCheck);
-      const repriced = repriceBreakdown(stored);
-      // Product companies found by a later discovery (YC) get their points without a re-crawl.
-      let breakdown = withProductItem(verdict ? withFitVerdict(repriced, verdict) : repriced, company.productCompany);
+      const signals = parseStoredSignals(company.productSignals);
+      // Product companies found by a later discovery (YC) get their points without a re-crawl, before
+      // the verdict's items (a listed company needs no product item of its own).
+      const listed = withProductItem(repriceBreakdown(stored), company.productCompany);
+      let breakdown = withSizeItem(verdict ? withFitVerdict(listed, verdict, signals) : listed, company.domain);
+      const productName = verdict ? ownProduct(verdict, signals) : company.productName;
       const own = contactsOf.get(company.id) ?? [];
       if (own.length > 0) {
         const graded = own.map((contact) => ({ contact, ...regradeContact(contact, company.name) }));
@@ -137,8 +152,13 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
       const totals = scoreTotals(breakdown);
       if (company.score >= env.MIN_SCORE) summary.qualifiedBefore++;
       if (totals.score >= env.MIN_SCORE) summary.qualifiedAfter++;
-      if (totals.score !== company.score || totals.fitScore !== company.fitScore || !sameItems(breakdown, stored)) {
-        updates.push({ id: company.id, ...totals, breakdown });
+      const changed =
+        totals.score !== company.score ||
+        totals.fitScore !== company.fitScore ||
+        productName !== company.productName ||
+        !sameItems(breakdown, stored);
+      if (changed) {
+        updates.push({ id: company.id, ...totals, breakdown, productName });
       }
     }
   }
@@ -147,13 +167,14 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
     const chunk = updates.slice(i, i + UPDATE_CHUNK);
     await prisma.$executeRaw`
       UPDATE "Company" AS c
-      SET "score" = v.score, "fitScore" = v.fit, "scoreBreakdown" = v.breakdown::jsonb
+      SET "score" = v.score, "fitScore" = v.fit, "scoreBreakdown" = v.breakdown::jsonb, "productName" = v.product
       FROM unnest(
         ${chunk.map((u) => u.id)}::int[],
         ${chunk.map((u) => u.score)}::int[],
         ${chunk.map((u) => u.fitScore)}::int[],
-        ${chunk.map((u) => JSON.stringify(u.breakdown))}::text[]
-      ) AS v(id, score, fit, breakdown)
+        ${chunk.map((u) => JSON.stringify(u.breakdown))}::text[],
+        ${chunk.map((u) => u.productName)}::text[]
+      ) AS v(id, score, fit, breakdown, product)
       WHERE c.id = v.id`;
   }
   summary.changed = updates.length;

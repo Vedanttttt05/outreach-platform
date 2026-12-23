@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { repriceBreakdown, scoreCompany, scoreItem, scoreTotals, withContactItems, type ScoreItem } from '../src/services/scorer.js';
+import { repriceBreakdown, scoreCompany, scoreItem, scoreTotals, withContactItems, withSizeItem, type ScoreItem } from '../src/services/scorer.js';
 import { regradeContact } from '../src/services/rescore.js';
 
 describe('withContactItems', () => {
@@ -130,4 +130,14 @@ describe('repriceBreakdown', () => {
     const { breakdown } = score('Django and REST APIs', 'We hire freshers', ['HIGH']);
     expect(repriceBreakdown(breakdown)).toEqual(breakdown);
   });
+});
+
+it('the size item marks listed large employers, and comes off when the domain is not listed', () => {
+  const base = [scoreItem('productCompany'), scoreItem('onlyGenericEmails')];
+  const large = withSizeItem(base, 'swiggy.com');
+  expect(large.map((item) => item.key)).toEqual(['productCompany', 'onlyGenericEmails', 'largeEmployer']);
+  expect(scoreTotals(large).score).toBe(6 - 1 - 10);
+  expect(withSizeItem(large, 'careers.swiggy.com').at(-1)?.key).toBe('largeEmployer');
+  expect(withSizeItem(large, 'zenskar.com')).toEqual(base);
+  expect(withSizeItem(base, null)).toEqual(base);
 });

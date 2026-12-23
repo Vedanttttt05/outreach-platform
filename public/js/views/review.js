@@ -146,8 +146,9 @@ function leadCard(lead, view, minScore) {
         <textarea name="line" rows="1" aria-label="Opening line" placeholder="No opening line yet. Write one, or use “Write opening lines” above.">${lead.personalizedLine ?? ''}</textarea>
         ${lead.context?.after ? html`<p class="draft-text after">${lead.context.after}</p>` : ''}
       </div>
-      ${keywords.length || lead.project
+      ${keywords.length || lead.project || c.productName
         ? html`<div class="lead-facts">
+            ${c.productName ? html`<span class="fact" title="Its own product, named by the AI check and backed up by its site">${icon('box')}Sells <strong>${c.productName}</strong></span>` : ''}
             ${lead.project
               ? html`<span class="fact" title="Picked from templates/projects.json by the tech and topics on their site">${icon('folder')}Mentions <strong>${lead.project.name}</strong>${lead.project.because.length ? ` (matches ${lead.project.because.join(', ')})` : ''}</span>`
               : ''}

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { sleep } from '../utils/delay.js';
 import { errorMessage } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -271,6 +272,12 @@ export class JobRunner {
       history: this.history,
       interrupted: this.interrupted.map(({ type, label }) => ({ type, label })),
     };
+  }
+
+  /** Resolves when no job is running, or after `timeoutMs` (a stopping server lets a send finish its step). */
+  async waitForRunning(timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.running.length > 0 && Date.now() < deadline) await sleep(50);
   }
 
   /** Stops everything (used on shutdown). What was running or queued stays written down, to resume. */

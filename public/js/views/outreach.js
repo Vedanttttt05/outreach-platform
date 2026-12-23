@@ -1,6 +1,6 @@
 import { startJob } from '../actions.js';
 import { api } from '../api.js';
-import { emptyState, fmt, html, icon, loading, pagerBar, progressBar, scoreBadge, statusPill, withBusy } from '../ui.js';
+import { autopilotSwitch, emptyState, fmt, html, icon, loading, pagerBar, progressBar, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
 import { showCompany } from './companies.js';
 
 const DEFAULTS = { view: 'active', q: '', page: '1' };
@@ -55,13 +55,42 @@ function stats(status) {
     </div>`;
 }
 
+/** The autopilot: its switch, when it does each step, and what it did lately. */
+function autopilotCard(pilot) {
+  if (!pilot) return '';
+  const { send, inbox, refresh, upkeep } = pilot;
+  return html`
+    <div class="card autopilot">
+      <div class="card-head">
+        <div><h2>Autopilot</h2><p>While this UI runs it sends approved emails and due follow-ups every sending day, checks the inbox every ${inbox.everyHours} hours, keeps AI checks and opening lines up to date daily, and finds new companies every week. Start it with Windows: <code>npm run autostart -- on</code>.</p></div>
+        ${autopilotSwitch(pilot.enabled)}
+      </div>
+      ${send.problem ? html`<div class="banner banner-warn">${icon('alert')}<div>${send.problem}</div></div>` : ''}
+      ${pilot.enabled
+        ? html`<dl class="kv">
+            <dt>Next emails</dt><dd>${send.problem ? '—' : html`<strong>${send.nextLabel}</strong>, up to ${send.dailyLimit} that day: ${fmt.number(send.followupsDue)} follow-ups due and ${fmt.number(send.readyToSend)} approved`}${send.note ? html`<div class="muted small">${send.note}</div>` : ''}</dd>
+            <dt>Inbox</dt><dd>${inbox.mailReady === false
+              ? html`<span class="warn-text">Gmail isn't set up in .env (GMAIL_USER, GMAIL_APP_PASSWORD), so replies can't be read</span>`
+              : `${inbox.lastAt ? `looked ${fmt.ago(inbox.lastAt)}` : 'not looked at yet'} · ${fmt.number(inbox.awaitingReply)} waiting for a reply`}</dd>
+            <dt>AI check and lines</dt><dd>${upkeep.problem ? html`<span class="warn-text">${upkeep.problem}</span>` : upkeep.lastAt ? `brought up to date ${fmt.ago(upkeep.lastAt)}` : 'starts shortly'}</dd>
+            <dt>New companies</dt><dd>${refresh.lastAt ? `last looked ${fmt.ago(refresh.lastAt)}` : 'first look starts shortly'} · weekly</dd>
+          </dl>`
+        : ''}
+      ${pilot.events.length
+        ? html`<details class="explain"><summary>${icon('chevronRight')}What it did lately</summary>
+            <ul class="activity">${pilot.events.map((e) => html`<li><span class="label-icon tone-accent">${icon('zap')}</span><div>${e.message}<div class="muted small">${fmt.ago(e.at)}</div></div></li>`)}</ul>
+          </details>`
+        : ''}
+    </div>`;
+}
+
 function actions(status) {
   const blocked = !status.dryRun && (status.setupIssues.length > 0 || status.bounceProblem);
   const left = Math.max(0, status.dailyLimit - status.sentToday);
   const [minDelay, maxDelay] = status.delaySec.map((s) => Math.round(s / 60));
   return html`
     <div class="card">
-      <div class="card-head"><div><h2>Send</h2><p>Checks the inbox, sends due follow-ups, then first emails to approved leads, best companies first.</p></div></div>
+      <div class="card-head"><div><h2>Send now</h2><p>The same as the autopilot's run, right away: checks the inbox, sends due follow-ups, then first emails to approved leads, best companies first.</p></div></div>
       <div class="send-row">
         <button class="btn btn-primary" data-action="send" ${blocked || left === 0 ? 'disabled' : ''}>${icon('send')}${status.dryRun ? 'Dry run' : 'Send'}</button>
         <label>up to <input type="number" name="limit" min="1" max="${status.dailyLimit}" value="${Math.min(left || status.dailyLimit, status.dailyLimit)}"> emails</label>
@@ -115,7 +144,7 @@ function row(lead, view, minScore) {
 }
 
 const EMPTY = {
-  active: ['send', 'No emails sent yet', 'Approve emails on the Review page, then use Send (or Dry run) above.'],
+  active: ['send', 'No emails sent yet', 'Approve emails on the Review page: the autopilot sends them on the next sending day, or use Send now above.'],
   replied: ['reply', 'No replies yet', 'Replies show up here after an inbox check; the follow-ups to them stop on their own.'],
   bounced: ['alert', 'No bounces', 'Addresses that bounce are listed here and never emailed again.'],
 };
@@ -163,7 +192,12 @@ function activity(events) {
 export async function render(root, params) {
   const filters = readFilters(params);
   // Results came with a later server: an older one simply has no card.
-  const [status, events, replyStats] = await Promise.all([api.outreachStatus(), api.outreachEvents(), api.outreachResults().catch(() => null)]);
+  const [status, events, replyStats, pilot] = await Promise.all([
+    api.outreachStatus(),
+    api.outreachEvents(),
+    api.outreachResults().catch(() => null),
+    api.autopilot().catch(() => null),
+  ]);
 
   root.innerHTML = html`
     <div class="outreach-page">
@@ -175,6 +209,7 @@ export async function render(root, params) {
       </div>
       ${banners(status)}
       ${stats(status)}
+      ${autopilotCard(pilot)}
       <div class="grid grid-2">
         ${actions(status)}
         <div class="card"><div class="card-head"><div><h2>Inbox activity</h2></div></div>${activity(events)}</div>
@@ -206,6 +241,16 @@ export async function render(root, params) {
       tableEl.innerHTML = emptyState('alert', "Couldn't load contacts", error.message).toString();
     }
   };
+
+  page.addEventListener('change', (event) => {
+    if (!event.target.matches('input[data-action="autopilot"]')) return;
+    const on = event.target.checked;
+    withBusy(null, async () => {
+      await api.setAutopilot(on);
+      toast(on ? 'Autopilot on' : 'Autopilot off: nothing goes out unless you press Send', 'success');
+      await render(root, params);
+    });
+  });
 
   page.addEventListener('input', (event) => {
     if (event.target.name !== 'q') return;

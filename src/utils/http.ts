@@ -96,6 +96,23 @@ export function fetchWithTimeout(url: string | URL, options: FetchOptions = {}):
   });
 }
 
+/**
+ * JSON.parse that also takes raw control characters inside strings, which some APIs (Wikidata's SPARQL
+ * endpoint) leave unescaped. Valid JSON is parsed as it is.
+ */
+export function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    // Outside strings only whitespace controls are legal, so escaping within string literals is enough.
+    const escaped = text.replace(/"(?:[^"\\]|\\[\s\S])*"/g, (literal) =>
+      literal.replace(/[\u0000-\u001f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`),
+    );
+    if (escaped === text) throw error;
+    return JSON.parse(escaped);
+  }
+}
+
 export interface JsonResponse<T> {
   data: T;
   headers: Headers;
@@ -117,7 +134,7 @@ export async function requestJson<T>(
         const body = await res.text().catch(() => '');
         throw new HttpError(res.status, String(url), body.slice(0, 500), parseRetryAfterMs(res.headers));
       }
-      return { data: (await res.json()) as T, headers: res.headers };
+      return { data: parseJson(await res.text()) as T, headers: res.headers };
     },
     {
       shouldRetry: isTransientHttpError,

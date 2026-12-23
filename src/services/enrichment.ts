@@ -1,6 +1,6 @@
 import { env } from '../config/env.js';
 import { HUNTER_MIN_SCORE } from '../config/keywords.js';
-import { prisma, type Company, type Confidence, type Prisma } from '../db/client.js';
+import { Prisma, prisma, type Company, type Confidence } from '../db/client.js';
 import { hasMailServer, mailDeliverability } from '../utils/dns.js';
 import { createLogger } from '../utils/logger.js';
 import { isOnline, waitForConnection } from '../utils/network.js';
@@ -18,8 +18,9 @@ import {
 } from './emailExtractor.js';
 import { verdictColumns, withFitVerdict, type FitChecker, type FitVerdict } from './fitCheck.js';
 import { collectPeople, pickCompanyPage } from './linkedin.js';
+import { detectProductSignals } from './productSignals.js';
 import { untouchedLeads } from './rescore.js';
-import { scoreCompany, scoreTotals, type ScoreResult } from './scorer.js';
+import { scoreCompany, scoreTotals, withSizeItem, type ScoreResult } from './scorer.js';
 import { resolveWebsite } from './websiteResolver.js';
 
 const log = createLogger('enrich');
@@ -49,6 +50,8 @@ export interface EnrichCompanyOptions {
   fitChecker?: FitChecker;
   /** Stops waiting for a lost internet connection (run cancelled). */
   signal?: AbortSignal;
+  /** False skips Hunter (reading sites again shouldn't spend its tiny quota on domains it already searched). */
+  useHunter?: boolean;
 }
 
 function classifyAll(candidates: readonly EmailCandidate[], domain: string | null, companyName: string): ClassifiedEmail[] {
@@ -186,7 +189,7 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
   // Hunter's free tier is tiny: spend it only on companies still lacking a named contact that would
   // score HUNTER_MIN_SCORE+ with one (a named contact is itself worth points, so compare like that).
   const hasNamedContact = emails.some((e) => e.confidence === 'HIGH');
-  if (domain && !hasNamedContact && scorePages(pages, ['HIGH'], company.productCompany).score >= HUNTER_MIN_SCORE) {
+  if (options.useHunter !== false && domain && !hasNamedContact && scorePages(pages, ['HIGH'], company.productCompany).score >= HUNTER_MIN_SCORE) {
     const hunter = await hunterContacts(domain);
     if (hunter.length > 0) {
       emails = await deliverableOnly(classifyAll([...candidates, ...hunter], domain, company.name), company.name);
@@ -205,15 +208,19 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
   const homepageText = home ? home.text.slice(0, HOMEPAGE_TEXT_LIMIT) : company.homepageText;
   const description = company.description ?? home?.description ?? null;
 
-  // The local model's read of the site, for companies near or above the bar.
+  // Pricing, sign-up, docs... or a services menu and client work: product company or agency?
+  const signals = pages.length > 0 ? detectProductSignals(pages, crawledHost ?? domain ?? '', company.name) : null;
+
+  // The local model's read of the site, for companies near or above the bar and product-looking ones.
   const fitCheck = options.fitChecker
     ? await options.fitChecker.verdictFor(
         { name: company.name, domain, description, homepageText, matchedKeywords: result.matchedKeywords },
         company.fitCheck,
         result.score,
+        signals,
       )
     : null;
-  const breakdown = withFitVerdict(result.breakdown, fitCheck);
+  const breakdown = withSizeItem(withFitVerdict(result.breakdown, fitCheck, signals), domain);
   const { score, fitScore } = scoreTotals(breakdown);
 
   // LinkedIn: the company page and people linked from the site (kept from earlier runs if none now).
@@ -271,7 +278,9 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
       score,
       fitScore,
       scoreBreakdown: breakdown as unknown as Prisma.InputJsonValue,
-      ...(fitCheck ? { fitCheck: fitCheck as unknown as Prisma.InputJsonValue, ...verdictColumns(fitCheck) } : {}),
+      productSignals: signals ? (signals as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+      ...verdictColumns(fitCheck, signals),
+      ...(fitCheck ? { fitCheck: fitCheck as unknown as Prisma.InputJsonValue } : {}),
       linkedinUrl,
       // Where to apply: a source's jobs page, else the careers page found on the site.
       jobsUrl: company.jobsUrl ?? pages.find((p) => p.kind === 'careers')?.url ?? null,

@@ -103,6 +103,20 @@ export const EXCLUDED_COMPANY_DOMAINS: readonly string[] = [
   'here.com', 'lionbridge.com',
   // Telecom
   'airtel.in', 'airtel.com', 'jio.com', 'myvi.in', 'bsnl.co.in',
+  // Large Indian product companies: interns come through campus drives and careers pages, and the
+  // inboxes on their sites are for customers. Companies stored before they were listed here lose
+  // SCORE_POINTS.largeEmployer instead.
+  'flipkart.com', 'myntra.com', 'swiggy.com', 'zomato.com', 'blinkit.com', 'olacabs.com', 'olaelectric.com',
+  'paytm.com', 'phonepe.com', 'razorpay.com', 'byjus.com', 'cred.club', 'groww.in', 'zerodha.com', 'meesho.com',
+  'nykaa.com', 'makemytrip.com', 'goibibo.com', 'oyorooms.com', 'cars24.com', 'policybazaar.com', 'naukri.com',
+  'infoedge.in', '99acres.com', 'jeevansathi.com', 'freshworks.com', 'zoho.com', 'inmobi.com', 'dream11.com',
+  'sharechat.com', 'unacademy.com', 'upgrad.com', 'pw.live', 'bigbasket.com', 'lenskart.com', 'delhivery.com',
+  'udaan.com', 'licious.in', 'rapido.bike', 'pinelabs.com', 'bharatpe.com', 'mobikwik.com', 'justdial.com',
+  'indiamart.com', 'nobroker.in', 'housing.com', 'practo.com', '1mg.com', 'pharmeasy.in', 'urbancompany.com',
+  'spinny.com', 'ixigo.com', 'yatra.com', 'cleartrip.com', 'bookmyshow.com', 'firstcry.com', 'vedantu.com',
+  'upstox.com', 'angelone.in', 'acko.com', 'godigit.com', 'browserstack.com', 'postman.com', 'icertis.com',
+  'innovaccer.com', 'leadsquared.com', 'ofbusiness.com', 'zetwerk.com', 'moglix.com', 'purplle.com', 'cult.fit',
+  'urbanladder.com', 'pepperfry.com', 'redcliffelabs.com', 'orangehealth.in', 'quickheal.co.in',
 ];
 
 /**
@@ -501,7 +515,9 @@ export const LEADER_MAILBOXES: Readonly<Record<string, string>> = {
   ceo: 'CEO',
   cto: 'CTO',
   founder: 'Founder',
+  founders: 'Founders',
   cofounder: 'Co-founder',
+  cofounders: 'Co-founders',
   director: 'Director',
   md: 'Managing Director',
   owner: 'Owner',
@@ -529,7 +545,8 @@ export const GENERIC_MAILBOXES: readonly string[] = [
   'bd', 'bdm', 'presales', 'export', 'exports', 'online', 'enquire', 'ask', 'chat', 'call', 'start', 'build',
   'create', 'idea', 'ideas', 'global', 'india', 'world', 'group', 'helpdesk', 'servicedesk', 'hosting', 'server',
   'domains', 'erp', 'crm', 'accounting', 'tally', 'gst', 'tax', 'audit', 'welcome', 'namaste', 'greetings',
-  'manager', 'head', 'cell', 'dept', 'department', 'ict', 'resource', 'resources',
+  'manager', 'head', 'cell', 'dept', 'department', 'ict', 'resource', 'resources', 'live', 'golive',
+  'access', 'beta', 'waitlist', 'api', 'platform',
   // Office acronyms that pass as three-letter names ("Hi Pmo,")
   'pmo', 'noc', 'soc', 'cfo', 'tpo', 'dpo', 'dba', 'apac',
   // Seen as "named people" in real data: invitations, departments, typos of the usual mailboxes
@@ -583,9 +600,14 @@ export const SCORE_POINTS = {
   // Startups building their own product (YC): enough to qualify on their own, since their sites talk about
   // the product, not the stack, and list only generic emails. The AI check can still take 4 off.
   productCompany: 6,
+  // The same for any company selling its own product: the AI check names the product, and its site backs
+  // that up (pricing, sign-up, docs, an app of its own... more than agency signs; config/product.ts).
+  ownProduct: 6,
   // The local model's read of the website (services/fitCheck.ts); only when Ollama is running.
   aiBuildsSoftware: 1,
   aiNotSoftwareCompany: -4,
+  // On EXCLUDED_COMPANY_DOMAINS, but stored before it was listed there: out of the queue, not out of sight.
+  largeEmployer: -10,
 } as const;
 
 export type ScoreRule = keyof typeof SCORE_POINTS;
@@ -601,8 +623,10 @@ export const SCORE_RULE_LABELS: Readonly<Record<ScoreRule, string>> = {
   onlyGenericEmails: 'Only generic or guessed emails',
   trainingInstitute: 'Training institute or course seller',
   productCompany: 'Product company (YC startup)',
+  ownProduct: 'Sells its own product',
   aiBuildsSoftware: 'AI check: builds software',
   aiNotSoftwareCompany: 'AI check: not a software company',
+  largeEmployer: 'Large employer: apply on their careers page instead',
 };
 
 /** Rules about the contacts found, not the company. The fit score (Company.fitScore) leaves them out. */
