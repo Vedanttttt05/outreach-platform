@@ -1,8 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { prisma } from '../db/client.js';
 import { searchMaps, setSearchMaps } from '../services/appSettings.js';
 import { activeField } from '../services/activeProfile.js';
 import { getActiveCities } from '../services/cities.js';
+import { uncheckedWhere } from '../services/enrichment.js';
 import { addWatches, markOpening, openingsPage, removeWatch, watchesOpenings } from '../services/watchlist.js';
 import { approvedByType, emailAnyway, sayType, setWhoToEmail, WHO_TO_EMAIL, whoToEmail } from '../services/whoToEmail.js';
 import { UserError } from '../utils/errors.js';
@@ -17,7 +19,13 @@ const idParam = z.object({ id: z.coerce.number().int().positive() });
 /** The choices, and what "product" would do to the companies you've approved. */
 async function targetingView() {
   const { targeting } = activeField();
-  const [who, maps, cities, approved] = await Promise.all([whoToEmail(), searchMaps(), getActiveCities(), approvedByType()]);
+  const [who, maps, cities, approved, unchecked] = await Promise.all([
+    whoToEmail(),
+    searchMaps(),
+    getActiveCities(),
+    approvedByType(),
+    targeting ? prisma.company.count({ where: uncheckedWhere() }) : 0,
+  ]);
   return {
     available: targeting !== null,
     whoToEmail: who,
@@ -25,6 +33,8 @@ async function targetingView() {
     // Your country, where companies outside your cities are looked for too.
     outside: targeting?.outsideCities ? homeCountry(cities) : null,
     approved,
+    // Unclear only because nobody looked yet: reading their sites again settles most of them.
+    unchecked,
   };
 }
 

@@ -1,8 +1,9 @@
 import { parseArgs } from 'node:util';
 import { env } from '../config/env.js';
 import { prisma, type Prisma } from '../db/client.js';
+import { activeField } from '../services/activeProfile.js';
 import { findCityByName } from '../services/cities.js';
-import { enrichCompany, RETRY_UNREACHABLE_WHERE, type EnrichmentOutcome } from '../services/enrichment.js';
+import { enrichCompany, RETRY_UNREACHABLE_WHERE, uncheckedWhere, type EnrichmentOutcome } from '../services/enrichment.js';
 import { FitChecker } from '../services/fitCheck.js';
 import { MailboxChecker } from '../services/mailboxCheck.js';
 import { ollamaStatus } from '../services/ollama.js';
@@ -45,6 +46,8 @@ export interface EnrichOptions {
   retryUnreachable?: boolean;
   /** Read again every site read before, for what newer rules look for (product signs...). */
   reread?: boolean;
+  /** Only read again the sites never checked for what the company is, the best first. Never uses Hunter. */
+  unchecked?: boolean;
   /** False: no Hunter lookups in this run. */
   useHunter?: boolean;
   concurrency?: number;
@@ -75,32 +78,36 @@ export interface EnrichSummary {
 
 const scoreBucket = (score: number) => (score <= 0 ? '≤0' : score >= 7 ? '7+' : String(score));
 
+/** What makes a company part of this run, wherever it is. */
+function whichCompanies(options: EnrichOptions): Prisma.CompanyWhereInput {
+  if (options.unchecked) {
+    if (!activeField().targeting) throw new UserError('Your field doesn’t tell product companies from agencies, so there’s nothing to check.');
+    return uncheckedWhere();
+  }
+  if (options.retryUnreachable) return RETRY_UNREACHABLE_WHERE;
+  if (options.reread) return { homepageText: { not: null } };
+  if (options.minScore !== undefined || options.minFit !== undefined) {
+    return {
+      enrichedAt: { not: null },
+      ...(options.minScore !== undefined ? { score: { gte: options.minScore } } : {}),
+      ...(options.minFit !== undefined ? { fitScore: { gte: options.minFit } } : {}),
+    };
+  }
+  return options.force ? {} : { enrichedAt: null };
+}
+
 async function companiesToEnrich(options: EnrichOptions) {
   if (options.companyIds) return prisma.company.findMany({ where: { id: { in: options.companyIds } } });
-  const where: Prisma.CompanyWhereInput = options.retryUnreachable
-    ? { ...RETRY_UNREACHABLE_WHERE }
-    : options.reread
-      ? { homepageText: { not: null } }
-      : options.minScore !== undefined || options.minFit !== undefined
-        ? {
-            enrichedAt: { not: null },
-            ...(options.minScore !== undefined ? { score: { gte: options.minScore } } : {}),
-            ...(options.minFit !== undefined ? { fitScore: { gte: options.minFit } } : {}),
-          }
-        : options.force
-          ? {}
-          : { enrichedAt: null };
+  let where: Prisma.CompanyWhereInput = { OR: [{ city: { active: true } }, { cityId: null }] };
   if (options.city) {
     const city = await findCityByName(options.city);
     if (!city) throw new UserError(`"${options.city}" isn't a saved city. Run \`npm run city:list\`.`);
-    where.cityId = city.id;
-  } else {
-    where.AND = [{ OR: [{ city: { active: true } }, { cityId: null }] }];
+    where = { cityId: city.id };
   }
   return prisma.company.findMany({
-    where,
+    where: { AND: [whichCompanies(options), where] },
     // Companies with a known website first: they're the ones that can be scored.
-    orderBy: [{ website: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
+    orderBy: options.unchecked ? [{ score: 'desc' }, { id: 'asc' }] : [{ website: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
     take: options.limit,
   });
 }
@@ -138,7 +145,7 @@ export async function enrich(options: EnrichOptions = {}): Promise<EnrichSummary
   const scoreOne = async (company: (typeof companies)[number], lastTry: boolean) => {
     try {
       // A dropped database connection gets one more try (the crawl is repeated; nothing was saved).
-      const outcome = await withDbRetry(() => enrichCompany(company, { fitChecker, signal, useHunter: options.useHunter, checker }));
+      const outcome = await withDbRetry(() => enrichCompany(company, { fitChecker, signal, useHunter: options.unchecked ? false : options.useHunter, checker }));
       if (!lastTry && isTimeout(outcome)) {
         timedOut.push(company);
         return;
@@ -197,6 +204,8 @@ const USAGE = `Usage:
   npm run enrich -- --no-ai                    skip the AI check that follows scoring when Ollama is up
   npm run enrich -- --retry-unreachable        read again the sites whose homepage couldn't be reached
   npm run enrich -- --reread                   read every site read before again (for newer rules, such as product signs)
+  npm run enrich -- --unchecked                read again the sites never checked for whether it's a product company
+                                               or an agency, the best first (add --limit 50 for a first look)
   npm run enrich -- --no-hunter                no Hunter lookups in this run`;
 
 /** Runs `recalculateScores` for one city (by name) or all of them. */
@@ -225,6 +234,7 @@ function parseCli(): (EnrichOptions & { recalculate?: boolean; noAi?: boolean })
         'no-ai': { type: 'boolean' },
         'retry-unreachable': { type: 'boolean' },
         reread: { type: 'boolean' },
+        unchecked: { type: 'boolean' },
         'no-hunter': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -258,6 +268,7 @@ function parseCli(): (EnrichOptions & { recalculate?: boolean; noAi?: boolean })
     noAi: parsed.values['no-ai'],
     retryUnreachable: parsed.values['retry-unreachable'],
     reread: parsed.values.reread,
+    unchecked: parsed.values.unchecked,
     useHunter: !parsed.values['no-hunter'],
   };
 }

@@ -1,3 +1,4 @@
+import { startJob } from '../actions.js';
 import { api } from '../api.js';
 import { fmt, html, icon, toast, withBusy } from '../ui.js';
 
@@ -98,6 +99,10 @@ function targetingCard(t) {
       <small>With the first choice, agencies never get one, even while they’re hiring, and a company that isn’t clear waits in Review until you say what it is. Companies you add yourself, and follow-ups to anyone you already wrote to, go out either way.</small>
       ${total
         ? html`<small>Of the ${fmt.number(total)} companies you’ve approved, ${fmt.number(emailed)} ${chosen ? 'are of that kind' : 'would still get their email'}.${waiting.length ? ` ${chosen ? 'These wait' : 'These would wait'}: ${waiting.join(', ')}.` : ''}</small>`
+        : ''}
+      ${t.unchecked
+        ? html`<div class="file-row"><small>${fmt.number(t.unchecked)} ${t.unchecked === 1 ? 'company is' : 'companies are'} unclear only because ${t.unchecked === 1 ? 'its site was' : 'their sites were'} read before the app looked for this.</small>
+            <button type="button" class="btn btn-sm" data-check title="Reads their sites again in the background, the best first. Nothing is sent.">Check them now</button></div>`
         : ''}
     </fieldset>
     <div class="field"><span class="field-label">Map listings</span>
@@ -340,6 +345,11 @@ export async function render(root) {
       // It wasn't saved: show what is.
       if (done === undefined) targetingEl.innerHTML = targetingCard(await api.targeting().catch(() => targeting)).toString();
     });
+  });
+
+  targetingEl.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-check]');
+    if (button) withBusy(button, () => startJob({ type: 'enrich', unchecked: true }));
   });
 
   formEl.onsubmit = (event) => {

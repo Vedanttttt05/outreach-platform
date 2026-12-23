@@ -52,6 +52,7 @@ describe('who to email', () => {
     expect(await get('/api/targeting')).toEqual({
       available: true, whoToEmail: 'everyone', searchMaps: false, outside: 'India',
       approved: { emailed: 1, agency: 1, unclear: 3, not_fit: 0, large: 0 },
+      unchecked: 1,
     });
     expect((await ask('PATCH', '/api/targeting', { whoToEmail: 'product' })).body).toMatchObject({ whoToEmail: 'product', searchMaps: false });
     expect((await ask('PATCH', '/api/targeting', { searchMaps: true })).body).toMatchObject({ whoToEmail: 'product', searchMaps: true });
@@ -143,7 +144,7 @@ describe('a field without company types', () => {
     await contact(await company('Agency', { companyType: null, productName: null, score: 9 }), { status: 'READY' });
     await company('Second', { companyType: null, score: 6 });
     setActiveProfile(MARKETER);
-    expect(await get('/api/targeting')).toEqual({ available: false, whoToEmail: 'everyone', searchMaps: true, outside: null, approved: { emailed: 0, agency: 0, unclear: 0, not_fit: 0, large: 0 } });
+    expect(await get('/api/targeting')).toEqual({ available: false, whoToEmail: 'everyone', searchMaps: true, outside: null, approved: { emailed: 0, agency: 0, unclear: 0, not_fit: 0, large: 0 }, unchecked: 0 });
     expect((await ask('PATCH', '/api/targeting', { whoToEmail: 'product' })).status).toBe(400);
     expect((await ask('POST', '/api/openings/watch', { text: 'acme.example' })).status).toBe(400);
     expect(await get('/api/openings')).toMatchObject({ available: false });

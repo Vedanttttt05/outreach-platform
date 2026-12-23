@@ -156,6 +156,21 @@ export const RETRY_UNREACHABLE_WHERE = {
   })),
 } satisfies Prisma.CompanyWhereInput;
 
+/**
+ * Companies that are unclear only because their site was read before the app looked for what a company is: a
+ * product's pricing and sign-up, an agency's services and clients. Only the ones it matters for: they qualify,
+ * or the AI check names a product of theirs that the site has to back up.
+ */
+export const uncheckedWhere = (): Prisma.CompanyWhereInput => ({
+  enrichedAt: { not: null },
+  homepageText: { not: null },
+  productSignals: { equals: Prisma.DbNull },
+  AND: [
+    { OR: [{ companyType: 'UNCLEAR' }, { companyType: null }] },
+    { OR: [{ score: { gte: env.MIN_SCORE } }, { fitCheck: { path: ['product'], string_contains: '' } }] },
+  ],
+});
+
 /** With many sites read at once, a save may wait for a free connection (Prisma's default is 2 s). */
 const TRANSACTION_OPTIONS = { maxWait: 15_000, timeout: 30_000 };
 

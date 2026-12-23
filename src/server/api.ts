@@ -877,7 +877,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
     const label =
       `Score · ${target}${params.limit ? ` (up to ${params.limit})` : ''}${params.force ? ' · re-score' : ''}` +
       `${params.minFit !== undefined ? ` · fit ${params.minFit}+ again` : ''}${params.retryUnreachable ? ' · unreachable sites again' : ''}` +
-      `${params.reread ? ' · every site again' : ''}${params.hunter === false ? ' · without Hunter' : ''}`;
+      `${params.reread ? ' · every site again' : ''}${params.unchecked ? ' · product company or agency?' : ''}${params.hunter === false ? ' · without Hunter' : ''}`;
     // One company (re-scored from its page) gets its AI check at once; bulk runs queue the AI check
     // as its own job, so crawling never waits for the GPU and the next city can be scored meanwhile.
     const single = params.companyId !== undefined;
@@ -889,6 +889,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         minFit: params.minFit,
         retryUnreachable: params.retryUnreachable,
         reread: params.reread,
+        unchecked: params.unchecked,
         useHunter: params.hunter,
         companyIds: single ? [params.companyId!] : undefined,
         aiCheck: single,

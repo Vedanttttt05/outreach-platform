@@ -29,6 +29,8 @@ export const jobBody = z.discriminatedUnion('type', [
     retryUnreachable: z.boolean().optional(),
     /** Read again every site read before (for newer rules, such as product signs). */
     reread: z.boolean().optional(),
+    /** Read again only the sites never checked for what the company is, the best first (Setup, "Who to email"). */
+    unchecked: z.boolean().optional(),
     /** False: no Hunter lookups in this run. */
     hunter: z.boolean().optional(),
   }),
