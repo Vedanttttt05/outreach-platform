@@ -1,9 +1,11 @@
 # How cold-email works
 
-A self-hosted pipeline that finds small software companies in the cities you choose, scores how well
-each fits a backend internship, writes the start of a personal email, and sends approved emails with
-follow-ups, while tracking replies and bounces. Everything runs on your machine: the data in Postgres,
-the AI in a local [Ollama](https://ollama.com) model, the email through your own Gmail account.
+A self-hosted pipeline that finds small software companies, product startups among them, in the cities
+you choose, scores how well each fits a backend internship, writes the start of a personal email, and sends
+approved emails with follow-ups, while tracking replies and bounces. An autopilot does the daily routine
+while the UI runs, so your part is approving emails and answering replies. Everything runs on your machine:
+the data in Postgres, the AI in a local [Ollama](https://ollama.com) model, the email through your own
+Gmail account.
 
 ```mermaid
 flowchart LR
@@ -47,7 +49,12 @@ All sources run at the same time for each active city:
 - **OpenStreetMap** through Overpass, moving to the next public server when one is busy.
 - **YC startups** from the open yc-oss copy of Y Combinator's directory: product companies, with
   their jobs page and whether they're hiring.
-- Geoapify and Foursquare when you add keys; GitHub organisations and the MCA company register on request.
+- **Wikidata**: tech companies headquartered in the city (one SPARQL query per city), without listed
+  companies, subsidiaries and companies over 1,000 people.
+- **Hacker News "Who is hiring?"** threads of the last 6 months: companies hiring in the city, with the
+  post's contact and where to apply.
+- Geoapify and Foursquare when you add keys; GitHub organisations, the MCA company register and startup
+  lists (CSV, such as the DPIIT list of recognised startups) on request.
 
 A place is kept only if it looks like a software company and belongs to the city: the address wins
 over map coordinates (listings are often pinned in the wrong place), then the boundary. Companies are
@@ -68,9 +75,15 @@ de-duplicated by domain and normalised name, and saved in batches.
 5. **Grade each contact**: a named person or a founder's mailbox is high, HR or careers is medium,
    generic or guessed is low. A department or branch mailbox (`sales@`, `mumbai@`, `reachus@`) stays
    generic even when a person's name is printed next to it.
-6. **Hunter** is asked only for strong companies without a named contact, within its monthly limit.
-   With nothing found and a working mail server, `hr@`, `careers@` and `info@` are guessed.
-7. **Score** and save the company with its best two contacts.
+6. **Find the people it names**: team cards, structured data, linked LinkedIn profiles and a YC
+   startup's founders. When the site publishes no named contact, each person's likely addresses
+   (`rahul@`, `rahul.sharma@`...) are tried against the company's mail server and the confirmed one
+   is kept (`src/services/people.ts`, `src/services/mailboxCheck.ts`).
+7. **Hunter** is asked only for strong companies still without a named contact, within its monthly limit.
+   With nothing found, `careers@`, `hr@` and `jobs@` are kept only if the mail server confirms them.
+8. **Check the best contacts' mailboxes**: ones that don't exist are dropped before they can bounce.
+9. **Score** and save the company with its best two contacts. Shared inboxes (`info@`, `support@`)
+   are stored but stay out of the review queue unless `SHARED_INBOXES=true`.
 
 | Rule | Points |
 | --- | --- |
@@ -90,13 +103,20 @@ A company qualifies at `MIN_SCORE` (5). Each score is stored as its list of rule
 scores** applies changed points, AI verdicts and contact grading to every company in seconds, without
 reading any site again.
 
+While reading a site, scoring also notes what tells a product company from an agency
+(`src/services/productSignals.ts`, words in `src/config/product.ts`): a pricing page, a free trial or demo, sign-up
+into an app, developer docs, its own app in the stores, investors, a startup job board; or a services menu,
+a client portfolio, quotes, outsourcing. They're stored with the company (`productSignals`), together with
+whether the site names the company at all (listings sometimes carry someone else's site).
+
 ### 4. AI check (AI lane)
 
-For companies near or above the cutoff, the local model reads the homepage and answers in a fixed JSON
-format: what kind of company it is, the product it sells (if any), whether it writes server-side code,
-and why. A company counts as selling its own product only when the model names the product, the site
-mentions that name, and the reason doesn't describe client work. If Ollama stops answering, the job
-waits up to 5 minutes for it, then stops and says so.
+For companies near or above the cutoff, and any whose site has more product signs than agency signs, the
+local model reads the homepage and answers in a fixed JSON format: what kind of company it is, the product
+it sells (if any), whether it writes server-side code, and why. A company counts as selling its own product
+only when the model names the product, the site mentions that name, the reason doesn't describe client
+work, and the site's signs back it up; then it gets the same +6 as a YC startup. If Ollama stops answering,
+the job waits up to 5 minutes for it, then stops and says so.
 
 ### 5. Opening lines (AI lane)
 
@@ -136,6 +156,17 @@ sender or company domain. Each match is a reply, an automatic answer, a bounce o
 opt-outs and bounces end that contact's follow-ups. The Outreach page shows reply rates by score,
 kind of contact, product versus client work and opening line.
 
+### Autopilot
+
+`src/server/autopilot.ts` runs inside the UI server and checks once a minute what is due: a sending run every
+sending day a few minutes after `SEND_HOURS` open (and again later if more emails get approved), an inbox
+check every 2 hours from 08:00 to 23:00, the AI check and opening lines once a day, discovery once a week,
+and resuming jobs a restart stopped. Each is an ordinary job, started the same way the API starts them, so
+all the sending safeguards hold. Decisions are made from the clock first; the database is read only when a
+step is due, so a hosted database can sleep in between. Its switch and last runs are in `data/autopilot.json`.
+`npm run autostart -- on` adds a Windows Startup shortcut that starts the UI without a window at
+login, and a desktop shortcut that opens it.
+
 ### LinkedIn (manual)
 
 For companies without a good email, or as a second channel: their LinkedIn page and people linked from
@@ -145,7 +176,8 @@ Nothing on LinkedIn is automated.
 ## Jobs
 
 Long work runs as background jobs in an in-memory queue with three lanes: **web** (discovery,
-scoring), **AI** (AI checks, opening lines) and **mail** (sending, inbox). Jobs in different lanes run
+scoring, contacts), **AI** (AI checks, opening lines) and **mail** (sending, inbox). A company you add
+yourself is prepared at once, in a lane of its own. Jobs in different lanes run
 at the same time; jobs in one lane run in order, and recalculation takes web and AI together. Finished
 steps queue the next ones: discovery queues scoring, and scoring queues the AI check and opening lines.
 Unfinished jobs are written to `data/jobs.json`, so after a restart the UI offers to resume them. Most
@@ -162,13 +194,14 @@ erDiagram
   Lead ||--o{ InboxEvent : "replies, bounces"
 ```
 
-- **Company**: listing data, website text, tech, score and its rules, AI verdict, product name, jobs
-  page, LinkedIn links, and when you applied.
+- **Company**: listing data, website text, tech, score and its rules, AI verdict, product signs and the
+  confirmed product name, jobs page, LinkedIn links, and when you applied.
 - **Lead**: one contact at a company: email, name, confidence, opening line, status, review state.
 - **Lead status**: `NEW` → `READY` → `SENT` → `FOLLOWUP_1` → `FOLLOWUP_2`. It ends as `REPLIED`,
   `BOUNCED` or `UNSUBSCRIBED`, or `REJECTED` (by you or by score).
 - **ApiUsage**: monthly counts for keyed APIs, taken atomically so parallel work can't overspend a
   free tier.
+- **AppSetting**: settings every computer running the app shares, such as sending being paused.
 
 ## Reliability
 
@@ -182,10 +215,11 @@ erDiagram
 
 | Folder | What's there |
 | --- | --- |
-| `src/sources/` | Discovery sources (Overture, Overpass, YC, Geoapify, Foursquare, GitHub, MCA) |
-| `src/services/` | Crawling, email grading, scoring, AI check, opening lines, send order, sending, inbox |
-| `src/jobs/` | The jobs (discover, enrich, fitcheck, personalize, send, inbox), also runnable from the CLI |
-| `src/server/` | The API and the job queue |
+| `src/sources/` | Discovery sources (Overture, Overpass, YC, Wikidata, HN, Geoapify, Foursquare, GitHub, MCA, startup lists) |
+| `src/services/` | Crawling, email grading, mailbox checks, scoring, product signs, AI check, opening lines, send order, sending, inbox |
+| `src/jobs/` | The jobs (discover, enrich, fitcheck, contacts, personalize, pick, send, inbox), most also runnable from the CLI |
+| `src/server/` | The API, the job queue and the autopilot |
+| `src/cli/` | City and review commands, and running the UI without a terminal |
 | `src/config/` | Validated settings, scoring words and points, prompts, sending rules |
 | `public/` | The web UI |
 | `templates/` | Email templates, the LinkedIn note, your projects |

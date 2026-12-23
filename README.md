@@ -17,14 +17,15 @@ Overture Maps open data (plus optional free-tier APIs), and the AI parts run on 
 
 How it works end to end (stages, data model, jobs, safeguards): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-> **Status:** under active development. Done so far: cities, company discovery, enrichment & scoring
-> (with an optional AI check), opening lines, project matching, review, sending with follow-ups and
-> reply/bounce tracking, LinkedIn outreach, and the web UI. A scheduler, stats and export are next.
+> **Status:** under active development. Done so far: cities, company discovery (map listings and
+> product startups), enrichment & scoring (with an optional AI check that tells product companies from
+> agencies), opening lines, project matching, review, sending with follow-ups and reply/bounce tracking,
+> LinkedIn outreach, the web UI, and an autopilot that does the daily routine. Stats and export are next.
 
 ## Requirements
 
 - Node.js ≥ 22.12
-- PostgreSQL 14+ (local install or Docker)
+- PostgreSQL 14+ (local install, Docker, or a hosted one such as Neon)
 - Optional: [Ollama](https://ollama.com) for AI-written opening lines and the AI fit check (see
   [Installing Ollama](#installing-ollama)); without it, a rule-based line is used and the check is skipped
 - To send: a Gmail account with 2-Step Verification and an [App Password](#sending)
@@ -57,6 +58,43 @@ npm run db:migrate
 ```bash
 npm run ui        # then open http://localhost:3000
 ```
+
+### Without a terminal
+
+```bash
+npm run autostart -- on     # start the UI in the background when you log in, plus a "Cold Email" desktop shortcut
+npm run open                # open the UI, starting it in the background first if it isn't running
+npm run autostart -- off    # remove both shortcuts (status: see whether they're there)
+```
+
+On Windows the UI then runs with no window, its output in `logs/ui-console.log`. Double-click
+the desktop shortcut to open it. Turn the startup entry off any time in Task Manager → Startup apps, or with
+`npm run autostart -- off`.
+
+### Autopilot
+
+While the UI runs, the autopilot does the daily routine; each step is an ordinary job on the Jobs page:
+
+- **Sending:** every sending day (`SEND_HOURS`, Monday to Friday by default), a few minutes after the window
+  opens (a different number each day), it checks the inbox and sends due follow-ups and approved emails, best
+  first. `DAILY_LIMIT`, the warm-up, the sending hours and the bounce guard apply as always; emails approved
+  later in the day go out on a second run. It never sends while `DRY_RUN=true`.
+- **Inbox:** every 2 hours between 08:00 and 23:00, while anyone may still reply.
+- **AI check and opening lines:** once a day, when Ollama is running: companies that need a verdict get one,
+  and rule-based lines in the review queue are rewritten by the model.
+- **New companies:** once a week, discovery in every active city, which queues scoring, the AI check and
+  opening lines of what it finds.
+- **After a restart** it picks up the jobs the restart stopped.
+
+So your part is reviewing: approve the emails you like on the Review page, and answer replies in Gmail. The
+Overview page's **Today** card says what's next ("Next emails Mon 19 Oct, 10:07: up to 10, 18 approved")
+and what needs you. The switch on the Overview and Outreach pages turns the autopilot off (nothing goes out
+unless you press **Send now**); it remembers the setting in `data/autopilot.json`. It reads the database
+only when a step is due, so a hosted database (Neon) can sleep in between.
+
+**Pause sending** at the top of the Outreach page stops every email until you resume: the autopilot's runs,
+**Send now**, and a run already under way (after the email it is on). Inbox checks, AI checks and discovery
+carry on. `npm run send` in a terminal isn't affected.
 
 Everything below can be done from the UI:
 
@@ -144,6 +182,9 @@ already known. Re-running discovery is safe: existing companies only get their e
 | `mca` | `--file` | A "Company Master Data" CSV you download from [data.gov.in](https://data.gov.in). Keeps active companies with keyword names, registered in the last 8 years, whose registered address mentions a saved city. Old city names such as Bangalore and Bombay are understood. Both known header styles are supported. |
 | `github` | `GITHUB_TOKEN` | GitHub organizations whose profile location is the city. Requires a website, skips student clubs, colleges and communities, and stores the org's top repo languages and public email. |
 | `yc` | nothing | Product startups: active Y Combinator companies based in the city, from the open [yc-oss](https://github.com/yc-oss/api) copy of YC's public directory (one ~10 MB download, seconds). They're marked as product companies (+6 points, enough to qualify on their own: startup sites rarely name their stack), with their YC jobs page as the Apply link when they're hiring. A startup the map sources already found gets these details merged in. |
+| `wikidata` | nothing | Tech companies [Wikidata](https://www.wikidata.org) places in the city: entries with a website and a software, internet, fintech, edtech, AI or other tech industry, headquartered in the city or a part of it. Startups too new or too small for map listings often have one (Hasura, Sarvam AI, Xoxoday). Listed companies, subsidiaries and companies with over 1,000 people are left out. One query per city, 30–100 s for a big one. |
+| `hn` | nothing | Companies hiring in the city, from the last 6 months of Hacker News "Ask HN: Who is hiring?" threads (the public HN Algolia API). Mostly startups with a product of their own, marked as hiring, with the post's contact email and its careers or job-board link (else the post itself) as the Apply link. A few a month for Indian cities. |
+| `list` | `--file` | A list of startups you download as CSV: the DPIIT list of recognised startups (Startup India; dataful.in has it with websites and sectors), an accelerator's portfolio, or any CSV with a company name and a city (or address) column. Rows are matched to your saved cities; a list with an industry or sector column keeps only tech startups. `--product` marks every company on it as a product company (a portfolio). In the UI: **Import a list** on the Overview page. |
 
 Sources without their key are skipped with a log line. A failing source doesn't stop the others. All
 sources are searched at the same time, then saved one after another with a few batched queries each (the
@@ -199,6 +240,13 @@ repositories (read-only)" with no extra permissions. It only reads public org pr
 Save it in `data/`, which is git-ignored, and run it with `--source mca --file`. The file is
 scanned once per run, so large state files are fine.
 
+**Startup lists:** the DPIIT (Startup India) list of recognised startups has a company name, website, city,
+industry and sector for each; download the CSV (dataful.in/datasets/20873, "Startups Data: State and City wise
+list of Start-ups Recognised by DPIIT"; a paid download, about ₹799 in October 2026, and the Startup India site
+itself has no export) and import it with **Import a list** on the Overview page, or
+`npm run discover -- --source list --file data/dpiit.csv`. Only tech startups in your cities are kept, and
+their websites and the AI check decide which ones sell their own product. Excel exports (Windows-1252) work too.
+
 ### De-duplication
 
 Names are normalized (lowercase, punctuation removed, and `pvt`, `ltd`, `private limited`, `llp`,
@@ -234,6 +282,7 @@ npm run enrich -- --min-score 5         # re-score only companies that scored 5+
 npm run enrich -- --recalculate         # apply changed SCORE_POINTS / MIN_SCORE in seconds, no sites re-read
 npm run enrich -- --min-fit 3           # re-read companies that fit (e.g. to collect their LinkedIn links)
 npm run enrich -- --retry-unreachable   # read again sites that timed out or dropped the connection last time
+npm run enrich -- --reread --no-hunter  # read every site read before again (new rules, e.g. product signs)
 npm run fitcheck                        # AI check of companies scored before Ollama was running
 ```
 
@@ -256,7 +305,13 @@ For each company, enrichment:
    Gmail-style addresses are kept only when the company itself published them (contact page or listing).
    Addresses on domains that can't receive mail at all (the domain doesn't exist, or has neither mail nor
    address records) are dropped: they could only bounce.
-   If nothing is found, `hr@`, `careers@` and `info@` are guessed, but only when the domain has a mail server.
+   **People the company names** (team cards on its about and team pages, its structured data, the
+   LinkedIn profiles it links, and for a YC startup the founders on its YC page) get their address
+   looked for when all the site publishes is a shared inbox: `rahul@`, `rahul.sharma@`, `rsharma@`...
+   are tried against the company's mail server, and only an address it confirms is kept (see
+   [Checking mailboxes](#checking-mailboxes)).
+   If nothing at all is found, `careers@`, `hr@` and `jobs@` are tried the same way and kept only when
+   confirmed. An unconfirmed guess is never stored: guesses are what bounce.
 4. **Collects LinkedIn links** from the same pages (see [LinkedIn](#linkedin)).
 5. **Scores the company** (below) and keeps its best **2 contacts** as leads:
 
@@ -264,9 +319,38 @@ For each company, enrichment:
    |---|---|---|
    | A named person, or a founder/CEO/CTO/director mailbox | HIGH | `rahul.sharma@`, GitHub/Hunter contacts, `founder@` |
    | Hiring mailbox | MEDIUM | `hr@`, `careers@`, `jobs@` |
-   | Generic or guessed | LOW | `info@`, `contact@`, `sales.kr@`, `learning@`, guesses |
+   | Shared inbox | LOW | `info@`, `contact@`, `support@`, `sales.kr@`, `learning@` |
 
    Leads of companies scoring below `MIN_SCORE` are marked `REJECTED` (kept, not deleted).
+
+   **Shared inboxes are stored but not emailed.** Nobody who hires reads `info@` or `support@`, so a
+   company whose only contact is one stays out of the review queue (the Review page counts them, and
+   they are on the LinkedIn page). `SHARED_INBOXES=true` in `.env` queues them as well.
+
+### Checking mailboxes
+
+Before a contact is queued, and again right before its first email, the company's mail server is asked
+whether the mailbox exists. The question stops at naming the recipient: no message is sent.
+
+| Answer | Meaning | What happens |
+|---|---|---|
+| `valid` | The server takes this address and turns down a made-up one | Queued |
+| `invalid` | The server says there is no such mailbox | Dropped; never emailed |
+| `catch_all` | The server takes any address, so nothing can be confirmed | Queued when the address was published (a few still bounce: Google accepts any address on some domains, then bounces); a guessed name is never kept; marked on the card |
+| `unknown` | The server wouldn't say | Queued as before |
+
+Microsoft 365 and some hosts refuse to answer home connections, and some networks block outgoing port 25
+altogether: those checks come back `unknown` and nothing else changes. `MAILBOX_CHECKS=false` turns the
+checks off.
+
+```bash
+npm run contacts                    # check queued contacts, find the people companies name
+npm run contacts -- --city "Pune" --limit 50
+npm run contacts -- --force         # also companies checked in the last month
+```
+
+The same runs from **Find people** on the Review page, and daily with the autopilot. It reads no site
+again: it works from the people stored when the site was scored.
 
 ### How the score works
 
@@ -283,13 +367,15 @@ Keywords are matched on the homepage, services/technology, about and careers pag
 | Only generic or guessed emails | −1 |
 | Training institute or course seller: two or more of "job-oriented courses", "100% placement", "next batch", "our trainers", "diploma in"... | −5 |
 | Product company (a YC startup): qualifies on its own, and the site-builder and marketing penalties don't apply, since a startup's marketing site says nothing about how its product is built | +6 |
+| Sells its own product: the AI check names the product, and the company's own site backs that up (see [Product companies](#product-companies)); the same +6, the same penalties dropped | +6 |
 | AI check (only when Ollama runs): builds software with backend work | +1 |
 | AI check: training institute, staffing agency, IT hardware/CCTV/AMC shop, marketing agency or other non-software business | −4 |
+| Large employer (on the excluded-domains list, but stored before it was listed): apply on their careers page instead | −10 |
 
 The training penalty exists because course sellers list every stack they teach plus "internship programmes",
 so they'd otherwise look like perfect fits. A company with backend work and a named contact scores 5 and
-qualifies with the default `MIN_SCORE=5`. One whose only email is `info@` loses a point: at small companies
-`info@` often reaches the founder, and LinkedIn is another way in, so it isn't penalised harder. Tune the
+qualifies with the default `MIN_SCORE=5`. One whose only email is `info@` loses a point and isn't
+emailed at all unless a named person's address is found for it. Tune the
 points in `SCORE_POINTS` and the keyword lists in [`src/config/keywords.ts`](src/config/keywords.ts),
 and `MIN_SCORE` in `.env`, then run `npm run enrich -- --recalculate` (or **Recalculate scores** on the
 Overview page): every stored breakdown is re-priced in seconds, no site is read again, and contacts nobody
@@ -316,6 +402,29 @@ the company's details; it's stored with a hash of the site text, so re-scoring a
 ask again, and `--recalculate` re-applies stored verdicts when these rules change. Companies scored before
 Ollama was running are caught up with `npm run fitcheck` (or **AI check** on the Overview page). The
 prompt and kinds are in [`src/config/fitCheck.ts`](src/config/fitCheck.ts).
+
+### Product companies
+
+Keyword scoring favours agencies: they list the stack they sell ("Node.js, Django, Flutter..."), while a
+product company's site talks about its product. So while reading a site, scoring also looks for what tells
+the two apart ([`src/config/product.ts`](src/config/product.ts), editable):
+
+- **Product signs:** a pricing page or prices by the month or user, a free trial or "book a demo", sign-up or
+  login into an app (`app.<domain>`, `/login`; not client or staff portals), developer docs (`docs.<domain>`,
+  `/api`), its own app in the Play Store or App Store (the app id carries the company's name, not a client's),
+  investors ("backed by Accel", "seed round"), jobs on a startup job board (Lever, Greenhouse, Ashby...).
+- **Agency signs:** a services menu, a client portfolio, asking for a quote, "hire dedicated developers" or
+  outsourcing, "a custom software development company". "Our clients" is shown but not weighed (product
+  companies say it too).
+
+A site with more product signs than agency signs looks like a product's. Such companies get the AI check
+whatever their score, and when the model names the product they sell, they count as product companies:
++6 like a YC startup, a **Product** badge, "Sells Zenskar" on their review card, and first in the queue at
+the same score. Both are needed: small models call many agencies product companies, and on a sample of
+real sites the signs alone flagged none of 40 agencies. A listing that carries another company's website (a
+Calendly booking link, a parent brand) doesn't count either: the site must name the company. The company's
+details show the signs found and why it counts or not. Companies scored before this read their sites again
+with **Re-read every site** (`npm run enrich -- --reread --no-hunter`); new ones get it as they're scored.
 
 ### How you know the data is right
 
@@ -391,7 +500,7 @@ terminal (`--city`, `--min-score`):
 
 - One card per company, in the order the emails will go out: best score first; at the same score,
   companies hiring now, then companies with a product of their own, then the most direct contact (a
-  named person or founder, then HR, then generic or guessed addresses). Each card has the company, city,
+  named person or founder, then HR). Each card has the company, city,
   website, score, keywords found, the contact (email, name, where it was found, confidence; switch to
   the company's other contact from the same card), and the start of the email as it will be sent: the
   greeting, your introduction, the opening line, and the sentences about the project that fits this
@@ -410,9 +519,50 @@ Your decisions stick: re-scoring a company never changes a lead you approved, re
 With `AUTO_APPROVE_MIN_SCORE` set, leads with a HIGH-confidence contact at companies scoring at least
 that are approved automatically once their opening line is written.
 
+## Companies you add yourself
+
+For a startup you found yourself, say on Wellfound, YC's job board or a careers page, use **Add a
+company** on the Review page. Give any one of:
+
+- the company's **website** (`acme.io`);
+- a **job post**: Wellfound, Y Combinator, Lever, Greenhouse, Ashby, Workable, or the company's own
+  careers page. Lever, Greenhouse and Ashby posts are read through their public APIs for the role and
+  company name. Wellfound and YC pages aren't fetched, so their role is read off the link (check it). The
+  company's site is then found from its name;
+- the **email** of someone there. It's used as given and goes first among the company's contacts.
+
+Choose what to **ask for**: a full-time job (the default) or an internship. Then type the **role** if
+the post names one. Adding runs a short background job that reads the site, looks for the founders'
+addresses (and checks your typed one, when `MAILBOX_CHECKS` is on), and writes the opening line. The
+company then waits in Review, under the **Added by you** filter, with a "Yours" badge.
+
+How these companies differ from the ones found automatically:
+
+- they get +10 ("Added by you"), and the score penalties (CMS-only site, training company, large
+  employer...) are dropped, since you checked the company yourself;
+- they're never approved automatically, whatever `AUTO_APPROVE_*` says: you approve each one;
+- they have their own daily limit, `PICKS_DAILY_LIMIT` (10), on top of `DAILY_LIMIT`, and go out first.
+  Their follow-ups count toward it too, so they never take the place of the 25 found companies' emails;
+- an address you typed, or one the app found on their site or through Hunter, gets its first email
+  unless its mail server says it doesn't exist, even with `SEND_UNCONFIRMED=false`: you approve each
+  one yourself. Addresses guessed from a name or a pattern still need their mail server to confirm them;
+- shared inboxes (info@, careers@) are shown for them too, so you can choose. The job log suggests
+  adding a founder's address when that's all it found.
+
+Every Review card has an **Asks for** control, so you can switch any company between the internship
+email and the job email, and edit the role.
+
+### Job emails
+
+A company asked for a job gets `templates/job-initial.md`, `job-followup1.md` and `job-followup2.md`.
+They say when you graduate (`GRADUATION`, e.g. "May 2027") and that you can start full-time then, or
+earlier as an intern. Set `JOB_RESUME_PATH` to attach a resume written for full-time roles. A resume
+whose summary says "seeking an internship" doesn't fit a job email. Left empty, `RESUME_PATH` is used.
+
 ## Email templates
 
-`templates/initial.md`, `followup1.md` and `followup2.md` are yours to edit. The first line of
+`templates/initial.md`, `followup1.md` and `followup2.md` are yours to edit (and the `job-*.md`
+versions, above). The first line of
 `initial.md` is the subject (`Subject: ...`). Follow-ups reply in the same thread as
 "Re: &lt;subject&gt;", so they have no subject line. `linkedin.md` is the LinkedIn connection note.
 
@@ -426,6 +576,10 @@ that are approved automatically once their opening line is written.
 | `{{senderName}}` | `SENDER_NAME` |
 | `{{senderFirstName}}` | the first word of `SENDER_NAME` ("I'm Vedant, ...") |
 | `{{githubUrl}}` | `GITHUB_PROFILE_URL` |
+| `{{graduation}}` | job emails: `GRADUATION` ("May 2027") |
+| `{{roleWanted}}` | job emails: "Backend Engineer (Node.js) role", or "Backend engineering roles" when no role is set |
+| `{{roleLine}}` | job emails: "I'd like to apply for the Backend Engineer role.", or "I'd like to join your team as a backend engineer." |
+| `{{role}}` | job emails: the role you set, or "Backend engineer" |
 
 An unknown placeholder, an empty value or a typo like `{company}` stops with a message saying what to
 fix, instead of sending a broken email. The first email ends with a one-line opt-out ("If now isn't a
@@ -559,8 +713,8 @@ All configuration comes from `.env` and is validated on startup with zod. Invali
 with a list of what is wrong. See [`.env.example`](.env.example) for every option. Optional API keys can
 stay empty; those sources are skipped and logged.
 
-Sending: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `SENDER_NAME`, `RESUME_PATH`, `GITHUB_PROFILE_URL`,
-`DAILY_LIMIT` (25), `SEND_WARMUP` (true), `MIN_DELAY_SEC`/`MAX_DELAY_SEC` (120/300), `FOLLOWUP_1_DAYS`/`FOLLOWUP_2_DAYS` (4/7),
+Sending: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `SENDER_NAME`, `RESUME_PATH`, `JOB_RESUME_PATH`, `GRADUATION`, `GITHUB_PROFILE_URL`,
+`DAILY_LIMIT` (25), `PICKS_DAILY_LIMIT` (10, companies you added), `SEND_WARMUP` (true), `MIN_DELAY_SEC`/`MAX_DELAY_SEC` (120/300), `FOLLOWUP_1_DAYS`/`FOLLOWUP_2_DAYS` (4/7),
 `SEND_HOURS` (10-17), `SEND_WEEKENDS` (false), `DRY_RUN` (true) and `TIMEZONE` (Asia/Kolkata).
 
 Targeting rules live in [`src/config/keywords.ts`](src/config/keywords.ts): the company-name
@@ -586,25 +740,29 @@ npm run db:studio                           # browse data
 
 ```
 prisma/
-  schema.prisma          data model (City, Company, Lead, EmailLog, InboxEvent, ApiUsage)
+  schema.prisma          data model (City, Company, Lead, EmailLog, InboxEvent, ApiUsage, AppSetting)
   migrations/
 src/
-  config/                env validation, targeting keywords, website host rules, opening-line and
-                         project-line rules, AI fit check prompt, sending/inbox rules
+  config/                env validation, targeting keywords, website host rules, product and agency signs,
+                         opening-line and project-line rules, AI fit check prompt, sending/inbox rules
   db/                    Prisma client (driver adapter: pg)
-  sources/               discovery sources: overpass, overture, geoapify, foursquare, yc, mca, github
+  sources/               discovery sources: overpass, overture, geoapify, foursquare, yc, wikidata, hn,
+                         mca, list (startup CSVs), github
   services/              geocoder, cities, city membership, companies (dedupe/merge), crawler,
-                         email extraction & classification, LinkedIn links, scorer, AI fit check,
-                         rescoring, website resolver, enrichment, Hunter/GitHub contacts, quota,
-                         Ollama client, personalizer, projects, templates, email composer, review,
-                         send order (priority), mailer (Gmail SMTP / dry run), inbox (IMAP),
-                         outreach (sending runs, warm-up, reply stats)
-  jobs/                  discover, enrich, fitcheck, personalize, send, inbox
-  server/                web UI API (Fastify) and background job runner
-  cli/                   interactive commands (city.ts, review.ts)
+                         email extraction & classification, people and mailbox checks, LinkedIn links,
+                         scorer, product signals, AI fit check, rescoring, website resolver, enrichment,
+                         companies you add (picks), Hunter/GitHub contacts, quota, Ollama client,
+                         personalizer, projects, templates, email composer, review, send order (priority),
+                         mailer (Gmail SMTP / dry run), inbox (IMAP), outreach (sending runs, warm-up,
+                         reply stats), shared settings
+  jobs/                  discover, enrich, fitcheck, contacts, personalize, pick, send, inbox
+  server/                web UI API (Fastify), background job runner, autopilot
+  cli/                   interactive commands (city.ts, review.ts), running the UI without a terminal
+                         (desktop.ts: autostart, desktop shortcut)
   utils/                 logger, HTTP, retry/backoff, rate limiter, normalization, city matching,
-                         DNS checks, time zones, lifecycle
-templates/               email templates (initial, followup1, followup2), LinkedIn note, projects.json
+                         DNS checks, time zones, keeping the PC awake, lifecycle
+templates/               email templates (initial, followups, job-*), LinkedIn note, projects.json
+deploy/                  running the sending on a Linux server
 docs/                    ARCHITECTURE.md: how the whole pipeline works
 public/                  web UI (plain HTML/CSS/JS modules, no build step)
 tests/                   vitest unit tests
