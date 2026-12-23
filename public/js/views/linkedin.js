@@ -27,7 +27,7 @@ export function linkedinBlock(companyId, li) {
       <div class="actions">
         ${li.url ? external(li.url, 'Company page', 'btn btn-sm btn-li') : external(li.search.companies, 'Find company page')}
         ${external(li.search.hiring, 'HR & recruiters')}
-        ${external(li.search.leaders, 'Founders & tech leads')}
+        ${external(li.search.leaders, 'Founders & leads')}
       </div>
       ${li.people.length
         ? html`<div class="li-people">
