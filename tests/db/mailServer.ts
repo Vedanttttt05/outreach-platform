@@ -1,5 +1,6 @@
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { GMAIL_IMAP, GMAIL_SMTP, type MailServer } from '../../src/config/sending.js';
+import { sleep } from '../../src/utils/delay.js';
 
 // A mail server for the tests, on this computer: takes emails over SMTP, keeps a copy of each in Sent as Gmail
 // does, and lets the inbox be read over IMAP. It counts what it accepted, whatever the app believes. A test can
@@ -27,6 +28,8 @@ export interface MailServerForTests {
   onStep: (step: Step, to: string) => Reaction | Promise<Reaction>;
   /** False: the mailbox can't be read. */
   imapWorks: boolean;
+  /** How long a search in the mailbox takes. */
+  searchMs: number;
   /** Puts a message in the inbox. */
   receive(message: { from: string; subject: string; text: string; inReplyTo?: string; headers?: Record<string, string> }): void;
   /** Everything back to the start. */
@@ -54,11 +57,12 @@ export async function startMailServer(): Promise<MailServerForTests> {
     return (server.address() as AddressInfo).port;
   };
   const smtp = createServer((socket) => (track(socket), void speakSmtp(socket, state).catch(() => socket.destroy())));
-  const imap = createServer((socket) => (track(socket), state.imapWorks ? speakImap(socket, { accepted, received }) : socket.destroy()));
+  const imap = createServer((socket) => (track(socket), state.imapWorks ? speakImap(socket, { accepted, received }, () => sleep(state.searchMs)) : socket.destroy()));
   const state: MailServerForTests = {
     accepted,
     onStep: () => undefined,
     imapWorks: true,
+    searchMs: 0,
     receive: ({ from, subject, text, inReplyTo, headers = {} }) => {
       const at = new Date();
       const lines = { From: from, To: 'you@gmail.com', Subject: subject, Date: at.toUTCString(), 'Message-ID': `<${received.length + 1}.${at.getTime()}@their.example>`, ...(inReplyTo ? { 'In-Reply-To': inReplyTo, References: inReplyTo } : {}), 'Content-Type': 'text/plain; charset=utf-8', ...headers };
@@ -68,6 +72,7 @@ export async function startMailServer(): Promise<MailServerForTests> {
       accepted.length = received.length = 0;
       state.onStep = () => undefined;
       state.imapWorks = true;
+      state.searchMs = 0;
     },
     ports: { smtp: await listen(smtp), imap: await listen(imap) },
     close: async () => {
@@ -162,7 +167,7 @@ function envelope({ headers }: StoredEmail): string {
 }
 
 /** The parts of IMAP the app uses: find the Sent and All Mail folders, search them by header or date, read messages. */
-async function speakImap(socket: Socket, { accepted, received }: Mailboxes): Promise<void> {
+async function speakImap(socket: Socket, { accepted, received }: Mailboxes, searching: () => Promise<void>): Promise<void> {
   const next = reader(socket);
   const all = () => [...accepted, ...received].sort((a, b) => a.at.getTime() - b.at.getTime());
   let open: readonly StoredEmail[] = [];
@@ -194,6 +199,7 @@ async function speakImap(socket: Socket, { accepted, received }: Mailboxes): Pro
         const found = header ? value !== undefined && value !== null && value.includes(header[2] ?? header[3] ?? '') : email.at.getTime() >= from;
         return found ? [i + 1] : [];
       });
+      await searching();
       say(['SEARCH', ...matches].join(' '));
     } else if (/^(UID )?FETCH/.test(command)) {
       const wanted = /FETCH (\S+)/.exec(command)![1]!.split(',').flatMap((range) => {

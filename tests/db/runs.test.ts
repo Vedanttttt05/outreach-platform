@@ -141,6 +141,15 @@ describe('a run stops, and takes its email back,', () => {
   });
 });
 
+it('waits for a slow Sent folder, which tells that the email arrived although the connection was lost', async () => {
+  const lead = await approved('Slow');
+  server.searchMs = 600;
+  server.onStep = (step) => (step === 'accepted' ? 'hang up' : undefined);
+  expect(await run()).toMatchObject({ sent: 1, failed: 0, unknown: 0 });
+  expect(await statusOf(lead)).toBe('SENT');
+  expect(server.accepted).toHaveLength(1);
+});
+
 it('an address the server refuses is a bounce, and the company’s next contact gets the email', async () => {
   const at = await company('Acme');
   const gone = await contact(at, { status: 'READY', email: 'a.gone@acme.example' });

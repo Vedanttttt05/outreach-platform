@@ -30,7 +30,7 @@ export const LIVE = {
 
 /** Waits of minutes become milliseconds. Only the ones for a try that never ends stay long: see runIsOver. */
 export const FAST: Partial<typeof OUTBOX> = {
-  pollMs: 20, sendTimeoutMs: 10_000, leaseMs: 60_000, sentChecks: [50, 150, 400], retry: { baseDelayMs: 100 }, patienceMs: 300, tendMs: 30, lookMs: 300, resendAgainMs: 100,
+  pollMs: 20, sendTimeoutMs: 10_000, leaseMs: 60_000, sentChecks: [50, 150, 400], retry: { baseDelayMs: 100 }, patienceMs: 3000, tendMs: 30, lookMs: 300, resendAgainMs: 100,
 };
 Object.assign(OUTBOX, FAST);
 
