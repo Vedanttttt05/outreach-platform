@@ -7,6 +7,7 @@ import { isOnline, waitForConnection } from '../utils/network.js';
 import { cleanPhones, normalizeWebsite } from '../utils/normalize.js';
 import { ycFounders } from '../sources/yc.js';
 import { activeField } from './activeProfile.js';
+import { closedColumns, closedNotice } from './closedCompany.js';
 import { githubLanguages, githubMemberContacts, hunterContacts } from './contactSources.js';
 import { companyTypeOf, withTypeItems } from './companyType.js';
 import { CrawlError, crawlSite, type CrawledPage } from './crawler.js';
@@ -305,6 +306,9 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
   const homepageText = home ? home.text.slice(0, HOMEPAGE_TEXT_LIMIT) : company.homepageText;
   const description = company.description ?? home?.description ?? null;
 
+  // "Acme has shut down.": then nobody there is emailed.
+  const closed = home ? closedNotice({ name: company.name, domain, texts: [home.title, home.description, home.text] }) : company.closedNotice;
+
   // Pricing, sign-up, docs... or a services menu and client work: product company or agency?
   const signals = pages.length > 0 ? detectProductSignals(pages, crawledHost ?? domain ?? '', company.name) : null;
 
@@ -391,6 +395,7 @@ export async function enrichCompany(company: Company, options: EnrichCompanyOpti
       productSignals: signals ? (signals as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
       ...columns,
       companyType,
+      ...closedColumns(company, closed),
       ...(pages.length > 0 && activeField().targeting ? { openings: openingsColumn(openings) } : {}),
       ...(fitCheck ? { fitCheck: fitCheck as unknown as Prisma.InputJsonValue } : {}),
       linkedinUrl,

@@ -73,6 +73,7 @@ import {
 import { FIRST_EMAILS, loadTemplate } from '../services/template.js';
 import { askToResend, unsettledEmails } from '../services/unsettled.js';
 import { checkWatchlist, newOpenings, watchesOpenings } from '../services/watchlist.js';
+import { sayStillOpen } from '../services/closedCompany.js';
 import { whoToEmail } from '../services/whoToEmail.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { parseBoundary } from '../utils/geo.js';
@@ -498,6 +499,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         yc: c.productCompany,
         productName: c.productName,
         ...typeView(c),
+        closedNotice: c.closedNotice,
+        openByYouAt: c.openByYouAt,
         jobsUrl: c.jobsUrl,
         appliedAt: c.appliedAt,
         pickedAt: c.pickedAt,
@@ -547,6 +550,14 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         throw new NotFoundError('Company not found');
       });
     return { appliedAt: company.appliedAt };
+  });
+
+  // Its website says that it has shut down, and you know better. In every field.
+  app.patch('/api/companies/:id/still-open', async (request) => {
+    const { id } = idParam.parse(request.params);
+    const { open } = z.object({ open: z.boolean() }).parse(request.body);
+    await sayStillOpen(id, open);
+    return { ok: true };
   });
 
   app.patch('/api/companies/:id/pitch', async (request) => {
@@ -617,6 +628,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         fitScore: c.fitScore,
         techStack: c.techStack,
         leads: c.leads,
+        closedNotice: c.closedNotice,
+        openByYouAt: c.openByYouAt,
         reason: reasons.get(c.id) ?? null,
         linkedin: linkedinView(c, note),
       })),
@@ -755,7 +768,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
         include: {
-          company: { select: { id: true, name: true, score: true, city: { select: { name: true } } } },
+          company: { select: { id: true, name: true, score: true, closedNotice: true, openByYouAt: true, city: { select: { name: true } } } },
           emailLogs: { where: { sentAt: { not: null } }, select: { type: true, sentAt: true, subject: true }, orderBy: { sentAt: 'asc' } },
           inboxEvents: { orderBy: { receivedAt: 'desc' }, take: 1 },
         },
@@ -774,7 +787,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         lastContactedAt: lead.lastContactedAt,
         nextFollowupAt: nextFollowupAt(lead),
         emails: lead.emailLogs,
-        company: company && { id: company.id, name: company.name, score: company.score, city: company.city?.name ?? null },
+        company: company && { ...company, city: company.city?.name ?? null },
         latestEvent: inboxEvents[0] ?? null,
       })),
     };
@@ -1090,7 +1103,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         ctx.log(
           `${summary.checked} companies, ${summary.changed} changed. Qualified: ${summary.qualifiedBefore} before, ${summary.qualifiedAfter} now. ` +
             `${summary.leadsQueued} contacts moved into review, ${summary.leadsRejected} out of it.` +
-            (summary.contactsRegraded ? ` ${summary.contactsRegraded} contacts graded again (department or branch mailboxes read as people).` : ''),
+            (summary.contactsRegraded ? ` ${summary.contactsRegraded} contacts graded again (department or branch mailboxes read as people).` : '') +
+            (summary.closed ? ` ${summary.closed === 1 ? '1 company’s website says' : `${summary.closed} companies’ websites say`} it has shut down, so nobody there is emailed.` : ''),
         );
         return summary;
       },

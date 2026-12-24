@@ -1,7 +1,7 @@
 import { startJob } from '../actions.js';
 import { api } from '../api.js';
 import { autopilotSwitch, emptyState, fmt, html, icon, loading, pagerBar, progressBar, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
-import { showCompany } from './companies.js';
+import { closedBadge, hasShutDown, showCompany } from './companies.js';
 import { showConversations } from './conversations.js';
 
 const DEFAULTS = { view: 'active', q: '', page: '1' };
@@ -86,10 +86,11 @@ function needYou(status) {
     </div>`;
 }
 
-/** Why approved contacts wait: a conversation with their company, or a mailbox nobody confirmed. */
+/** Why approved contacts wait: their company has shut down, a conversation with it, or a mailbox nobody confirmed. */
 function waitingTitle(status) {
-  const busy = status.waiting - status.unconfirmed - status.wrongType;
+  const busy = status.waiting - status.unconfirmed - status.closed - status.wrongType;
   return [
+    status.closed ? `${status.closed} because their company’s website says it has shut down (see the Review page)` : '',
     busy > 0 ? `${busy} because their company already has a conversation going` : '',
     status.unconfirmed ? `${status.unconfirmed} because their mail server didn’t confirm the mailbox (only confirmed ones get a first email)` : '',
     status.wrongType ? `${status.wrongType} because of what they are: agencies, unclear or too big (“Who to email” on the Setup page)` : '',
@@ -188,7 +189,9 @@ function eventLine(event) {
 function row(lead, view, minScore) {
   const c = lead.company;
   const sent = lead.emails.map((e) => `${STEP[e.type]}: ${new Date(e.sentAt).toLocaleDateString()}`).join(' · ');
-  const next = lead.nextFollowupAt
+  const next = c && lead.nextFollowupAt && hasShutDown(c)
+    ? html`<span class="muted">none</span> ${closedBadge(c)}`
+    : lead.nextFollowupAt
     ? new Date(lead.nextFollowupAt) <= new Date()
       ? html`<span class="pill conf-medium">due now</span>`
       : new Date(lead.nextFollowupAt).toLocaleDateString()

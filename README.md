@@ -599,8 +599,8 @@ the email is your template, which keeps every email factual.
 Nothing is sent without your approval. Use the **Review** page of the UI, or `npm run review` in a
 terminal (`--city`, `--min-score`):
 
-- Companies that can be emailed now come first. The rest say why not: their mail server doesn't confirm the
-  mailbox, or it hasn't been checked yet. **Look for someone else** asks the mail server again and looks for
+- Companies that can be emailed now come first. The rest say why not: their website says they've
+  [shut down](#companies-that-have-shut-down), their mail server doesn't confirm the mailbox, or it hasn't been checked yet. **Look for someone else** asks the mail server again and looks for
   another person they name; **LinkedIn** opens their page, people and a note. Companies you're in touch
   with, or where someone who can be emailed is already approved, aren't listed; they come back if that
   email bounces.
@@ -645,6 +645,17 @@ It holds for auto-approve, the autopilot and Send now, and it's asked again just
 Companies you add yourself always get theirs, and follow-ups to anyone you already wrote to go on. Big companies never
 get a cold email under either choice, unless you add the address of a person there yourself; a shared inbox isn't enough.
 Before you choose, the page says how many of the companies you approved would wait.
+
+### Companies that have shut down
+
+When a company's own website says that it has shut down ("Acme has shut down.", "We've made the difficult decision to close
+Acme"), nobody there gets an email: no first email, also not when you added the company or typed the address in, and no
+follow-up. This works in every line of work. The company gets a **Shut down** badge, and its Review card quotes the
+sentence. If the website is wrong or was misread, **It's still open** lets its emails go again.
+
+The app looks for this each time it reads a website; **Recalculate scores** looks through the homepages it read before.
+"Applications closed", "closed on Sundays", a closed funding round, an office that closed or another company's end don't
+count. The words are in [`src/config/closed.ts`](src/config/closed.ts), in English only.
 
 ## Openings
 

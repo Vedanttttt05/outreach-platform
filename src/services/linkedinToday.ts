@@ -4,6 +4,7 @@ import { prisma, Prisma, type CompanyType } from '../db/client.js';
 import { startOfDay } from '../utils/time.js';
 import { activeField } from './activeProfile.js';
 import { parseStoredPeople } from './linkedin.js';
+import { SHUT_DOWN } from './closedCompany.js';
 import { typeRank } from './companyType.js';
 import { sendableWhere } from './outreach.js';
 import { COMPANY_IN_TOUCH, firstEmailsConfirmedOnly } from './sendRules.js';
@@ -52,7 +53,7 @@ export function compareCandidates(a: Candidate, b: Candidate): number {
 
 /**
  * Companies that qualify, aren't in touch, weren't turned down by you, and have nobody an email can go to. The
- * ones that "Who to email" leaves out aren't written to here either.
+ * ones that have shut down or that "Who to email" leaves out aren't written to here either.
  */
 async function unreachableByEmail(): Promise<Prisma.CompanyWhereInput> {
   const who = await whoToEmail();
@@ -74,6 +75,7 @@ async function unreachableByEmail(): Promise<Prisma.CompanyWhereInput> {
     AND: [rightTypeWhere(who)],
     NOT: [
       COMPANY_IN_TOUCH,
+      SHUT_DOWN,
       { leads: { some: { status: 'REJECTED', reviewedAt: { not: null } } } },
       // Someone can be emailed, or their mailbox is still to be checked.
       { leads: { some: { status: { in: ['NEW', 'READY'] }, AND: [named, { OR: [sendable, { mailboxCheck: null }] }] } } },

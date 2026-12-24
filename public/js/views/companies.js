@@ -36,21 +36,26 @@ const TYPE_BADGES = {
   LARGE: html`<span class="badge badge-plain" title="Too big for a cold email: apply on its site">Big company</span>`,
 };
 
+/** Its own website says that it has shut down, and you didn't say otherwise: nobody there is emailed. */
+export const hasShutDown = (c) => Boolean(c.closedNotice && !c.openByYouAt);
+export const closedBadge = (c) => (hasShutDown(c) ? html`<span class="badge badge-closed" title="Its website says: “${c.closedNotice}” Nobody there is emailed.">Shut down</span>` : '');
+
 function hiringBadge(c) {
   const openings = c.openings ?? [];
   if (openings.length === 0) return c.hiring ? html`<span class="badge badge-hiring" title="Hiring now">Hiring</span>` : '';
   return html`<span class="badge badge-hiring" title="Open for you: ${openings.map((o) => o.title).join(', ')}">${openings.length === 1 ? 'Opening' : `${openings.length} openings`}</span>`;
 }
 
-/** YC startup or own product, agency, hiring now, applied, LinkedIn found: small badges after the name. */
+/** Shut down, YC startup or own product, agency, hiring now, applied, LinkedIn found: small badges after the name. */
 export function companyBadges(c) {
   const yc = Boolean(c.yc ?? c.productCompany);
   // A product the AI check names and the site backs up (pricing, sign-up...); YC startups get their own badge.
   const product = !yc && (c.type ? c.type === 'PRODUCT' : Boolean(c.productName));
   const type = TYPE_BADGES[c.type] ?? '';
+  const closed = closedBadge(c);
   const hiring = hiringBadge(c);
-  if (!yc && !product && !type && !hiring && !c.appliedAt && !c.hasLinkedin && !c.pickedAt) return '';
-  return html`<span class="badges">${c.pickedAt ? html`<span class="badge badge-picked" title="You added it yourself ${fmt.ago(c.pickedAt)}: it's queued whatever its score">Yours</span>` : ''}${yc ? html`<span class="badge badge-yc" title="A Y Combinator startup: builds its own product">YC</span>` : ''}${product ? html`<span class="badge badge-product" title="${c.productName ? `Sells its own product: ${c.productName}` : 'Builds its own product'}">Product</span>` : ''}${type}${hiring}${c.appliedAt ? html`<span class="badge badge-applied" title="You applied ${fmt.ago(c.appliedAt)}">Applied</span>` : ''}${c.hasLinkedin ? html`<span class="li-mark" title="Its website links its LinkedIn page or people">in</span>` : ''}</span>`;
+  if (!closed && !yc && !product && !type && !hiring && !c.appliedAt && !c.hasLinkedin && !c.pickedAt) return '';
+  return html`<span class="badges">${closed}${c.pickedAt ? html`<span class="badge badge-picked" title="You added it yourself ${fmt.ago(c.pickedAt)}: it's queued whatever its score">Yours</span>` : ''}${yc ? html`<span class="badge badge-yc" title="A Y Combinator startup: builds its own product">YC</span>` : ''}${product ? html`<span class="badge badge-product" title="${c.productName ? `Sells its own product: ${c.productName}` : 'Builds its own product'}">Product</span>` : ''}${type}${hiring}${c.appliedAt ? html`<span class="badge badge-applied" title="You applied ${fmt.ago(c.appliedAt)}">Applied</span>` : ''}${c.hasLinkedin ? html`<span class="li-mark" title="Its website links its LinkedIn page or people">in</span>` : ''}</span>`;
 }
 
 /** "Mark applied" next to an Apply link, or when you applied with an undo. */
@@ -128,6 +133,19 @@ function typeSection(c) {
   </section>`;
 }
 
+/** What its website says about having shut down, with your say: it may be wrong, or misread. In every field. */
+function closedSection(c) {
+  if (!c.closedNotice) return '';
+  const closed = hasShutDown(c);
+  return html`<section class="section">
+    <h3 class="section-title">Has it shut down?</h3>
+    <p>Its website says: “${c.closedNotice}” ${closed ? 'So nobody there is emailed.' : html`<span class="muted">You said it’s still open, so it gets its emails.</span>`}</p>
+    <div class="actions">${closed
+      ? html`<button class="btn btn-sm" data-action="still-open" data-value="true">It’s still open</button>`
+      : html`<button class="btn btn-sm btn-ghost" data-action="still-open" data-value="false">Undo my answer</button>`}</div>
+  </section>`;
+}
+
 /** The jobs there for you, each with its own link when the source gave one. */
 function openingsSection(c) {
   if (!c.openings?.length) return '';
@@ -198,6 +216,7 @@ function detail(c) {
     ${c.enrichError ? html`<div class="banner banner-warn">${icon('alert')}<div>${c.enrichError}</div></div>` : ''}
 
     ${openingsSection(c)}
+    ${closedSection(c)}
     ${typeSection(c)}
 
     <section class="section">
@@ -256,6 +275,12 @@ export async function showCompany(id) {
         await showCompany(id);
       });
     }
+    if (button.dataset.action === 'still-open') {
+      withBusy(button, async () => {
+        await sayStillOpen(id, button.dataset.value === 'true');
+        await showCompany(id);
+      });
+    }
     if (button.dataset.action === 'email-anyway') {
       withBusy(button, async () => {
         await api.setEmailAnyway(id, button.dataset.value === 'true');
@@ -270,6 +295,13 @@ export async function showCompany(id) {
 export async function sayType(id, type) {
   await api.setCompanyType(id, type);
   toast({ PRODUCT: 'Noted: a product company', AGENCY: 'Noted: an agency' }[type] ?? 'Taken back: its site decides again', 'success');
+  window.dispatchEvent(new CustomEvent('leads:changed'));
+}
+
+/** Your word that a company is still open, whatever its website says (false takes it back). */
+export async function sayStillOpen(id, open) {
+  await api.setStillOpen(id, open);
+  toast(open ? 'Noted: it’s still open, so it can be emailed again' : 'Taken back: nobody there is emailed', 'success');
   window.dispatchEvent(new CustomEvent('leads:changed'));
 }
 

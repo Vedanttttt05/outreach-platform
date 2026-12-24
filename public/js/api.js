@@ -40,6 +40,8 @@ export const api = {
   setCompanyType: (id, type) => request('PATCH', `/api/companies/${id}/type`, { type }),
   /** Email it although "Who to email" leaves its type out. */
   setEmailAnyway: (id, anyway) => request('PATCH', `/api/companies/${id}/email-anyway`, { anyway }),
+  /** Your word that it's still open although its website says it has shut down; false takes it back. */
+  setStillOpen: (id, open) => request('PATCH', `/api/companies/${id}/still-open`, { open }),
   openings: () => request('GET', '/api/openings'),
   /** Websites or job board links, as pasted ({ added, known, unread, job }). */
   watchCompanies: (text) => request('POST', '/api/openings/watch', { text }),

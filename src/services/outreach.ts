@@ -9,6 +9,7 @@ import { recordReply } from './conversations.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, recipientName, resumeAttachment, sendingSetupIssues } from './composer.js';
 import { isFreeEmail } from './emailExtractor.js';
 import { isProduct } from './companyType.js';
+import { hasShutDown, NOT_SHUT_DOWN, SHUT_DOWN } from './closedCompany.js';
 import { AWAITING_REPLY, checkInbox, type InboxSummary } from './inbox.js';
 import { MailboxChecker } from './mailboxCheck.js';
 import { createDryRunMailer, createGmailMailer, newMessageId, type Mailer, type OutgoingEmail } from './mailer.js';
@@ -22,7 +23,7 @@ import {
 } from './sendRules.js';
 import type { TemplateName } from './template.js';
 import { unsettledEmails } from './unsettled.js';
-import { rightTypeLeadWhere, typeHold, typeHoldNow, TYPE_HOLD_REASONS, whoToEmail, type TypeHold, type TypeHoldFacts, type WhoToEmail } from './whoToEmail.js';
+import { companyHoldNow, rightTypeLeadWhere, typeHold, whoToEmail, type TypeHold, type TypeHoldFacts, type WhoToEmail } from './whoToEmail.js';
 
 const log = createLogger('outreach');
 
@@ -58,7 +59,7 @@ export function followupDue(lead: Pick<Lead, 'status' | 'lastContactedAt'>, now 
 
 // ─── Queues ─────────────────────────────────────────────────────────────────
 
-/** Leads whose next follow-up is due, the longest-waiting first. Nobody at a company where someone answered. */
+/** Leads whose next follow-up is due, the longest-waiting first. Nobody at a company where someone answered, or that has shut down. */
 export async function dueFollowups(now = new Date()): Promise<OutreachLead[]> {
   return prisma.lead.findMany({
     where: {
@@ -66,7 +67,7 @@ export async function dueFollowups(now = new Date()): Promise<OutreachLead[]> {
         { status: 'SENT', lastContactedAt: { lte: addDays(now, -env.FOLLOWUP_1_DAYS) } },
         { status: 'FOLLOWUP_1', lastContactedAt: { lte: addDays(now, -env.FOLLOWUP_2_DAYS) } },
       ],
-      AND: [{ NOT: WITH_OPEN_EMAIL }, { OR: [{ companyId: null }, { company: { NOT: NO_FOLLOWUPS_THERE } }] }],
+      AND: [{ NOT: WITH_OPEN_EMAIL }, { OR: [{ companyId: null }, { company: { NOT: [NO_FOLLOWUPS_THERE, SHUT_DOWN] } }] }],
     },
     orderBy: { lastContactedAt: 'asc' },
     include: OUTREACH_LEAD_INCLUDE,
@@ -95,6 +96,8 @@ export interface InitialQueue {
   waiting: number;
   /** Of those, the ones whose mail server didn't confirm the mailbox... */
   unconfirmed: number;
+  /** ...the ones whose company has shut down... */
+  closed: number;
   /** ...and the ones whose company "Who to email" leaves out (the rest: a conversation is going). */
   wrongType: number;
 }
@@ -112,23 +115,24 @@ const mayGetFirstEmailWhere = (confirmedOnly: boolean): Prisma.LeadWhereInput =>
 
 /**
  * Contacts who would get a first email once approved: a mailbox we may write to, at a company not in touch yet
- * that "Who to email" doesn't leave out.
+ * that hasn't shut down and that "Who to email" doesn't leave out.
  */
 export const sendableWhere = (confirmedOnly: boolean, who: WhoToEmail): Prisma.LeadWhereInput => ({
-  AND: [mayGetFirstEmailWhere(confirmedOnly), { OR: [{ companyId: null, NOT: WITH_OPEN_EMAIL }, { company: { NOT: COMPANY_IN_TOUCH } }] }, rightTypeLeadWhere(who)],
+  AND: [mayGetFirstEmailWhere(confirmedOnly), { OR: [{ companyId: null, NOT: WITH_OPEN_EMAIL }, { company: { NOT: COMPANY_IN_TOUCH } }] }, NOT_SHUT_DOWN, rightTypeLeadWhere(who)],
 });
 
 /**
- * Why a contact gets no first email for now: a conversation is going with the company, the mail server says the
- * mailbox doesn't exist, "Who to email" leaves the company out, the server wouldn't confirm the mailbox, or it
- * hasn't been asked yet.
+ * Why a contact gets no first email for now: the company has shut down, a conversation is going with it, the mail
+ * server says the mailbox doesn't exist, "Who to email" leaves the company out, the server wouldn't confirm the
+ * mailbox, or it hasn't been asked yet.
  */
-export type Hold = 'in_touch' | 'gone' | TypeHold | 'unconfirmed' | 'unchecked';
+export type Hold = 'closed' | 'in_touch' | 'gone' | TypeHold | 'unconfirmed' | 'unchecked';
 
 export function holdFor(
   lead: TypeHoldFacts & { mailboxCheck?: string | null },
   { inTouch, confirmedOnly, who = 'everyone' }: { inTouch: boolean; confirmedOnly: boolean; who?: WhoToEmail },
 ): Hold | null {
+  if (hasShutDown(lead.company)) return 'closed';
   if (inTouch) return 'in_touch';
   const check = lead.mailboxCheck ?? null;
   if (check === 'invalid') return 'gone';
@@ -142,8 +146,8 @@ export function holdFor(
 /**
  * Approved leads to email, one per company: the best contact of each company we aren't already
  * talking to, best company first (services/priority.ts). With `confirmedOnly`, only contacts whose mail
- * server confirmed the mailbox, or whose address you chose yourself. Companies that "Who to email" leaves out
- * stay approved and wait.
+ * server confirmed the mailbox, or whose address you chose yourself. Companies that have shut down, or that
+ * "Who to email" leaves out, stay approved and wait.
  */
 export async function initialQueue(confirmedOnly: boolean): Promise<InitialQueue> {
   const [approved, reachable, who] = await Promise.all([
@@ -151,7 +155,8 @@ export async function initialQueue(confirmedOnly: boolean): Promise<InitialQueue
     prisma.lead.findMany({ where: { status: 'READY', AND: [mayGetFirstEmailWhere(confirmedOnly), { OR: [{ companyId: { not: null } }, { NOT: WITH_OPEN_EMAIL }] }] }, select: RANKED_LEAD_SELECT }),
     whoToEmail(),
   ]);
-  const ready = reachable.filter((lead) => typeHold(lead, who) === null);
+  const open = reachable.filter((lead) => !hasShutDown(lead.company));
+  const ready = open.filter((lead) => typeHold(lead, who) === null);
   const inTouch = await companiesInTouch(ready.map((lead) => lead.companyId));
   const picked = rankByCompany(ready)
     .map((group) => group.best)
@@ -160,7 +165,13 @@ export async function initialQueue(confirmedOnly: boolean): Promise<InitialQueue
     (await prisma.lead.findMany({ where: { id: { in: picked.map((l) => l.id) } }, include: OUTREACH_LEAD_INCLUDE })).map((l) => [l.id, l]),
   );
   const queue = picked.map((l) => leads.get(l.id)).filter((lead): lead is OutreachLead => lead !== undefined);
-  return { queue, waiting: approved - queue.length, unconfirmed: approved - reachable.length, wrongType: reachable.length - ready.length };
+  return {
+    queue,
+    waiting: approved - queue.length,
+    unconfirmed: approved - reachable.length,
+    closed: reachable.length - open.length,
+    wrongType: open.length - ready.length,
+  };
 }
 
 /**
@@ -237,15 +248,15 @@ async function mailboxGone(lead: OutreachLead): Promise<string | null> {
  * Sends one step of a lead's sequence through the outbox, which finds out what became of it whatever happens
  * (outbox.ts). `dryRun` writes it there instead and changes nothing.
  * With `confirmedOnly`, a first email whose mailbox its server no longer confirms waits (stays READY), as does
- * one to a company that "Who to email" leaves out by now.
+ * one to a company that "Who to email" leaves out by now. Nothing goes to a company that has shut down.
  */
 export async function sendStep(
   lead: OutreachLead,
   type: EmailType,
   { dryRun = null, confirmedOnly = false, signal }: { dryRun?: Mailer | null; confirmedOnly?: boolean; signal?: AbortSignal } = {},
 ): Promise<SendOutcome> {
-  const wrongType = type === 'INITIAL' ? await typeHoldNow(lead.id) : null;
-  if (wrongType) return { status: 'skipped', lead, type, reason: `${TYPE_HOLD_REASONS[wrongType]} (it stays approved)` };
+  const hold = await companyHoldNow(lead.id, type);
+  if (hold) return { status: 'skipped', lead, type, reason: type === 'INITIAL' ? `${hold} (it stays approved)` : hold };
 
   let rendered;
   try {
@@ -309,7 +320,7 @@ export interface OutreachOptions {
 export type OutreachEvent =
   | { type: 'inbox'; summary: InboxSummary }
   | { type: 'inbox-failed'; reason: string }
-  | { type: 'plan'; dryRun: boolean; followups: number; initial: number; waiting: number; unconfirmed: number; wrongType: number; leftToday: number; total: number }
+  | { type: 'plan'; dryRun: boolean; followups: number; initial: number; waiting: number; unconfirmed: number; closed: number; wrongType: number; leftToday: number; total: number }
   | { type: 'email'; done: number; total: number; outcome: SendOutcome }
   | { type: 'waiting'; ms: number }
   | { type: 'stopped'; reason: string };
@@ -323,7 +334,7 @@ export interface OutreachSummary {
   /** May have gone out: the Sent folder tells, or you do. */
   unknown: number;
   skipped: number;
-  /** Approved contacts held back: a conversation is going with their company, their mailbox isn't confirmed, or "Who to email" leaves them out. */
+  /** Approved contacts held back: a conversation is going with their company, it has shut down, their mailbox isn't confirmed, or "Who to email" leaves them out. */
   waiting: number;
   /** Sent today to the companies found for you, of DAILY_LIMIT. */
   sentToday: number;
@@ -415,11 +426,11 @@ async function sendingRun(options: OutreachOptions): Promise<OutreachSummary> {
   const leftIn = async (lane: Lane) => Math.max(0, limits[lane] - (await emailsToday(lane)));
   const left: Record<Lane, number> = { yours: await leftIn('yours'), found: await leftIn('found') };
   const followups = options.followups !== false && (inboxChecked || dryRun) ? await dueFollowups() : [];
-  const { queue, waiting, unconfirmed, wrongType }: InitialQueue =
-    options.initial !== false ? await initialQueue(confirmedOnly) : { queue: [], waiting: 0, unconfirmed: 0, wrongType: 0 };
-  summary.waiting = waiting;
+  const { queue, ...waits }: InitialQueue =
+    options.initial !== false ? await initialQueue(confirmedOnly) : { queue: [], waiting: 0, unconfirmed: 0, closed: 0, wrongType: 0 };
+  summary.waiting = waits.waiting;
   const plan = planEmails(followups, queue, left, options.limit);
-  emit({ type: 'plan', dryRun, followups: followups.length, initial: queue.length, waiting, unconfirmed, wrongType, leftToday: left.yours + left.found, total: plan.length });
+  emit({ type: 'plan', dryRun, followups: followups.length, initial: queue.length, ...waits, leftToday: left.yours + left.found, total: plan.length });
   // Limits that hold emails back today: said when the run ends.
   const held = new Set<Lane>((['yours', 'found'] as const).filter((lane) => left[lane] === 0 && [...followups, ...queue].some((lead) => laneOf(lead) === lane)));
   const stopForLimits = () => stop([...held].map((lane) => limitReached[lane]).join(' '));
@@ -527,7 +538,9 @@ export async function outreachStatus() {
     waiting: queue.waiting,
     // Approved, but their mail server didn't confirm the mailbox: no first email while confirmedOnly.
     unconfirmed: queue.unconfirmed,
-    // Approved, but "Who to email" leaves their company out.
+    // Approved, but their company has shut down...
+    closed: queue.closed,
+    // ...or "Who to email" leaves it out.
     wrongType: queue.wrongType,
     confirmedOnly,
     followupsDue: followups.length,

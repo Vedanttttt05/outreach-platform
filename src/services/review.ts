@@ -5,6 +5,7 @@ import { cleanText } from '../utils/normalize.js';
 import { composeEmail, EMAIL_COMPANY_SELECT, GREETING_FALLBACK, recipientName, resumeAttachment, sendingSetupIssues, templateFor } from './composer.js';
 import { isDepartmentMailbox, isFreeEmail } from './emailExtractor.js';
 import { inCity, type CityFilter } from './cities.js';
+import { NOT_SHUT_DOWN } from './closedCompany.js';
 import { productWhere } from './companyType.js';
 import { hiringWhere } from './openings.js';
 import { openEmails, takeBack } from './outbox.js';
@@ -125,6 +126,8 @@ export const LEAD_COMPANY_SELECT = {
   companyType: true,
   typeByYou: true,
   emailAnywayAt: true,
+  closedNotice: true,
+  openByYouAt: true,
   openings: true,
   productSignals: true,
   appliedAt: true,
@@ -231,14 +234,14 @@ export async function approveLeads(ids: readonly number[]): Promise<number> {
 /**
  * Approves every queued contact with an opening line at companies scoring at least `minScore`. Only a
  * company's best contact is emailed; the others wait, and are used only if that one bounces. With `sendableOnly`,
- * contacts who wouldn't get an email yet stay in Review. Shared inboxes, and companies that "Who to email"
- * leaves out, always stay: they're for you to look at one by one.
+ * contacts who wouldn't get an email yet stay in Review. Shared inboxes, and companies that have shut down or that
+ * "Who to email" leaves out, always stay: they're for you to look at one by one.
  */
 export async function approveAll(minScore: number, city?: CityFilter, sendableOnly = false): Promise<number> {
   const who = await whoToEmail();
   const sendable = sendableOnly ? [sendableWhere(await firstEmailsConfirmedOnly(), who)] : [];
   const where: Prisma.LeadWhereInput = {
-    AND: [leadWhere({ view: 'review', city, minScore }), HAS_LINE, directContact(), rightTypeLeadWhere(who), ...sendable],
+    AND: [leadWhere({ view: 'review', city, minScore }), HAS_LINE, directContact(), NOT_SHUT_DOWN, rightTypeLeadWhere(who), ...sendable],
   };
   const { count } = await prisma.lead.updateMany({ where, data: { status: 'READY', reviewedAt: new Date() } });
   return count;
@@ -269,8 +272,8 @@ export const inAutoApproveArea = (city: string | null, locality: string | null, 
  * AUTO_APPROVE_MIN_SCORE: queued leads with a HIGH-confidence contact and an opening line, at companies
  * scoring at least that, become READY without a review. Contacts that don't look like a person's own
  * mailbox (autoApproveProblem), or whose mail server didn't confirm the mailbox (unless SEND_UNCONFIRMED),
- * stay in Review, as do companies you added yourself (you'll want to read what they get) and those that "Who to
- * email" leaves out. Returns how many (0 when disabled).
+ * stay in Review, as do companies you added yourself (you'll want to read what they get) and those that have shut
+ * down or that "Who to email" leaves out. Returns how many (0 when disabled).
  */
 export async function autoApprove(): Promise<number> {
   if (env.AUTO_APPROVE_MIN_SCORE === undefined) return 0;
@@ -281,6 +284,7 @@ export async function autoApprove(): Promise<number> {
         { confidence: 'HIGH' },
         HAS_LINE,
         { company: { pickedAt: null } },
+        NOT_SHUT_DOWN,
         rightTypeLeadWhere(await whoToEmail()),
         // Unconfirmed mailboxes get no first email (SEND_UNCONFIRMED), so they wait in Review.
         env.SEND_UNCONFIRMED ? {} : { mailboxCheck: 'valid' },

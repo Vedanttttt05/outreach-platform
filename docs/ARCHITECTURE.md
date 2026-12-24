@@ -174,7 +174,16 @@ show it. What you say (`typeByYou`) beats both. The type comes before the score 
 **Who to email** (`src/services/whoToEmail.ts`, `whoToEmail` in `AppSetting`) is `everyone` or `product`. One function,
 `typeHold`, says why a company's type keeps a contact from a first email, and `rightTypeLeadWhere` is the same rule for
 the database. Auto-approve, "Approve all", the queue, the LinkedIn list and the Review page use them, and `sendStep` asks
-once more (`typeHoldNow`) right before an email goes out, so a changed setting counts even for one already queued.
+once more (`companyHoldNow`) right before an email goes out, so a changed setting counts even for one already queued.
+
+### Companies that have shut down
+
+`closedNotice` (`src/services/closedCompany.ts`, words in `src/config/closed.ts`) finds the sentence in which a company's
+homepage says that it has shut down. It looks for a verb that ends something ("shut down", "ceased trading"), and only
+counts it when the company itself is what ends: its name, "we", "our company" right before or after the verb, nothing else
+that closes, no "if", no question and nothing that says it's for a while. The sentence is stored as
+`Company.closedNotice`. In every field, such a company gets no first email and no follow-up, whoever added it, until you
+say that it's still open (`openByYouAt`). The same places as above ask for it, and the follow-up queue too.
 
 ### 5. Opening lines (AI lane)
 

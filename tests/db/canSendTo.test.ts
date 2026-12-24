@@ -23,6 +23,12 @@ const setStatus = (status: Lead['status']) => (leads: readonly Lead[]) => prisma
 const setTypes = (companyType: 'AGENCY' | 'UNCLEAR' | 'PRODUCT') => (leads: readonly Lead[]) => prisma.company.updateMany({ where: { id: { in: leads.map((lead) => lead.companyId!) } }, data: { companyType } });
 /** "Who to email" is "product", and then their type changes. */
 const turnsOut = (companyType: 'AGENCY' | 'UNCLEAR', because: string): Rule => ({ hold: async (leads) => (await setWhoToEmail('product'), setTypes(companyType)(leads)), because, lift: setTypes('PRODUCT') });
+/** Each company's website says that it has shut down, until you say that it's still open. */
+const SHUTS_DOWN: Rule = {
+  hold: (leads) => prisma.company.updateMany({ where: { id: { in: leads.map((lead) => lead.companyId!) } }, data: { closedNotice: 'We have shut down.' } }),
+  because: 'its website says it has shut down: “We have shut down.”',
+  lift: (leads) => prisma.company.updateMany({ where: { id: { in: leads.map((lead) => lead.companyId!) } }, data: { openByYouAt: new Date() } }),
+};
 /** Someone else at each company gets this status. */
 const colleagues = (status: Lead['status']) => async (leads: readonly Lead[]) => {
   for (const lead of leads) await contact({ id: lead.companyId!, domain: 'colleague.example' }, { status });
@@ -42,6 +48,8 @@ describe('an email doesn’t go out', async () => {
   }, 'is taken back');
   holds('to an agency, with “Who to email” on product companies', turnsOut('AGENCY', 'works for clients'), 'is taken back');
   holds('to an unclear company, with “Who to email” on product companies', turnsOut('UNCLEAR', 'clear yet'), 'is taken back');
+  holds('to a company that has shut down', SHUTS_DOWN, 'is taken back');
+  holds('to a company of yours that has shut down', { ...SHUTS_DOWN, contacts: atYourCompany }, 'is taken back');
   holds('to an unconfirmed mailbox while many emails bounce', {
     contacts: (name) => (change({ SEND_UNCONFIRMED: true }), approved(name, { mailboxCheck: 'catch_all' })),
     hold: async () => {
@@ -63,6 +71,7 @@ describe('an email doesn’t go out', async () => {
   describe('as a follow-up', () => {
     holds('to someone who answered', { type: 'FOLLOWUP_1', hold: setStatus('REPLIED'), because: 'answered', lift: setStatus('SENT') }, 'is taken back');
     holds('to a company where someone else answered', { type: 'FOLLOWUP_1', hold: colleagues('REPLIED'), because: 'already in touch', lift: noColleagues }, 'is taken back');
+    holds('to a company that has shut down', { ...SHUTS_DOWN, type: 'FOLLOWUP_1' }, 'is taken back');
     holds('while the inbox wasn’t checked for hours', {
       type: 'FOLLOWUP_1',
       hold: () => markInboxChecked(new Date(Date.now() - (INBOX_FRESH_HOURS + 1) * 3_600_000)),

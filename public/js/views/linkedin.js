@@ -1,7 +1,7 @@
 import { startJob } from '../actions.js';
 import { api } from '../api.js';
 import { confidencePill, emptyState, fmt, html, icon, loading, pagerBar, progressBar, scoreBadge, toast, withBusy } from '../ui.js';
-import { outsideOption, showCompany } from './companies.js';
+import { closedBadge, outsideOption, showCompany } from './companies.js';
 
 const DEFAULTS = { view: 'today', q: '', city: '', minFit: '3', email: 'any', found: '', showContacted: '', page: '1' };
 
@@ -118,7 +118,7 @@ function card(c, minScore) {
       <header>
         ${scoreBadge(c.score, minScore)}
         <div class="grow">
-          <a href="#" class="company-name" data-action="company" data-company="${c.id}">${c.name}</a>
+          <div class="name-line"><a href="#" class="company-name" data-action="company" data-company="${c.id}">${c.name}</a>${closedBadge(c)}</div>
           <div class="sub-line">${place || '—'}${c.website ? html` · <a href="${c.website}" target="_blank" rel="noopener">${c.domain ?? 'website'} ↗</a>` : ''} · fit ${c.fitScore}</div>
         </div>
         ${emailSummary(c.leads)}

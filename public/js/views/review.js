@@ -1,7 +1,7 @@
 import { findContacts, startedJob, writeLines } from '../actions.js';
 import { api } from '../api.js';
 import { closeDrawer, confidencePill, drawerClose, emptyState, fmt, html, icon, loading, openDrawer, pagerBar, scoreBadge, statusPill, toast, withBusy } from '../ui.js';
-import { appliedControl, companyBadges, outsideOption, sayType, showCompany, toggleApplied } from './companies.js';
+import { appliedControl, companyBadges, hasShutDown, outsideOption, sayStillOpen, sayType, showCompany, toggleApplied } from './companies.js';
 
 const DEFAULTS = { view: 'review', city: '', minScore: '', q: '', lineSource: '', kind: 'all', send: 'any', page: '1' };
 const TABS = [
@@ -56,13 +56,18 @@ const TYPE_ANSWERS = {
 const typeHoldNote = ([text, answers], c) =>
   html`<div class="hold">${icon('building')}<span>${text}</span>${answers.length ? html`<span class="actions">${answers.map((answer) => TYPE_ANSWERS[answer](c))}</span>` : ''}</div>`;
 
+/** Its own website says that it has shut down, in its words. */
+const closedNote = (c) => html`<div class="hold">${icon('alert')}<span>It gets no email, because its website says it has shut down: “${c.closedNotice}”</span>
+  <span class="actions"><button class="btn btn-sm" data-action="still-open" data-company="${c.id}" data-value="true" title="Its website is wrong, or the app misread it: it can be emailed again">It’s still open</button></span></div>`;
+
 /** What you said about the company, with the way back. */
 function yourAnswer(c) {
   const undo = (action, title) => html`<button class="btn btn-sm btn-ghost" data-action="${action}" data-company="${c.id}" data-type="" data-value="false" title="${title}">Undo</button>`;
-  return html`${c.typeByYou && c.type !== 'LARGE' ? html`<span class="fact">${icon('check')}You said it’s ${c.typeByYou === 'PRODUCT' ? 'a product company' : 'an agency'}${undo('type', 'Its site decides again')}</span>` : ''}${c.emailAnyway ? html`<span class="fact">${icon('mail')}You chose to email it anyway${undo('email-anyway', 'It waits like the others of its kind')}</span>` : ''}`;
+  return html`${c.typeByYou && c.type !== 'LARGE' ? html`<span class="fact">${icon('check')}You said it’s ${c.typeByYou === 'PRODUCT' ? 'a product company' : 'an agency'}${undo('type', 'Its site decides again')}</span>` : ''}${c.emailAnyway ? html`<span class="fact">${icon('mail')}You chose to email it anyway${undo('email-anyway', 'It waits like the others of its kind')}</span>` : ''}${c.closedNotice && !hasShutDown(c) ? html`<span class="fact" title="Its website says: “${c.closedNotice}”">${icon('check')}You said it’s still open${undo('still-open', 'Nobody there is emailed again')}</span>` : ''}`;
 }
 
 const holdNote = (lead, c) => {
+  if (lead.hold === 'closed' && c.id) return closedNote(c);
   if (TYPE_HOLDS[lead.hold] && c.id) return typeHoldNote(TYPE_HOLDS[lead.hold](c), c);
   const hold = HOLDS[lead.hold];
   if (!hold || !c.id) return '';
@@ -624,9 +629,10 @@ export async function render(root, params) {
     }
     withBusy(target, async () => {
       if (action === 'applied') await toggleApplied(target);
-      if (action === 'type' || action === 'email-anyway') {
+      if (action === 'type' || action === 'email-anyway' || action === 'still-open') {
         await saveEdits(card);
         if (action === 'type') await sayType(target.dataset.company, target.dataset.type || null);
+        else if (action === 'still-open') await sayStillOpen(target.dataset.company, target.dataset.value === 'true');
         else {
           const anyway = target.dataset.value === 'true';
           await api.setEmailAnyway(target.dataset.company, anyway);

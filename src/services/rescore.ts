@@ -1,6 +1,7 @@
 import { env } from '../config/env.js';
 import { prisma, type Confidence, type EmailSource, type Prisma } from '../db/client.js';
 import type { CompanyType } from '../generated/prisma/enums.js';
+import { recheckClosed } from './closedCompany.js';
 import { companyTypeOf, withTypeItems } from './companyType.js';
 import { classifyEmail } from './emailExtractor.js';
 import { ownProduct, parseStoredVerdict, withFitVerdict } from './fitCheck.js';
@@ -81,6 +82,8 @@ export interface RecalculateSummary {
   leadsRejected: number;
   /** Contacts whose confidence (or name read off a mailbox) changed with today's rules. */
   contactsRegraded: number;
+  /** Companies whose website says that they have shut down: nobody there is emailed. */
+  closed: number;
 }
 
 /** The stored facts a company's score comes from. */
@@ -142,9 +145,9 @@ const sameItems = (a: readonly ScoreItem[], b: readonly ScoreItem[]) =>
 
 /**
  * Applies the current SCORE_POINTS and MIN_SCORE to every scored company from its stored breakdown,
- * the current fit-check rules to its stored AI verdict, and the current email rules to its stored
- * contacts, without reading any site or asking the model again: seconds instead of hours after a
- * change of rules.
+ * the current fit-check rules to its stored AI verdict, the current email rules to its stored
+ * contacts, and the rules for "it has shut down" to its stored homepage, without reading any site or asking
+ * the model again: seconds instead of hours after a change of rules.
  */
 export async function recalculateScores(cityId?: number): Promise<RecalculateSummary> {
   const scope: Prisma.CompanyWhereInput = { enrichedAt: { not: null }, ...(cityId ? { cityId } : {}) };
@@ -156,6 +159,7 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
     leadsQueued: 0,
     leadsRejected: 0,
     contactsRegraded: 0,
+    closed: await recheckClosed(cityId),
   };
   const updates: Array<ScoreTotals & { id: number; breakdown: ScoreItem[]; productName: string | null; companyType: CompanyType | null }> = [];
   const contactUpdates: Array<{ id: number; confidence: Confidence; name: string | null }> = [];

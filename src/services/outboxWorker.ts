@@ -15,7 +15,7 @@ import {
   ANSWERED, bounceState, chosenByYou, confirmedOnlyNow, IN_TOUCH, laneOf, mayGetFirstEmail, NO_BOUNCE_PROBLEM, outsideSendWindow, sendWindow, sentToday,
   todaysLimit, WITH_OPEN_EMAIL, type Lane,
 } from './sendRules.js';
-import { TYPE_HOLD_REASONS, typeHoldNow } from './whoToEmail.js';
+import { companyHoldNow } from './whoToEmail.js';
 
 // When an email may go out, asked by the outbox right before every try: a new email, a retry, a resend, or one a
 // crash left behind. Everything is read afresh, so a restart changes nothing. And when the outbox's worker runs:
@@ -77,9 +77,9 @@ export async function whyNot({ id, type, lead, email }: OpenEmail): Promise<stri
     if (talking + others > 0) return 'you are already in touch with their company';
   }
 
+  const hold = await companyHoldNow(lead.id, type);
+  if (hold) return hold;
   if (type === 'INITIAL') {
-    const hold = await typeHoldNow(lead.id);
-    if (hold) return TYPE_HOLD_REASONS[hold];
     if (!mayGetFirstEmail(lead.mailboxCheck, confirmedOnlyNow(await bouncesNow()), chosenByYou(lead))) return `the mail server didn't confirm ${lead.email}`;
   } else {
     const checked = await inboxCheckedAt();

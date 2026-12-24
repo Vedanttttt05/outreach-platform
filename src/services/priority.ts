@@ -21,6 +21,9 @@ export interface RankedLead {
     companyType?: CompanyType | null;
     openings?: unknown;
     emailAnywayAt?: Date | null;
+    // For who gets no email at all (closedCompany.ts).
+    closedNotice?: string | null;
+    openByYouAt?: Date | null;
   } | null;
 }
 
@@ -34,7 +37,7 @@ export const RANKED_LEAD_SELECT = {
   company: {
     select: {
       score: true, hiring: true, productCompany: true, productName: true, pickedAt: true,
-      domain: true, companyType: true, openings: true, emailAnywayAt: true,
+      domain: true, companyType: true, openings: true, emailAnywayAt: true, closedNotice: true, openByYouAt: true,
     },
   },
 } as const;

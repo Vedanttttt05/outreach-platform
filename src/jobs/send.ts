@@ -47,10 +47,11 @@ export function describeOutreachEvent(event: OutreachEvent): { message: string; 
 }
 
 /** " (5 more wait: 3 because ..., 2 until ...)". */
-function waitingNote({ waiting, unconfirmed, wrongType }: { waiting: number; unconfirmed: number; wrongType: number }): string {
+function waitingNote({ waiting, unconfirmed, closed, wrongType }: { waiting: number; unconfirmed: number; closed: number; wrongType: number }): string {
   if (!waiting) return '';
-  const busy = waiting - unconfirmed - wrongType;
+  const busy = waiting - unconfirmed - closed - wrongType;
   const reasons = [
+    ...(closed > 0 ? [`${closed} because their company’s website says it has shut down`] : []),
     ...(wrongType > 0 ? [`${wrongType} because “Who to email” leaves out their company`] : []),
     ...(busy > 0 ? [`${busy} because their company already has a conversation going`] : []),
     ...(unconfirmed > 0 ? [`${unconfirmed} until their mail server confirms the mailbox`] : []),

@@ -1,7 +1,8 @@
-import { Prisma, prisma, type EmailSource } from '../db/client.js';
+import { Prisma, prisma, type EmailSource, type EmailType } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
 import type { CompanyType } from '../generated/prisma/enums.js';
 import { activeField, isBigCompany } from './activeProfile.js';
+import { hasShutDown } from './closedCompany.js';
 import { isSharedInbox } from './emailExtractor.js';
 import { isHiringNow } from './openings.js';
 import { rescoreCompany } from './rescore.js';
@@ -36,7 +37,7 @@ export type TypeHold = 'large' | 'agency' | 'unclear' | 'not_fit';
 export const TYPE_HOLD_SELECT = {
   email: true,
   emailSource: true,
-  company: { select: { domain: true, companyType: true, hiring: true, openings: true, pickedAt: true, emailAnywayAt: true } },
+  company: { select: { domain: true, companyType: true, hiring: true, openings: true, pickedAt: true, emailAnywayAt: true, closedNotice: true, openByYouAt: true } },
 } satisfies Prisma.LeadSelect;
 
 export interface TypeHoldFacts {
@@ -49,6 +50,8 @@ export interface TypeHoldFacts {
     openings?: unknown;
     pickedAt?: Date | null;
     emailAnywayAt?: Date | null;
+    closedNotice?: string | null;
+    openByYouAt?: Date | null;
   } | null;
 }
 
@@ -101,10 +104,16 @@ export function rightTypeLeadWhere(who: WhoToEmail): Prisma.LeadWhereInput {
   return { OR: [{ company: rightTypeWhere(who) }, { AND: [large, { company: PRODUCT_OR_HIRING }] }] };
 }
 
-/** typeHold for a contact as it is now: you may have switched the setting, or said what its company is, since it was queued. */
-export async function typeHoldNow(leadId: number): Promise<TypeHold | null> {
+/**
+ * Why this contact's company gets no email as things are now, in words: you may have switched the setting, said what it is,
+ * or its website was read again since the email was queued. Follow-ups go on whatever its type is, until it has shut down.
+ */
+export async function companyHoldNow(leadId: number, type: EmailType): Promise<string | null> {
   const [lead, who] = await Promise.all([prisma.lead.findUnique({ where: { id: leadId }, select: TYPE_HOLD_SELECT }), whoToEmail()]);
-  return lead && typeHold(lead, who);
+  if (!lead) return null;
+  if (hasShutDown(lead.company)) return `its website says it has shut down: “${lead.company!.closedNotice}”`;
+  const hold = type === 'INITIAL' ? typeHold(lead, who) : null;
+  return hold && TYPE_HOLD_REASONS[hold];
 }
 
 /**
@@ -117,6 +126,7 @@ export async function approvedByType(): Promise<Record<TypeHold | 'emailed', num
   const leads = await prisma.lead.findMany({ where: { status: 'READY' }, select: { id: true, companyId: true, ...TYPE_HOLD_SELECT } });
   const holds = new Map<string, TypeHold | null>();
   for (const lead of leads) {
+    if (hasShutDown(lead.company)) continue; // gets none either way
     const company = lead.companyId === null ? `contact ${lead.id}` : `company ${lead.companyId}`;
     // One contact who can be written to is enough.
     if (holds.get(company) !== null) holds.set(company, typeHold(lead, 'product'));
