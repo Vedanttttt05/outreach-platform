@@ -71,4 +71,17 @@ describe('no email goes out', async () => {
     // Unless you made the pause shorter since.
     expect(await takeEmailTurn(1000, 1000)).toBe(true);
   });
+
+  it('to one who asked before another took the turn, but only got to it afterwards', async () => {
+    await takeEmailTurn(1, 1); // The last pause is over.
+    let late: Promise<boolean> | undefined;
+    await prisma.$transaction(async (other) => {
+      await other.$queryRaw`SELECT 1 FROM "AppSetting" WHERE "key" = 'nextEmailAt' FOR UPDATE`;
+      late = takeEmailTurn(60_000, 60_000);
+      await vi.waitFor(async () => expect(await prisma.$queryRaw`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).toHaveLength(1), 5000);
+      // The other one's turn begins after the late one asked, so it also ends later than the late one's longest pause.
+      await other.$executeRaw`UPDATE "AppSetting" SET "value" = to_jsonb(clock_timestamp() + interval '60 seconds') WHERE "key" = 'nextEmailAt'`;
+    });
+    expect(await late).toBe(false);
+  });
 });
