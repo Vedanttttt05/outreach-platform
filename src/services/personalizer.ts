@@ -14,6 +14,7 @@ import { errorMessage } from '../utils/errors.js';
 import { shortCompanyName } from '../utils/normalize.js';
 import { activeField } from './activeProfile.js';
 import { generate } from './ollama.js';
+import { sentenceCase } from './sentenceCase.js';
 
 /** What the model (and the fallback) may use about a company. */
 export type CompanyFacts = Pick<Company, 'name' | 'domain' | 'description' | 'matchedKeywords' | 'techStack' | 'homepageText'>;
@@ -150,6 +151,15 @@ export function openingLine(facts: Pick<CompanyFacts, 'name'>, work: string): st
   return OPENING_LINE.replace('{{company}}', () => shortCompanyName(facts.name)).replace('{{work}}', () => work);
 }
 
+/**
+ * A line written before, without the capitals it copied from the company's website. Only what follows the company's name is
+ * looked at: a line that starts in another way stays as it is.
+ */
+export function lineInSentenceCase(line: string, facts: Pick<CompanyFacts, 'name'>): string {
+  const start = openingLine(facts, '').replace(/\.$/, '');
+  return line.startsWith(start) ? start + sentenceCase(line.slice(start.length), shortCompanyName(facts.name)) : line;
+}
+
 /** What a company does, without a model: "works on Django and Flutter projects". */
 export const fallbackWork = (facts: CompanyFacts): string =>
   activeField().line.fallbackWork.replace('{{topServiceOrTech}}', () => topServiceOrTech(facts));
@@ -244,7 +254,8 @@ export async function writeOpeningLine(facts: CompanyFacts, useOllama: boolean):
       let check = validateWork(work);
       if (check.ok) check = checkNotCopied(work, facts);
       if (check.ok) check = validateLine(line, facts);
-      if (check.ok) return { line, source: 'OLLAMA', rejected };
+      // The capitals go last: until then, they tell which words have to be names from the site.
+      if (check.ok) return { line: lineInSentenceCase(line, facts), source: 'OLLAMA', rejected };
       rejected.push(`${check.reason}: ${work}`);
       prompt = `${basePrompt}\n\nYour previous answer was rejected (${check.reason}):\n${work}\nWrite a different phrase that follows every rule.`;
     }

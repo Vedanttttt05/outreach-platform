@@ -66,6 +66,25 @@ export const GENERIC_LINE_WORDS: readonly string[] = [
   'reliable', 'secure', 'end-to-end', 'world', 'global', 'support', 'supports', 'tools', 'tool', 'features',
 ];
 
+/** Names made of ordinary words, which keep their capitals (services/sentenceCase.ts). */
+export const NAMES_WITH_ORDINARY_WORDS: readonly RegExp[] = [
+  /\bReact Native\b/, /\bRuby on Rails\b/, /\bSpring Boot\b/, /\bSQL Server\b/, /\bActive Directory\b/, /\bVisual Studio\b/,
+  /\b(?:App|Play) Store\b/, /\b(?:Face|Touch) ID\b/, /\bUnreal Engine\b/, /\bAfter Effects\b/, /\bCreative Cloud\b/,
+  /\bIndustry \d/, /\bSign Language\b/, /\bSustainable Development Goals\b/, /\bMinistry of [A-Z]\w+/,
+  /\bGoogle (?:Ads|Analytics|Business Profiles?|Calendar|Chat|Classroom|Cloud Platform|Cloud|Docs|Drive|Forms|Maps|Meet|My Business|Pay|Photos|Play|Search Console|Sheets|Tag Manager|Workspace)\b/,
+  /\b(?:Microsoft|MS) (?:Access|Edge|Office|Project|Teams|Word)\b/, /\bWindows and Office\b/, /\bOffice \d+\b/, /\bAzure AI Search\b/,
+  /\bBusiness (?:Central|One)\b/, /\bPower (?:Apps?|Automate|BI|Pages|Platform)\b/,
+  /\bAmazon (?:Ads|Marketplace|Pay|Web Services)\b/, /\bApple (?:Maps|Music|Pay|Watch)\b/, /\bWhatsApp Business\b/,
+  /\b(?:Meta|Facebook|Instagram|LinkedIn) (?:Ads|Marketplace|Shops?)\b/,
+  /\bAdobe Commerce\b/, /\bOracle Cloud\b/, /\b(?:Commerce|Experience|Marketing|Sales|Service) Cloud\b/,
+  /\bZoho (?:Analytics|Books|Campaigns|Commerce|Creator|Desk|Forms|Inventory|Invoice|Mail|Payroll|People|Projects|Recruit|Sign|Social)\b/,
+];
+
+/** Ordinary words that belong to the name before them: "Axis Bank", "Anna University". */
+export const LAST_WORDS_OF_NAMES: ReadonlySet<string> = new Set([
+  'Academy', 'Airport', 'Bank', 'College', 'Foundation', 'Group', 'Hospital', 'Institute', 'School', 'University',
+]);
+
 /**
  * {{projectLine}}: one of your work samples (Setup page), picked per company.
  * {{tech}} is the tech you share with the company (or your project's tech when none is shared),

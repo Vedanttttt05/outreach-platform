@@ -7,6 +7,7 @@ import { writeOpeningLine, type OpeningLine } from '../services/personalizer.js'
 import { typesFirst } from '../services/priority.js';
 import { autoApprove } from '../services/review.js';
 import { loadProfile } from '../services/profile.js';
+import { fixSavedLines } from '../services/savedLines.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
@@ -85,6 +86,9 @@ export async function personalize(options: PersonalizeOptions = {}): Promise<Per
   const useOllama = status.problem === null;
   if (useOllama) log.info(`Writing opening lines with Ollama (${status.model})`);
   else log.warn(`${status.problem}. Using the rule-based opening line instead.`);
+
+  const fixed = await fixSavedLines(['NEW', 'READY']);
+  if (fixed.length > 0) log.info(`Took the websites' capital letters out of ${fixed.length} opening lines written before`);
 
   const companies = await companiesToPersonalize(options);
   const total = companies.length;
