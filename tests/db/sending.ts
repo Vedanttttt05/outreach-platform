@@ -27,9 +27,9 @@ export const LIVE = {
   SEND_HOURS: '0-24', SEND_WEEKENDS: 'true', SEND_WARMUP: 'false', MIN_DELAY_SEC: '0', MAX_DELAY_SEC: '0', MAILBOX_CHECKS: 'false',
 };
 
-/** Minutes become milliseconds. */
+/** Waits of minutes become milliseconds. Only the ones for a try that never ends stay long: see runIsOver. */
 export const FAST: Partial<typeof OUTBOX> = {
-  pollMs: 20, sendTimeoutMs: 1500, leaseMs: 2000, sentChecks: [50, 150, 400], retry: { baseDelayMs: 100 }, patienceMs: 300, tendMs: 30, lookMs: 300, resendAgainMs: 100,
+  pollMs: 20, sendTimeoutMs: 10_000, leaseMs: 60_000, sentChecks: [50, 150, 400], retry: { baseDelayMs: 100 }, patienceMs: 300, tendMs: 30, lookMs: 300, resendAgainMs: 100,
 };
 Object.assign(OUTBOX, FAST);
 
@@ -40,6 +40,15 @@ export async function goLive(changes: Partial<typeof env> = {}): Promise<void> {
     DAILY_LIMIT: 25, PICKS_DAILY_LIMIT: 10, ...changes,
   });
   await saveProfile(profileSchema.parse({ ...STUDENT, links: { github: 'https://github.com/asha-rao' } }));
+}
+
+/** A contact who got their first email six days ago, at a company of their own: a follow-up is due. */
+export async function emailedBefore(name: string, lead: Partial<Prisma.LeadUncheckedCreateInput> = {}, at: Partial<Prisma.CompanyUncheckedCreateInput> = {}) {
+  const sentAt = new Date(Date.now() - 6 * 86_400_000);
+  const messageId = `<first-${name.toLowerCase().replace(/\W+/g, '-')}@mail.example>`;
+  const it = await contact(await company(name, at), { status: 'SENT', lastContactedAt: sentAt, messageId, lastMessageId: messageId, subject: 'Backend internship', ...lead });
+  await prisma.emailLog.create({ data: { leadId: it.id, type: 'INITIAL', subject: 'Backend internship', body: 'Hi', messageId, sentAt } });
+  return it;
 }
 
 /** An approved contact at a company of their own. */
@@ -69,9 +78,21 @@ export async function tendUntil(isSo: () => unknown): Promise<void> {
 }
 
 const children = new Set<ChildProcess>();
+const loaded: ChildProcess[] = [];
 
 /** The same run in a process of its own, with real settings from its environment. */
-export function runElsewhere(server: MailServerForTests, settings: Record<string, string> = {}): ChildProcess {
+export function runElsewhere(server: MailServerForTests, settings?: Record<string, string>): ChildProcess {
+  const child = (settings ? undefined : loaded.shift()) ?? startProcess(server, settings);
+  child.send('go');
+  return child;
+}
+
+/** Loading takes seconds. This many of the next runs elsewhere do it now, side by side. */
+export function loadRuns(count: number, server: MailServerForTests): void {
+  for (let i = 0; i < count; i++) loaded.push(startProcess(server));
+}
+
+function startProcess(server: MailServerForTests, settings: Record<string, string> = {}): ChildProcess {
   const child = fork('tests/db/outreachProcess.ts', {
     execArgv: ['--import', 'tsx'],
     env: { ...process.env, ...LIVE, ...settings, MAIL_PORTS: JSON.stringify(server.ports), OUTBOX: JSON.stringify(FAST) },
@@ -94,7 +115,13 @@ export async function runAndKillAt(step: Step, server: MailServerForTests, setti
   if (signal !== 'SIGKILL') throw new Error(`The run ended by itself (code ${code}) before it got to "${step}"`);
 }
 
+/** As if the minutes had passed (OUTBOX.leaseMs) after which a run that died won't be heard of any more. */
+export async function runIsOver(): Promise<void> {
+  await prisma.$executeRaw`UPDATE nodemailer_outbox.emails SET lease_until = now() - interval '1 hour' WHERE state = 'sending'`;
+}
+
 /** Ends what a failed test left running. */
 export function killRuns(): void {
+  loaded.length = 0;
   for (const child of children) child.kill('SIGKILL');
 }

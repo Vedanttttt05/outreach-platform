@@ -3,7 +3,7 @@ import { prisma } from '../../src/db/client.js';
 import { dueFollowups } from '../../src/services/outreach.js';
 import { emptyDatabase } from './factories.js';
 import { startMailServer, useMailServer } from './mailServer.js';
-import { approved, goLive, killRuns, load, run, runAndKillAt, tendUntil } from './sending.js';
+import { approved, goLive, killRuns, load, run, runAndKillAt, runIsOver, tendUntil } from './sending.js';
 
 // Emails whose result never came back: the connection dropped, or the app died, after the mail server got it or
 // before. It counts what the server accepted, not what the app believes.
@@ -37,6 +37,7 @@ describe('a first email', () => {
     await runAndKillAt('accepted', server);
     await run();
     expect(server.accepted).toHaveLength(1);
+    await runIsOver();
     // The Sent folder tells.
     await tendUntil(async () => expect((await load(lead.id)).status).toBe('SENT'));
     expect(server.accepted).toHaveLength(1);
