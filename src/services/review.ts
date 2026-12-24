@@ -316,7 +316,7 @@ export async function previewEmail(id: number): Promise<EmailPreview> {
   const email = await composeEmail('initial', { lead, company: lead.company });
   return {
     leadId: lead.id,
-    to: recipientName(lead) ? `${lead.name} <${lead.email}>` : lead.email,
+    to: recipientName(lead, lead.company) ? `${lead.name} <${lead.email}>` : lead.email,
     subject: email.subject ?? '',
     text: email.text,
     html: email.html,

@@ -312,6 +312,14 @@ export const LEADER_MAILBOXES: Readonly<Record<string, string>> = {
   president: 'President',
 };
 
+/** Places: a branch's mailbox, not a person ("mumbai@", "usa@"). */
+export const PLACE_MAILBOXES: readonly string[] = [
+  'mumbai', 'delhi', 'bangalore', 'banglore', 'bengaluru', 'kolkata', 'hyderabad', 'pune', 'chennai', 'noida',
+  'gurgaon', 'gurugram', 'mysuru', 'mysore', 'ranchi', 'ahmedabad', 'jaipur', 'indore', 'kochi', 'australia', 'canada',
+  'denmark', 'europe', 'finland', 'ireland', 'malaysia', 'mexico', 'singapore', 'dubai', 'uae', 'usa', 'uk', 'us',
+  'swiss', 'germany', 'london', 'redmond',
+];
+
 /** Generic mailboxes (LOW confidence). */
 export const GENERIC_MAILBOXES: readonly string[] = [
   'info', 'contact', 'contactus', 'hello', 'hi', 'hey', 'support', 'sales', 'admin', 'enquiry', 'enquiries',
@@ -350,11 +358,35 @@ export const GENERIC_MAILBOXES: readonly string[] = [
   'administrator', 'eval', 'future', 'again', 'alive', 'comms', 'gov', 'govt', 'government', 'odr', 'bewithus',
   'withus', 'workwithus', 'pr', 'ir', 'cs', 'cx', 'ombudsman', 'nodal', 'escalation', 'escalations', 'complaints',
   'complaint', 'disputes', 'dispute', 'whistleblower', 'secretarial', 'cscare',
-  // Places: a branch's mailbox, not a person ("mumbai@", "usa@")
-  'mumbai', 'delhi', 'bangalore', 'banglore', 'bengaluru', 'kolkata', 'hyderabad', 'pune', 'chennai', 'noida',
-  'gurgaon', 'gurugram', 'mysuru', 'mysore', 'ranchi', 'ahmedabad', 'jaipur', 'indore', 'kochi', 'australia', 'canada',
-  'denmark', 'europe', 'finland', 'ireland', 'malaysia', 'mexico', 'singapore', 'dubai', 'uae', 'usa', 'uk', 'us',
-  'swiss', 'germany', 'london', 'redmond',
+  ...PLACE_MAILBOXES,
+];
+
+/**
+ * Words on pages that end up as somebody's name: "Our Story", "Follow Us", "LinkedIn Profile". Nobody has one in their
+ * name, and neither the mailbox words above ("Acme Team", "Customer Support"), so one is enough to greet with "Hi there,".
+ */
+export const PAGE_WORDS: readonly string[] = [
+  'our', 'we', 'us', 'your', 'who', 'what', 'whats', 'why', 'where', 'when', 'which', 'about',
+  'follow', 'view', 'visit', 'explore', 'discover', 'download', 'click', 'subscribe', 'submit', 'select', 'choose', 'find', 'check', 'get', 'know',
+  'load', 'show', 'stay', 'keep', 'search', 'browse', 'compare', 'continue', 'register', 'login', 'logout', 'signin', 'signup', 'touch', 'open',
+  'useful', 'popular', 'latest', 'recent', 'featured', 'related', 'upcoming', 'current', 'additional', 'available', 'connected', 'updated', 'trusted', 'certified',
+  'links', 'linked', 'linkedin', 'facebook', 'instagram', 'twitter', 'youtube', 'whatsapp', 'google', 'profile', 'homepage', 'menu', 'sitemap',
+  'stories', 'vision', 'mission', 'values', 'history', 'journey', 'culture', 'approach', 'process', 'overview', 'introduction', 'expertise', 'experience',
+  'excellence', 'innovation', 'recognition', 'award', 'achievement', 'testimonial', 'review', 'portfolio', 'gallery', 'study', 'studies', 'guide', 'article', 'posts',
+  'update', 'result', 'statement', 'feature', 'benefit', 'pricing', 'prices', 'category', 'categories', 'industries', 'marketplace', 'label', 'estate', 'network',
+  'details', 'faq', 'policy', 'policies', 'terms', 'conditions', 'cookie', 'brochure', 'document', 'message', 'comment', 'number', 'address', 'location', 'map',
+  'hours', 'years', 'working', 'openings', 'positions', 'vacancy', 'vacancies', 'employee', 'candidate', 'staff', 'staffing', 'workforce', 'leadership', 'management',
+  'committee', 'headquarters', 'chief', 'vice',
+];
+
+/**
+ * Page and mailbox words that are names as well: Rahul More, Asha Sale. They only count when every word of the name is one
+ * of these: "Read More", "Home Page".
+ */
+export const PAGE_WORDS_AND_NAMES: readonly string[] = [
+  'read', 'more', 'see', 'story', 'page', 'home', 'link', 'price', 'case', 'post', 'key', 'quick', 'best', 'top', 'back', 'next', 'new', 'you', 'the', 'all', 'here',
+  'now', 'to', 'of', 'in', 'on', 'and', 'for', 'day', 'phone', 'branch', 'promise', 'share',
+  'head', 'sale', 'care', 'press', 'cloud', 'buzz', 'call', 'work', 'trust', 'india',
 ];
 
 /**

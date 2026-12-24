@@ -154,6 +154,14 @@ describe('the greeting on the Review page', () => {
     for (const none of ['there', ' ']) expect(await edit(none)).toMatchObject({ name: null, greeting: 'there', nameByHand: true });
   });
 
+  it('says "there" for the company\'s own name, also after you edited the opening line', async () => {
+    const lead = await contact(await company('RideInStep'), { email: 'bikes@rideinstep.example', name: 'Rideinstep Bikes', emailSource: 'NAME_PATTERN' });
+    expect((await get('/api/leads?view=review')).items).toMatchObject([{ name: 'Rideinstep Bikes', greeting: 'there' }]);
+    const { body } = await ask('PATCH', `/api/leads/${lead.id}`, { personalizedLine: 'I saw that RideInStep rents out bikes.' });
+    expect(body).toMatchObject({ greeting: 'there', personalizedLine: 'I saw that RideInStep rents out bikes.' });
+    expect(body).not.toHaveProperty('company'); // the page keeps its own, with more in it
+  });
+
   it("isn't changed by the app looking for contacts, once you typed the name", async () => {
     const at = await company('Acme', { people: [{ name: 'Asha Kale', role: 'Founder', source: 'site', url: null }] });
     const [typed, found] = [await contact(at, { email: 'asha@acme.example', name: 'Asha ji', nameByHand: true }), await contact(at, { email: 'ashakale@acme.example', name: 'Ashakale' })];

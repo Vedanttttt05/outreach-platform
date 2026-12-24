@@ -3,7 +3,7 @@ import { basename, extname, resolve } from 'node:path';
 import { env } from '../config/env.js';
 import { notFirstName } from '../config/fields/shared.js';
 import { isFirstName } from '../config/firstNames.js';
-import { BUSINESS_WORDS_REGEX } from '../config/keywords.js';
+import { BUSINESS_WORDS_REGEX, GENERIC_MAILBOXES, HIRING_MAILBOXES, PAGE_WORDS, PAGE_WORDS_AND_NAMES, PLACE_MAILBOXES } from '../config/keywords.js';
 import type { Company, Lead, Prisma } from '../db/client.js';
 import { shortCompanyName, stripHonorifics } from '../utils/normalize.js';
 import { isMailboxWithSuffix, isRoleWord } from './emailExtractor.js';
@@ -52,23 +52,52 @@ function readOffAddress({ name, email, emailSource }: GreetedContact): boolean {
   return emailSource !== 'NAME_PATTERN' && !!name && !!email && words(name) === words(email.slice(0, email.indexOf('@')));
 }
 
+/** The words of a name, to compare them: "What’s Next" -> whats, next. "Zoë-Marie" -> zoe, marie. */
+const plainWords = (text: string) => text.normalize('NFKD').toLowerCase().replace(/['’\p{M}]/gu, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+const NAMES_TOO = new Set(PAGE_WORDS_AND_NAMES);
+const TEAM_OR_PAGE_WORDS = new Set([
+  ...PAGE_WORDS,
+  // Up to three letters can be somebody's initials ("Rohan CS"), and a place is where they work ("Asha Kale Pune").
+  ...[...GENERIC_MAILBOXES, ...HIRING_MAILBOXES].filter((word) => word.length > 3 && !PLACE_MAILBOXES.includes(word) && !NAMES_TOO.has(word)),
+]);
+const isTeamOrPageWord = (word: string) => TEAM_OR_PAGE_WORDS.has(word) || (word.endsWith('s') && TEAM_OR_PAGE_WORDS.has(word.slice(0, -1)));
+
+/** "Acme Team", "Our Story", "Read More". */
+const isTeamOrPage = (words: readonly string[]) => words.some(isTeamOrPageWord) || words.every((word) => NAMES_TOO.has(word));
+
+/** The name starts with the company's own, however the two are written: "Acme Bikes" at ACME Technologies. */
+function startsWithCompany(words: readonly string[], company: Pick<Company, 'name'>): boolean {
+  const full = plainWords(shortCompanyName(company.name));
+  // People leave out what every company calls itself. But "Asha Kale" at Asha Infotech is a person.
+  const trade = full.findIndex((word, i) => i > 0 && (isRoleWord(word) || BUSINESS_WORDS_REGEX.test(word)));
+  const short = trade > 1 || (trade === 1 && !isFirstName(full[0]!)) ? full.slice(0, trade) : full;
+  const starts = words.map((_, i) => words.slice(0, i + 1).join(''));
+  return starts.includes(full.join('')) || starts.includes(short.join(''));
+}
+
 /**
- * The first name this contact is greeted with, in every email, or null for "Hi there,". A wrong name is worse than none
- * ("Hi Enq," for enq@), so it has to be surely a person's:
- * - you typed it,
- * - it's a common first name (config/firstNames.ts), or
- * - it came with a surname from somewhere else than the address: "Tejomayee Rao" on the team page.
+ * The first name this contact at `company` is greeted with, in every email, or null for "Hi there,". A wrong name is worse
+ * than none ("Hi Enq," for enq@), so it has to be surely a person's:
+ * - you typed it, or
+ * - it isn't a team, a page or the company itself ("Acme Team", "Our Story"), and
+ *   - it's a common first name (config/firstNames.ts), or
+ *   - it came with a surname from somewhere else than the address: "Tejomayee Rao" on the team page.
  */
-export function greetedName(contact: GreetedContact): string | null {
+export function greetedName(contact: GreetedContact, company: Pick<Company, 'name'> | null): string | null {
   if (contact.nameByHand) return firstWord(contact.name);
   const first = firstNameFor(contact.name);
-  if (!first || isFirstName(first)) return first;
-  const hasSurname = stripHonorifics(contact.name!).split(/\s+/).length > 1;
+  if (!first) return null;
+  const name = stripHonorifics(contact.name!);
+  const words = plainWords(name);
+  if (isTeamOrPage(words) || (company && startsWithCompany(words, company))) return null;
+  if (isFirstName(first)) return first;
+  const hasSurname = name.split(/\s+/).slice(1).some((word) => !isRoleWord(word));
   return hasSurname && !readOffAddress(contact) ? first : null;
 }
 
 /** The name on the email's "To" line, left out under the same rule: "Enq <enq@acme.in>" looks just as odd. */
-export const recipientName = (contact: GreetedContact): string | null => (greetedName(contact) ? contact.name : null);
+export const recipientName = (contact: GreetedContact, company: Pick<Company, 'name'> | null): string | null => (greetedName(contact, company) ? contact.name : null);
 
 /** The company fields an email can use (select these when loading a lead to email). */
 export const EMAIL_COMPANY_SELECT = {
@@ -170,7 +199,7 @@ type Values = Record<string, string | null | typeof OMIT>;
 export function templateValues({ lead, company }: EmailParts, projects: readonly Project[] | null = null): Values {
   const match = projects ? projectFor(company, projects) : null;
   return {
-    firstName: greetedName(lead) ?? GREETING_FALLBACK,
+    firstName: greetedName(lead, company) ?? GREETING_FALLBACK,
     company: company ? shortCompanyName(company.name) : null,
     personalizedLine: lead.personalizedLine,
     projectLine: projects ? (match ? projectLine(match) : OMIT) : null,
@@ -249,7 +278,7 @@ export type LinkedinNoteCompany = Pick<Company, 'name' | 'domain' | 'description
  */
 export function linkedinNote(template: Template, company: LinkedinNoteCompany, personName: string | null = null): string {
   const values = {
-    firstName: greetedName({ name: personName }) ?? GREETING_FALLBACK,
+    firstName: greetedName({ name: personName }, company) ?? GREETING_FALLBACK,
     company: shortCompanyName(company.name),
     topic: topServiceOrTech(company),
     work: fallbackWork(company),

@@ -675,7 +675,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       const { homepageText: _text, fitCheck: _verdict, productSignals, ...companyFields } = company ?? { homepageText: null, fitCheck: null, productSignals: null };
       return {
         ...lead,
-        greeting: greetedName(lead) ?? GREETING_FALLBACK,
+        greeting: greetedName(lead, company) ?? GREETING_FALLBACK,
         company: company && { ...companyFields, pitch: company.pitch ?? profile().ask, city: company.city?.name ?? null, product: isProduct(company), ...typeView(company), signsRead: productSignals !== null },
         project: match && { name: match.project.name, because: match.sharedTech.length ? match.sharedTech : match.topics },
         // The email around the opening line, so the card reads like the email it edits.
@@ -712,8 +712,9 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
     if (patch.personalizedLine !== undefined || patch.name !== undefined) {
       await editLead(id, { personalizedLine: patch.personalizedLine, name: patch.name });
     }
-    const lead = patch.status ? await setLeadStatus(id, patch.status) : await prisma.lead.findUniqueOrThrow({ where: { id } });
-    return { ...lead, greeting: greetedName(lead) ?? GREETING_FALLBACK };
+    if (patch.status) await setLeadStatus(id, patch.status);
+    const { company, ...lead } = await prisma.lead.findUniqueOrThrow({ where: { id }, include: { company: { select: { name: true } } } });
+    return { ...lead, greeting: greetedName(lead, company) ?? GREETING_FALLBACK };
   });
 
   app.post('/api/leads/approve-all', async (request) => {

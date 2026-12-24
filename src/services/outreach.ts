@@ -198,7 +198,7 @@ export function buildEmail(lead: OutreachLead, type: EmailType, rendered: { subj
   const initial = lead.emailLogs.find((l) => l.type === 'INITIAL');
   const subject = type === 'INITIAL' ? (rendered.subject ?? '') : `Re: ${initial?.subject ?? lead.subject ?? ''}`.trim();
   return {
-    to: { email: lead.email, name: recipientName(lead) },
+    to: { email: lead.email, name: recipientName(lead, lead.company) },
     subject,
     text: rendered.text,
     html: rendered.html,

@@ -48,7 +48,7 @@ type QueuedLead = Awaited<ReturnType<typeof loadQueue>>[number];
 function card(lead: QueuedLead, position: number, total: number): string {
   const c = lead.company;
   const place = [c?.city?.name, c?.locality && c.locality !== c.city?.name ? `(${c.locality})` : null].filter(Boolean).join(' ');
-  const greeting = `"Hi ${greetedName(lead) ?? GREETING_FALLBACK},"`;
+  const greeting = `"Hi ${greetedName(lead, c) ?? GREETING_FALLBACK},"`;
   const line = lead.personalizedLine
     ? `${lead.personalizedLine}  [${lead.lineSource ? LINE_SOURCE[lead.lineSource] : 'unknown'}]`
     : '(none yet: choose "Edit opening line", or run npm run personalize)';
