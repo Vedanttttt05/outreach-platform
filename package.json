@@ -32,6 +32,7 @@
     "send": "tsx src/jobs/send.ts",
     "followup": "tsx src/jobs/send.ts --followups-only",
     "inbox": "tsx src/jobs/inbox.ts",
+    "stuck": "tsx src/cli/stuck.ts",
     "ui": "tsx src/server/index.ts",
     "open": "tsx src/cli/desktop.ts open",
     "autostart": "tsx src/cli/desktop.ts autostart"
