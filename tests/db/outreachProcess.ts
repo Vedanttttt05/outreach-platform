@@ -20,5 +20,4 @@ const { runOutreach } = await import('../../src/services/outreach.js');
 await once(process, 'message');
 await loadProfile();
 const summary = await runOutreach();
-process.send?.(summary);
-process.exit(0);
+process.send!(summary, () => process.exit(0));

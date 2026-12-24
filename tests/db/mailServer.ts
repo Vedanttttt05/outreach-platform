@@ -179,6 +179,7 @@ async function speakImap(socket: Socket, { accepted, received }: Mailboxes): Pro
     const say = (...lines: string[]) => socket.write(lines.map((text) => `* ${text}\r\n`).join(''), 'latin1');
     let done = 'OK done';
     if (command.startsWith('CAPABILITY')) say('CAPABILITY IMAP4rev1 SPECIAL-USE');
+    else if (command.endsWith('"" ""')) say('LIST (\\Noselect) "/" ""'); // only asks for the separator
     else if (command.startsWith('LIST')) say('LIST (\\HasNoChildren) "/" "INBOX"', 'LIST (\\All \\HasNoChildren) "/" "[Gmail]/All Mail"', 'LIST (\\HasNoChildren \\Sent) "/" "[Gmail]/Sent Mail"');
     else if (/^(SELECT|EXAMINE)/.test(command)) {
       open = command.includes('SENT') ? [...accepted] : all();

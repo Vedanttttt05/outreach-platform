@@ -20,6 +20,14 @@ export const COMPANY_IN_TOUCH = {
   OR: [{ leads: { some: { OR: [{ status: { in: [...IN_TOUCH] } }, WITH_OPEN_EMAIL] } } }, { conversation: { isNot: null } }],
 } satisfies Prisma.CompanyWhereInput;
 
+/** Someone there answered or asked to stop. */
+export const ANSWERED: readonly LeadStatus[] = ['REPLIED', 'UNSUBSCRIBED'];
+
+/** Companies where nobody gets a follow-up: someone answered, you're in a conversation, or an email isn't settled. */
+export const NO_FOLLOWUPS_THERE = {
+  OR: [{ leads: { some: { OR: [{ status: { in: [...ANSWERED] } }, WITH_OPEN_EMAIL] } } }, { conversation: { isNot: null } }],
+} satisfies Prisma.CompanyWhereInput;
+
 /** Which of these companies we're already talking to. */
 export async function companiesInTouch(ids: ReadonlyArray<number | null>): Promise<Set<number>> {
   const companyIds = [...new Set(ids.filter((id): id is number => id !== null))];

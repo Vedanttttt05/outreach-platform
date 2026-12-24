@@ -86,6 +86,19 @@ export async function tendUntil(isSo: () => unknown): Promise<void> {
   }
 }
 
+/** Looks after them for a moment: long enough for all it would do now (it looks every 30 ms). */
+export async function tendAWhile(): Promise<void> {
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 700);
+  await tendOutbox(stop.signal);
+}
+
+/** What a run elsewhere did, once it ended. */
+export async function resultOf(child: ChildProcess): Promise<OutreachSummary> {
+  const [summary] = (await Promise.race([once(child, 'message'), once(child, 'exit').then(([code]) => Promise.reject(new Error(`The run elsewhere ended with code ${code}`)))])) as [OutreachSummary];
+  return summary;
+}
+
 const children = new Set<ChildProcess>();
 const loaded: ChildProcess[] = [];
 

@@ -29,9 +29,13 @@ export interface UnsettledEmail {
 const ORDER = ['stuck', 'unknown', 'failed', 'waiting'];
 const at = (time: Date | number) => formatLocal(new Date(time), env.TIMEZONE);
 
-/** Every email that isn't settled, the ones that need you first. Without contacts who answered or bounced since. */
+/** Nothing to say or to ask: it went out, is about to be settled, or doesn't matter since they answered or bounced. */
+const isDone = ({ email, lead }: OpenEmail): boolean =>
+  email.state === 'sent' || (email.state === 'failed' && !email.retryAt && settledByItself(email) !== null) || (email.state === 'unknown' && OVER.includes(lead.status));
+
+/** Every email that isn't settled, the ones that need you first. */
 export async function unsettledEmails(): Promise<UnsettledEmail[]> {
-  const open = (await openEmails({ status: { notIn: OVER } })).filter(({ email }) => email.state !== 'sent' && !(email.state === 'failed' && !email.retryAt && settledByItself(email)));
+  const open = (await openEmails()).filter((one) => !isDone(one));
   const nobody = open.length > 0 ? ((await whyNobody())?.reason ?? null) : null;
   const emails = await Promise.all(
     open.map(async (one) => ({

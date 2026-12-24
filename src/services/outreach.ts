@@ -18,7 +18,7 @@ import { rankByCompany, RANKED_LEAD_SELECT } from './priority.js';
 import { MAILBOX_NOT_GONE } from './rescore.js';
 import {
   addedByYou, AT_YOUR_COMPANIES, bounceState, chosenByYou, companiesInTouch, COMPANY_IN_TOUCH, confirmedOnlyNow, GUESSED_SOURCES, laneOf, mayGetFirstEmail,
-  NO_BOUNCE_PROBLEM, outsideSendWindow, sendWindow, sentToday, todaysLimit, WITH_OPEN_EMAIL, type Lane, type WithCompany,
+  NO_BOUNCE_PROBLEM, NO_FOLLOWUPS_THERE, outsideSendWindow, sendWindow, sentToday, todaysLimit, WITH_OPEN_EMAIL, type Lane, type WithCompany,
 } from './sendRules.js';
 import type { TemplateName } from './template.js';
 import { unsettledEmails } from './unsettled.js';
@@ -58,10 +58,7 @@ export function followupDue(lead: Pick<Lead, 'status' | 'lastContactedAt'>, now 
 
 // ─── Queues ─────────────────────────────────────────────────────────────────
 
-/** Nobody at the contact's company has an email that isn't settled: until then, nobody there gets another one. */
-const NOTHING_OPEN = { NOT: WITH_OPEN_EMAIL, OR: [{ companyId: null }, { company: { leads: { none: WITH_OPEN_EMAIL } } }] } satisfies Prisma.LeadWhereInput;
-
-/** Leads whose next follow-up is due, the longest-waiting first. */
+/** Leads whose next follow-up is due, the longest-waiting first. Nobody at a company where someone answered. */
 export async function dueFollowups(now = new Date()): Promise<OutreachLead[]> {
   return prisma.lead.findMany({
     where: {
@@ -69,7 +66,7 @@ export async function dueFollowups(now = new Date()): Promise<OutreachLead[]> {
         { status: 'SENT', lastContactedAt: { lte: addDays(now, -env.FOLLOWUP_1_DAYS) } },
         { status: 'FOLLOWUP_1', lastContactedAt: { lte: addDays(now, -env.FOLLOWUP_2_DAYS) } },
       ],
-      AND: [NOTHING_OPEN],
+      AND: [{ NOT: WITH_OPEN_EMAIL }, { OR: [{ companyId: null }, { company: { NOT: NO_FOLLOWUPS_THERE } }] }],
     },
     orderBy: { lastContactedAt: 'asc' },
     include: OUTREACH_LEAD_INCLUDE,

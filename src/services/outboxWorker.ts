@@ -8,11 +8,11 @@ import { createLogger } from '../utils/logger.js';
 import { inSendWindow, nextSendWindow, startOfDay } from '../utils/time.js';
 import { inboxCheckedAt, nextEmailAt, sendingPaused, takeEmailTurn } from './appSettings.js';
 import {
-  describePause, gate, gmailLogin, openEmails, openOutbox, outboxPause, settledByItself, takeBack, takenBack, untilWoken, whyFailed,
+  describePause, gate, gmailLogin, openEmails, openOutbox, outboxPause, OVER, settledByItself, takeBack, takenBack, untilWoken, whyFailed,
   type OpenEmail, type SavedEmail,
 } from './outbox.js';
 import {
-  bounceState, chosenByYou, confirmedOnlyNow, IN_TOUCH, laneOf, mayGetFirstEmail, NO_BOUNCE_PROBLEM, outsideSendWindow, sendWindow, sentToday,
+  ANSWERED, bounceState, chosenByYou, confirmedOnlyNow, IN_TOUCH, laneOf, mayGetFirstEmail, NO_BOUNCE_PROBLEM, outsideSendWindow, sendWindow, sentToday,
   todaysLimit, WITH_OPEN_EMAIL, type Lane,
 } from './sendRules.js';
 import { TYPE_HOLD_REASONS, typeHoldNow } from './whoToEmail.js';
@@ -61,18 +61,17 @@ export async function whyNobody(): Promise<{ reason: string; until: Date | null 
 }
 
 const STATUS_BEFORE: Record<EmailType, LeadStatus> = { INITIAL: 'READY', FOLLOWUP_1: 'SENT', FOLLOWUP_2: 'FOLLOWUP_1' };
-const ANSWERED: LeadStatus[] = ['REPLIED', 'UNSUBSCRIBED'];
 
 /** Why this email mustn't go out (any more, or not today), or null. */
 export async function whyNot({ id, type, lead, email }: OpenEmail): Promise<string | null> {
   const { companyId } = lead;
   if (email.from !== env.GMAIL_USER && !email.from.endsWith(`<${env.GMAIL_USER}>`)) return 'it was written for another Gmail account';
-  if (lead.status !== STATUS_BEFORE[type]) return type === 'INITIAL' ? `${lead.email} isn't approved any more` : `${lead.email} answered or can't be reached`;
+  if (lead.status !== STATUS_BEFORE[type]) return `${lead.email} ${OVER.includes(lead.status) ? "answered or can't be reached" : "isn't approved any more"}`;
 
   if (companyId !== null) {
     const [talking, others] = await Promise.all([
       prisma.conversation.count({ where: { companyId } }),
-      prisma.lead.count({ where: { companyId, id: { not: lead.id }, OR: [{ status: { in: type === 'INITIAL' ? [...IN_TOUCH] : ANSWERED } }, WITH_OPEN_EMAIL] } }),
+      prisma.lead.count({ where: { companyId, id: { not: lead.id }, OR: [{ status: { in: [...(type === 'INITIAL' ? IN_TOUCH : ANSWERED)] } }, WITH_OPEN_EMAIL] } }),
     ]);
     if (talking + others > 0) return 'you are already in touch with their company';
   }
