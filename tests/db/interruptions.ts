@@ -52,7 +52,7 @@ export async function interruptions(type: EmailType, before: LeadStatus, after: 
     }
     await runIsOver();
     // The Sent folder tells about the ones that arrived.
-    const notThere = STEPS.filter((step) => !ARRIVED.includes(step)).map(() => "It isn't in your Sent folder.");
+    const notThere = STEPS.filter((step) => !ARRIVED.includes(step)).map(() => "It isn't in your Sent folder, so it probably didn't go out.");
     await tendUntil(async () => expect((await unsettledEmails()).map((email) => email.detail.split('. ')[1])).toEqual(notThere));
     expect(received(leads)).toEqual(forEach(STEPS, 1, 0));
     expect(await statuses(leads)).toEqual(forEach(STEPS, after, before));
@@ -79,7 +79,7 @@ export async function interruptions(type: EmailType, before: LeadStatus, after: 
       // One that certainly didn't arrive goes out again by itself.
       if (outcome === 'failed') await tendUntil(async () => expect((await load(leads.get(step)!.id)).status).toBe(after));
     }
-    await tendUntil(async () => expect(await unsettledEmails()).toMatchObject([{ state: 'unknown', to: leads.get('body')!.email, detail: expect.stringContaining("It isn't in your Sent folder.") }]));
+    await tendUntil(async () => expect(await unsettledEmails()).toMatchObject([{ state: 'unknown', to: leads.get('body')!.email, detail: expect.stringContaining("It isn't in your Sent folder, so it probably didn't go out.") }]));
     expect(received(leads)).toEqual({ ...forEach(STEPS, 1, 1), body: 0 });
     await resendTheRest(leads);
   });

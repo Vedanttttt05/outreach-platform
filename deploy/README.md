@@ -11,7 +11,9 @@ the work that needs its GPU (AI checks, opening lines, contacts, discovery). Bot
 | Laptop | `upkeep,discovery` | AI checks, opening lines, contacts daily; new companies weekly |
 
 "Pause sending" and "They replied" on the laptop's Outreach page are stored in the database, so they apply
-to the server too. A run already under way on the server stops before its next email.
+to the server too. A run already under way on the server stops before its next email. Only the server sends real
+emails then, so **Send** is switched off on the laptop. The buttons for emails that need you ("It was sent",
+"Resend", "Resume sending") work on both.
 
 ## Set up or update
 

@@ -31,7 +31,7 @@ flowchart LR
 | Website reading | `fetch` + Cheerio, with robots.txt and per-site rate limits |
 | Open map data | DuckDB reading Overture Maps GeoParquet straight from its public bucket |
 | AI | Ollama with `llama3.1:8b` on your own GPU, JSON-schema answers |
-| Email | Nodemailer over Gmail SMTP; ImapFlow and mailparser for the inbox |
+| Email | nodemailer-outbox over Gmail SMTP, with its emails in the same database; ImapFlow and mailparser for the inbox |
 | Config, logs, tests | Zod-validated `.env`, Pino, Vitest |
 
 ## Fields and the profile
@@ -205,7 +205,11 @@ Safeguards:
 - 2 to 5 minutes between emails, and at most `DAILY_LIMIT` (25) a day, follow-ups included.
 - A warm-up of 10 emails a day in the first week of real sending, then 18 in the second.
 - Real emails go out only Monday to Friday, 10:00 to 17:00 in your time zone.
-- Each email is logged before it goes out, so a crash can't send it twice.
+- An email is saved with its `EmailLog` row in one transaction and then goes out through an outbox
+  ([OUTBOX_PLAN.md](OUTBOX_PLAN.md)), so a crash or a lost connection neither sends it twice nor loses it. If nobody
+  can tell whether Gmail took it, the Outreach page asks you.
+- All of these rules are checked again right before each attempt, also after a restart and for retries
+  (`src/services/outboxWorker.ts`).
 - Sending pauses if more than 8% of the last 14 days' first emails bounced.
 - Dry run (the default) writes every email to `logs/dry-run.log` instead of sending.
 
@@ -213,7 +217,7 @@ Safeguards:
 
 Reads Gmail's All Mail over IMAP and matches messages to sent emails by thread headers, then by
 sender or company domain. Each match is a reply, an automatic answer, a bounce or an opt-out; replies,
-opt-outs and bounces end that contact's follow-ups. A reply starts a conversation with the company
+opt-outs and bounces end that contact's follow-ups, and an email that still waits is taken back. A reply starts a conversation with the company
 (`src/services/conversations.ts`): whose turn it is follows from the last message, theirs or yours, and you
 add the stage, a date and notes. The Outreach page shows reply rates by score,
 kind of contact, product versus client work and opening line.
@@ -270,14 +274,16 @@ erDiagram
 - **Company**: listing data, website text, tech, score and its rules, AI verdict, product signs and the
   confirmed product name, its type and your word on it, openings for you, jobs page, LinkedIn links, and when you applied.
 - **Lead**: one contact at a company: email, name, confidence, opening line, status, review state.
+- **EmailLog**: one row per email. `sentAt` stays empty until the mail server took it; until then its state is in the
+  outbox's own tables (schema `nodemailer_outbox`, which the package creates itself).
 - **Lead status**: `NEW` → `READY` → `SENT` → `FOLLOWUP_1` → `FOLLOWUP_2`. It ends as `REPLIED`,
   `BOUNCED` or `UNSUBSCRIBED`, or `REJECTED` (by you or by score).
 - **Conversation**: a company that answered: stage, notes, the next date, and when each side last wrote.
 - **ApiUsage**: monthly counts for keyed APIs, taken atomically so parallel work can't overspend a
   free tier.
 - **Watch** and **Opening**: a company whose job board is read daily, and the jobs for you on it.
-- **AppSetting**: settings every computer running the app shares: your profile, whether sending is paused, who to
-  email, and whether maps are searched.
+- **AppSetting**: what every computer running the app shares: your profile, whether sending is paused, who to
+  email, whether maps are searched, when the next email may go out, and when the inbox was last checked.
 
 ## Reliability
 
@@ -293,10 +299,10 @@ erDiagram
 | Folder | What's there |
 | --- | --- |
 | `src/sources/` | Discovery sources (Overture, Overpass, YC, Wikidata, HN, Geoapify, Foursquare, GitHub, MCA, startup lists) |
-| `src/services/` | Crawling, email grading, mailbox checks, scoring, product signs, company types, who to email, job boards, AI check, opening lines, send order, sending, inbox |
+| `src/services/` | Crawling, email grading, mailbox checks, scoring, product signs, company types, who to email, job boards, AI check, opening lines, send order, sending and its outbox, inbox |
 | `src/jobs/` | The jobs (discover, enrich, fitcheck, contacts, personalize, pick, openings, send, inbox), most also runnable from the CLI |
 | `src/server/` | The API, the job queue and the autopilot |
-| `src/cli/` | City and review commands, and running the UI without a terminal |
+| `src/cli/` | City and review commands, contacts a crash left behind, and running the UI without a terminal |
 | `src/config/fields/` | One file per line of work: what to search for, scoring words, prompts |
 | `src/config/` | Validated settings, points, words every field shares, sending rules |
 | `public/` | The web UI |

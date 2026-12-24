@@ -1,19 +1,24 @@
 # Sending through nodemailer-outbox
 
 The plan for replacing `sendStep`'s direct send with [nodemailer-outbox](https://github.com/Vedanttttt05/nodemailer-outbox)
-0.2.0. Nothing else about sending changes: the same emails, limits, hours, follow-ups and pages.
+0.2.0, brought up to date with what was built. The emails, limits, hours, follow-ups and pages stay the same. Two things
+are stricter: "Pause sending" now also holds back `npm run send` in a terminal, and only a computer with the `send` task
+can send for real.
 
-## What goes wrong today
+## What went wrong before
 
-`sendStep` saves an `EmailLog` row, sends the email, and removes the row again if sending failed.
+`sendStep` saved an `EmailLog` row, sent the email, and removed the row again if sending failed.
 
-1. **Sent twice.** The connection drops after Gmail accepted the email. That looks like a failure, so the row is
-   removed and the next run sends the email again.
-2. **Stuck.** The app dies after saving the row. The next run finds the row and says "already sent", every time. If
-   Gmail never got the email, the lead is skipped forever. If it did, the lead never becomes `SENT` and gets no
+1. **Sent twice.** The connection drops after Gmail accepted the email. That looked like a failure, so the row was
+   removed and the next run sent the email again.
+2. **Stuck.** The app dies after saving the row. The next run found the row and said "already sent", every time. If
+   Gmail never got the email, the lead was skipped forever. If it did, the lead never became `SENT` and got no
    follow-ups.
 
-`tests/db/interrupted.test.ts` reproduces both against a fake mail server.
+`tests/db/interrupted.test.ts` reproduces both against a fake mail server. It failed before this change.
+
+`npm run stuck` lists the leads that the second bug has already left behind, and says what to do about each. It only
+reads.
 
 ## How an email goes out
 
@@ -24,9 +29,9 @@ The plan for replacing `sendStep`'s direct send with [nodemailer-outbox](https:/
 5. The `sent` event marks the row as sent and moves the lead to `SENT`, `FOLLOWUP_1` or `FOLLOWUP_2`. Nothing else does.
 6. The run waits for the result, reports it, and goes on with the next email.
 
-If the run stops while its email is still in the queue (you press Pause or Stop, or sending hours end), the email is
-taken back: the lead stays approved and a later run plans it again. So the queue only holds emails between runs after a
-crash, or while one waits to be tried again.
+If the run stops while its email is still in the queue (you press Pause, Stop or Ctrl+C, or sending hours end), the
+email is taken back: the lead stays approved and a later run plans it again. So the queue only holds emails between runs
+after a crash, or while one waits to be tried again.
 
 ## Data
 
@@ -38,6 +43,7 @@ crash, or while one waits to be tried again.
 | `outboxId` | The email in the outbox. Empty for emails sent before this change |
 | `queuedAt` | When it was saved |
 | `resendAskedAt` | You pressed "Resend" and it hasn't gone out again yet |
+| `resent` | It was handed to the outbox once more after it may have gone out, so it can't be taken back |
 
 An email with an empty `sentAt` is **open**. Its state (queued, sending, unknown, failed) is always read from the outbox
 and never copied, so the two can't disagree. The package keeps its own tables in the schema `nodemailer_outbox`. It
@@ -66,7 +72,7 @@ database or `.env` at that moment, so a restart changes nothing.
 | It is outside sending hours, or a weekend | `SEND_HOURS`, `SEND_WEEKENDS` |
 | You paused sending | Outreach page |
 | Too many confirmed mailboxes bounced | the bounce guard |
-| The last email was less than 2 to 5 minutes ago | `MIN_DELAY_SEC`, `MAX_DELAY_SEC`, saved in `nextEmailAt` |
+| The last try, failed or not, was less than 2 to 5 minutes ago | `MIN_DELAY_SEC`, `MAX_DELAY_SEC`, saved in `nextEmailAt` |
 
 | For each email: it is taken back when | |
 | --- | --- |
@@ -75,7 +81,8 @@ database or `.env` at that moment, so a restart changes nothing.
 | "Who to email" leaves the company out | first emails |
 | Its mailbox isn't confirmed and only confirmed ones get emails | first emails |
 | Today's limit is used up, warm-up included | `DAILY_LIMIT`, or `PICKS_DAILY_LIMIT` for companies you added |
-| It's a follow-up and the inbox wasn't checked in the last hours | they may have replied |
+| It's a follow-up and the inbox wasn't checked in the last 4 hours | they may have replied |
+| It was written for another Gmail account | you changed it on the Setup page |
 
 `canSend` isn't told which email comes next, so it checks every email that could be taken at that moment. The pause
 between emails is taken in one database statement, so two computers can't both have the same turn.
@@ -101,10 +108,12 @@ The Outreach page shows:
 | --- | --- |
 | **Unknown**: it may have gone out, and what the Sent folder said | "It was sent", "Resend" |
 | **Failed**: certainly not accepted, and why | "Resend" |
+| **Holds up the others**: a resend that mustn't go out any more (see below) | "Send it anyway" |
 | **Paused** by the outbox: login refused, daily limit or account blocked | "Resume sending" |
 
 "Resend" on an unknown email is saved first, and handed to the outbox only when everything in `canSend` allows it. That
-way it never sits in the queue, where it could not be taken back (see below).
+way it hardly ever sits in the queue, where it could not be taken back. If it breaks off again, it's unknown again and
+your next click counts, not the old one.
 
 ## Which computer sends, and when the worker runs
 
@@ -113,7 +122,8 @@ run, in the app and in a terminal. Dry runs and "Send me a test" work everywhere
 they only save your answer.
 
 The worker looks into the database every two seconds, which would keep a hosted database awake all day. So it runs only
-while a run waits for a result or an open email needs it (being sent, looked up in Sent, or due for another try).
+while a run waits for a result or an open email needs it (being sent, looked up in Sent, or due for another try). The app
+looks for such emails when it starts, every 20 minutes in sending hours, and when you press a button.
 
 ## What stays as it is
 
@@ -138,8 +148,9 @@ Written down here instead of worked around.
 1. **`canSend` isn't told which email is next.** So it can't let one email pass and hold another. An email that mustn't go
    out now is cancelled and planned again later.
 2. **A queued resend can't be taken back.** `cancel()` refuses, because the first attempt may have gone out. If they reply
-   in the second between "Resend" and the worker taking it, all sending waits, and the Outreach page says so. A way to
-   turn it back into `unknown` would solve this.
+   in the second between "Resend" and the worker taking it, all sending waits until you press "Send it anyway". A way to
+   turn it back into `unknown` would solve this. The email also doesn't say that it's a resend while it waits, so the app
+   notes that itself (`resent`).
 3. **No list of emails by state.** The app keeps the ids and asks for each open email.
 4. **No event when an email becomes unknown**, only after the last look in Sent. The page reads the state instead.
 5. **No "not before" time** for an email, so the pause between emails lives in `canSend`.
@@ -148,8 +159,15 @@ Written down here instead of worked around.
 7. **No time of the attempt.** An email found in Sent gets the time it was found. Its follow-up is counted from then.
 8. **The login is fixed when the outbox is created**, so a new Gmail password needs a new outbox.
 9. **A pause for the daily limit** needs a person, although it passes by itself the next day.
+10. **A worker that dies while it looks in Sent** keeps that look to itself for two minutes, so the answer comes later.
+11. **Attachments are read from their path when the email goes out.** Two computers that both send need the resume at the
+    same path. If the file changed meanwhile, the app takes the email back and writes it again.
+12. **The search for duplicates only happens while the worker runs**, so the app may tell you about one late.
+13. **The headers `X-Outbox-Id` and `X-Outbox-Attempt` can't be left out.** Recipients don't see them unless they look at
+    the email's source.
 
 ## Going back
 
-The old version still works with the new column layout as long as no email is open. Settle those on the Outreach page
-first. The extra columns and the `nodemailer_outbox` tables can stay.
+The old version still works on the new database (tried with the version before this change) as long as no email is open.
+Settle those on the Outreach page first: the old version would take them for sent. The extra columns and the
+`nodemailer_outbox` tables can stay.

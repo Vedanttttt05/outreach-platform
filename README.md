@@ -102,8 +102,8 @@ unless you press **Send now**); it remembers the setting in `data/autopilot.json
 only when a step is due, so a hosted database (Neon) can sleep in between.
 
 **Pause sending** at the top of the Outreach page stops every email until you resume: the autopilot's runs,
-**Send now**, and a run already under way (after the email it is on). Inbox checks, AI checks and discovery
-carry on. `npm run send` in a terminal isn't affected.
+**Send now**, `npm run send` in a terminal, and a run already under way (after the email it is on). Inbox
+checks, AI checks and discovery carry on.
 
 Everything below can be done from the UI:
 
@@ -133,7 +133,8 @@ Everything below can be done from the UI:
 - **LinkedIn:** a short list for today of companies email can't reach, and every company that fits, with their LinkedIn page, people linked from their website, searches
   for HR and founders at the company, a ready connection note, and a "contacted" mark.
 - **Outreach:** send approved emails and due follow-ups, check the inbox, and see who is waiting and what
-  bounced. **Replied** keeps track of each conversation: see [After a reply](#after-a-reply).
+  bounced. **Replied** keeps track of each conversation: see [After a reply](#after-a-reply). Emails that
+  failed or may have gone out wait there for your decision: see [When an email gets lost](#when-an-email-gets-lost).
 - **Jobs:** discovery, scoring, AI checks, opening lines, sending and inbox checks run in the background
   with a live progress bar and activity log. Start as many as you like: jobs that use different things
   run at the same time (web: discovery and scoring; AI: AI checks and opening lines; mail: sending and the
@@ -792,6 +793,7 @@ npm run send -- --limit 5    # at most 5 emails this run
 npm run send -- --dry-run    # write them to logs/dry-run.log instead, whatever DRY_RUN says
 npm run followup             # inbox check and due follow-ups only
 npm run inbox                # record replies and bounces now
+npm run stuck                # contacts an older version left behind after a crash (only lists them)
 ```
 
 Or the **Outreach** page. One run, once a day (weekday mornings work best), does everything:
@@ -808,6 +810,28 @@ Or the **Outreach** page. One run, once a day (weekday mornings work best), does
    contact per company is emailed; the company's other approved contact waits, and is only used if the
    first one bounces.
 
+### When an email gets lost
+
+Sometimes the connection drops, or the computer goes off, at the very moment an email goes out. Then nobody can
+be sure whether Gmail took it. The app never just sends it again. It looks for the email in your Sent folder for
+75 minutes, and usually that settles it. Until then the email is under **Emails that need you** on the Outreach
+page, where you can decide yourself:
+
+- **It was sent:** it counts as sent, and the follow-ups go on from there.
+- **Resend:** it goes out once more, when your sending hours and limits allow it. The app looks in Sent one last
+  time before that.
+
+An email that Gmail refused is listed there too, with the reason and **Resend**. Until you decide, nobody else at
+that company gets an email.
+
+If Gmail refuses your login, or its own daily limit is reached, all sending stops, and the reason is at the top of
+the page. Put it right and press **Resume sending**.
+
+Emails go out through [nodemailer-outbox](https://github.com/Vedanttttt05/nodemailer-outbox), which keeps them in
+your database until the mail server has them. How it's used here is in [docs/OUTBOX_PLAN.md](docs/OUTBOX_PLAN.md).
+Before that, a crash could leave a contact behind for good: `npm run stuck` lists those, with what to do about
+each. It changes nothing.
+
 ### After a reply
 
 **Outreach > Replied** has one card per company that answered, by email or on LinkedIn: what they wrote, the
@@ -820,10 +844,9 @@ by phone or on LinkedIn, use **I answered**.
 
 ### Rules that always apply
 
-
 - At most `DAILY_LIMIT` emails a day (first emails and follow-ups together, counted in `TIMEZONE`), with a
-  random `MIN_DELAY_SEC`–`MAX_DELAY_SEC` pause between them. Gmail allows far more; staying low keeps the
-  account healthy and gives you time to answer replies.
+  random `MIN_DELAY_SEC`–`MAX_DELAY_SEC` pause between them, also across a restart. Gmail allows far more;
+  staying low keeps the account healthy and gives you time to answer replies.
 - A new sender warms up (`SEND_WARMUP=true`, the default): 10 emails a day in the first week of real
   sending and 18 in the second, then `DAILY_LIMIT`. Jumping straight to full volume looks like spam.
 - Real emails only go out in working hours: `SEND_HOURS` (default `10-17`) in `TIMEZONE`, Monday to
@@ -831,15 +854,18 @@ by phone or on LinkedIn, use **I answered**.
   morning's mail. Outside the window a run only checks the inbox and says when the window opens; a run
   that reaches the end of the window stops there. `--ignore-send-window` overrides it; dry runs and
   "Send me a test" ignore it.
-- Nobody gets the same email twice: each send is recorded before it goes out, and a lead's first email
-  and each follow-up can only be logged once.
+- Nobody gets the same email twice: a lead's first email and each follow-up can only be saved once, and an email
+  that may have gone out is only sent again when you say so.
+- These rules are checked again just before every attempt, also after a restart and for an email that is tried
+  again.
+- Only a computer with the `send` task (`AUTOPILOT_TASKS`, all of them by default) sends real emails.
 - An address whose domain can't receive mail is marked bounced without sending; one the server refuses
   is marked bounced at once.
 - If more than 8% of the last 14 days' first emails bounced (at least 3), sending pauses until you clean
   up the leads (`--ignore-bounce-rate` overrides it). Tune `BOUNCE_GUARD` in
   [`src/config/sending.ts`](src/config/sending.ts), which also holds the reply, opt-out and bounce patterns.
-- A wrong App Password or Gmail's daily quota stops the run with a message; network hiccups are retried
-  on the next run (three failures in a row stop the run).
+- A wrong App Password or Gmail's daily quota stops all sending until you press **Resume sending**; after a
+  network hiccup the email is tried again by itself (three failures in a row stop the run).
 
 ## Configuration
 
@@ -891,17 +917,17 @@ src/
                          the watchlist, AI fit check, rescoring, website resolver, enrichment,
                          companies you add (picks), Hunter/GitHub contacts, quota, Ollama client,
                          personalizer, projects, templates, email composer, review, send order (priority),
-                         mailer (Gmail SMTP / dry run), inbox (IMAP), outreach (sending runs, warm-up,
-                         reply stats), shared settings
+                         outreach (sending runs, reply stats), the rules for sending, the outbox (what is
+                         on its way, failed or lost), mailer (dry run, test emails), inbox (IMAP), shared settings
   jobs/                  discover, enrich, fitcheck, contacts, personalize, pick, openings, send, inbox
   server/                web UI API (Fastify), background job runner, autopilot
-  cli/                   interactive commands (city.ts, review.ts), running the UI without a terminal
-                         (desktop.ts: autostart, desktop shortcut)
+  cli/                   interactive commands (city.ts, review.ts), contacts left behind (stuck.ts), running the
+                         UI without a terminal (desktop.ts: autostart, desktop shortcut)
   utils/                 logger, HTTP, retry/backoff, rate limiter, normalization, city matching,
                          DNS checks, time zones, keeping the PC awake, lifecycle
 templates/               email templates (initial, followups, job-*), LinkedIn note
 deploy/                  running the sending on a Linux server
-docs/                    ARCHITECTURE.md: how the whole pipeline works
+docs/                    ARCHITECTURE.md: how the whole pipeline works; OUTBOX_PLAN.md: how emails go out
 public/                  web UI (plain HTML/CSS/JS modules, no build step)
 tests/                   vitest unit tests; tests/db: the ones that need a database
 ```
