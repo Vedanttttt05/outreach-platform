@@ -60,6 +60,14 @@ const typeHoldNote = ([text, answers], c) =>
 const closedNote = (c) => html`<div class="hold">${icon('alert')}<span>It gets no email, because its website says it has shut down: “${c.closedNotice}”</span>
   <span class="actions"><button class="btn btn-sm" data-action="still-open" data-company="${c.id}" data-value="true" title="Its website is wrong, or the app misread it: it can be emailed again">It’s still open</button></span></div>`;
 
+/** Another company in your list has addresses at the same domain, and only one of the two gets a first email. */
+const sameDomainNote = ({ id, name, domain, inTouch }) => {
+  const other = html`<a href="#" data-action="company" data-company="${id}">${name}</a>`;
+  return html`<div class="hold">${icon('building')}<span>${inTouch
+    ? html`You’re already in touch with ${other}, which has the same email domain (${domain}), so nobody here is emailed.`
+    : html`${other} has the same email domain (${domain}) and gets the email first. Only one of the two is emailed.`}</span></div>`;
+};
+
 /** What you said about the company, with the way back. */
 function yourAnswer(c) {
   const undo = (action, title) => html`<button class="btn btn-sm btn-ghost" data-action="${action}" data-company="${c.id}" data-type="" data-value="false" title="${title}">Undo</button>`;
@@ -68,6 +76,7 @@ function yourAnswer(c) {
 
 const holdNote = (lead, c) => {
   if (lead.hold === 'closed' && c.id) return closedNote(c);
+  if (lead.hold === 'same_domain' && lead.sameDomain) return sameDomainNote(lead.sameDomain);
   if (TYPE_HOLDS[lead.hold] && c.id) return typeHoldNote(TYPE_HOLDS[lead.hold](c), c);
   const hold = HOLDS[lead.hold];
   if (!hold || !c.id) return '';

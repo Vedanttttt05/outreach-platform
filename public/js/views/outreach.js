@@ -86,13 +86,14 @@ function needYou(status) {
     </div>`;
 }
 
-/** Why approved contacts wait: their company has shut down, a conversation with it, or a mailbox nobody confirmed. */
+/** Why approved contacts wait: their company has shut down, a conversation with it, another one like it, or a mailbox nobody confirmed. */
 function waitingTitle(status) {
-  const busy = status.waiting - status.unconfirmed - status.closed - status.wrongType;
+  const busy = status.waiting - status.unconfirmed - status.closed - status.wrongType - status.sameDomain;
   return [
     status.closed ? `${status.closed} because their company’s website says it has shut down (see the Review page)` : '',
     busy > 0 ? `${busy} because their company already has a conversation going` : '',
     status.unconfirmed ? `${status.unconfirmed} because their mail server didn’t confirm the mailbox (only confirmed ones get a first email)` : '',
+    status.sameDomain ? `${status.sameDomain} because another company with the same email domain comes first (see the Review page)` : '',
     status.wrongType ? `${status.wrongType} because of what they are: agencies, unclear or too big (“Who to email” on the Setup page)` : '',
   ].filter(Boolean).join('; ');
 }
