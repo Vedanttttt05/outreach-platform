@@ -124,8 +124,10 @@ describe('emails', () => {
       const { facts } = company(text);
       return templateValues({ lead: { name: null, personalizedLine: 'x' }, company: facts }, PEOPLE.marketing.samples).projectLine;
     };
-    expect(await match('We run Meta Ads for cafes.')).toMatch(/^Like your team, I work with Meta Ads\. I ran/);
-    expect(await match('SEO for events companies.')).toMatch(/which is close to your events work\.$/);
+    expect(await match('We run Meta Ads for cafes.')).toMatch(/^Like you, I work with Meta Ads\. I ran/);
+    // Events are its customers' work, not its own.
+    expect(await match('SEO for events companies.')).toBe('Most of my work is in Meta Ads. I ran Instagram ads for my college fest that sold 600 tickets.');
+    expect(await match('Nova Works is an events company in Pune.')).toMatch(/^I ran .* tickets, which is close to your events work\.$/);
   });
 
   it('keeps the LinkedIn note within the free limit', async () => {

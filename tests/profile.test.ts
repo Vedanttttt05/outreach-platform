@@ -11,6 +11,9 @@ const marketer = { field: 'marketing', role: 'marketing', jobTitle: 'marketing e
 describe('parseProfile', () => {
   it('fills in what may be left out', () => {
     expect(parseProfile({ ...marketer, links: { github: '', portfolio: '' } })).toMatchObject({ ask: 'internship', graduation: '', links: {}, samples: [], templates: {} });
+    // The sample for when none matches is a choice: samples saved before it existed stay valid.
+    const sample = { name: 'Fest', pitch: 'I ran ads for my college fest.' };
+    expect(parseProfile({ ...marketer, samples: [sample, { ...sample, fallback: true }] }).samples.map(({ fallback }) => fallback)).toEqual([undefined, true]);
   });
 
   it('says what is missing', () => {

@@ -19,9 +19,11 @@ export const projectSchema = z.object({
   pitch: text(400).min(10).transform((s) => s.replace(/[\s.]+$/, '')),
   /** Tools used; matched against the company's site ("Node.js", "Figma"). */
   tech: z.array(z.string().trim().min(1)).default([]),
-  /** Domains it relates to; matched against the company's site text ("fintech", "logistics"). */
+  /** Businesses it relates to ("fintech", "logistics"): it's the one to mention to a company whose main business that is. */
   topics: z.array(z.string().trim().min(1)).default([]),
   url: z.preprocess(blankToUndefined, z.url({ protocol: /^https?$/ }).optional()),
+  /** The one to mention when no sample clearly matches a company. */
+  fallback: z.boolean().optional(),
 });
 
 /** An internship (templates/initial.md...) or a full-time job (templates/job-*.md). */
@@ -42,7 +44,7 @@ export const profileSchema = z.object({
   /** "May 2027"; empty when you aren't studying. */
   graduation: text(40).default(''),
   links: z.object({ github: link, portfolio: link, linkedin: link }).default({}),
-  /** Work you can point to: each email mentions the closest one. */
+  /** Work you can point to: each email mentions the closest one, or your default when none is close. */
   samples: z.array(projectSchema).max(20).default([]),
   /** Templates you rewrote, by name ("initial"); the others are the files in templates/. */
   templates: z.record(z.string(), z.string().max(5000)).default({}),

@@ -180,8 +180,12 @@ once more (`typeHoldNow`) right before an email goes out, so a changed setting c
 
 The model writes only the words after "I saw that {company}": 3 to 12 words about what the company
 does. Each answer is checked for brochure words, pronouns, copied examples and tech the site never
-mentions; a failed answer gets one retry, then a plain rule-based line. The email also names the one
-of your projects that shares the most tech or topics with the company.
+mentions; a failed answer gets one retry, then a plain rule-based line. Capitals copied from the website
+become small letters, except in names and short forms (`services/sentenceCase.ts`).
+
+The email also names one of your projects (`services/projects.ts`): the one about the company's main business in
+its own words (`services/mainBusiness.ts`), or the one that shares the most tools with it; when none clearly
+matches, the one you chose for that.
 
 ### 6. Review (you)
 

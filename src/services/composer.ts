@@ -155,6 +155,7 @@ export function roleWanted(company: MaybeCompany<'openRole'>): string {
 // ─── Values ─────────────────────────────────────────────────────────────────
 
 const projectFacts = (company: EmailParts['company']): ProjectCompany => ({
+  name: company?.name ?? null,
   techStack: company?.techStack ?? [],
   matchedKeywords: company?.matchedKeywords ?? [],
   description: company?.description ?? null,

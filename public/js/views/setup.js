@@ -121,8 +121,9 @@ const sampleRow = (sample = {}) => html`
       <small>It goes into emails as you write it, so say it the way you would to a person.</small>
     </label>
     ${field('tech', 'Tools used', (sample.tech ?? []).join(', '), { optional: true, placeholder: 'Meta Ads, Canva', max: 400 })}
-    ${field('topics', 'Kinds of company it suits', (sample.topics ?? []).join(', '), { optional: true, placeholder: 'events, hospitality', hint: 'Words from their websites: a match picks this sample for that company.', max: 600 })}
+    ${field('topics', 'Kinds of company it suits', (sample.topics ?? []).join(', '), { optional: true, placeholder: 'events, hospitality', hint: 'For a company whose main business is one of these, by its own words, this is the one to mention.', max: 600 })}
     ${field('url', 'Link', sample.url, { optional: true, placeholder: 'https://', max: 300 })}
+    <label class="switch-row"><span class="switch"><input type="checkbox" name="fallback" ${sample.fallback ? 'checked' : ''}><span></span></span>Mention this one when no sample clearly matches a company</label>
   </div>`;
 
 function form({ profile, fields }) {
@@ -164,7 +165,7 @@ function form({ profile, fields }) {
       </section>
 
       <section class="card">
-        <div class="card-head"><div><h2>Your work</h2><p>Each email mentions the sample closest to that company. Leave it empty and emails skip that part.</p></div></div>
+        <div class="card-head"><div><h2>Your work</h2><p>Each email mentions the sample that matches that company: its main business, or the most tools you both use. Leave it empty and emails skip that part.</p></div></div>
         <div id="samples">${profile.samples.map(sampleRow)}</div>
         <div><button type="button" class="btn btn-sm" data-action="add-sample">${icon('plus')}Add a sample</button></div>
       </section>
@@ -221,7 +222,7 @@ export async function render(root) {
     samples: [...samplesEl.querySelectorAll('[data-sample]')]
       .map((row) => {
         const get = (name) => row.querySelector(`[name="${name}"]`).value.trim();
-        return { name: get('name'), pitch: get('pitch'), tech: list(get('tech')), topics: list(get('topics')), url: get('url') };
+        return { name: get('name'), pitch: get('pitch'), tech: list(get('tech')), topics: list(get('topics')), url: get('url'), fallback: row.querySelector('[name="fallback"]').checked || undefined };
       })
       .filter((sample) => sample.name || sample.pitch),
     templates: edited,
@@ -370,6 +371,10 @@ export async function render(root) {
 
   root.onchange = (event) => {
     if (!formEl.contains(event.target)) return;
+    // One sample at most is the one for when none matches.
+    if (event.target.name === 'fallback' && event.target.checked) {
+      for (const other of samplesEl.querySelectorAll('[name="fallback"]')) if (other !== event.target) other.checked = false;
+    }
     if (event.target.name === 'template') showTemplate();
     if (event.target.name === 'field') {
       // The last field's wording would be wrong here ("a backend internship" in marketing).

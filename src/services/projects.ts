@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { PROJECT_LINE, PROJECT_TECH_ALIASES, STACK_PARTS } from '../config/personalization.js';
 import type { Company } from '../db/client.js';
 import { activeField, profile, profileSaved, projectSchema } from './activeProfile.js';
+import { isMainBusiness } from './mainBusiness.js';
 import { TEMPLATE_DIR, TemplateError } from './template.js';
 
 /** Where work samples were kept before the Setup page; still read until it's filled in. */
@@ -37,16 +38,16 @@ export async function loadProjects(): Promise<Project[]> {
 }
 
 /** What the company's site says about it. */
-export type ProjectCompany = Pick<Company, 'techStack' | 'matchedKeywords' | 'description' | 'homepageText'>;
+export type ProjectCompany = Pick<Company, 'techStack' | 'matchedKeywords' | 'description' | 'homepageText'> & { name?: string | null };
 
 export interface ProjectMatch {
   project: Project;
   /** Your project's tech that the company uses too, in the company's wording ("Node.js"). */
   sharedTech: string[];
-  /** Your project's topics found on the company's site. */
+  /** Your project's topics that are clearly the company's main business. */
   topics: string[];
-  /** The specific tech used in most of your projects, most used first: your stack, when nothing matches. */
-  stack: string[];
+  /** The specific tech used in most of your projects, most used first: your stack, when nothing matches. Null when the pitch names the first of it already. */
+  stack: string[] | null;
 }
 
 /** "Node.js", "node", "NodeJS" -> "nodejs"; aliases map to one spelling. */
@@ -58,26 +59,50 @@ export function canonicalTech(label: string): string {
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const unspecificTech = () => new Set(activeField().line.unspecific.map(canonicalTech));
 
-/** Up to three specific technologies, the ones used in most projects first (ties: as first listed). */
-export function mainStack(projects: readonly Project[]): string[] {
+/** Whether the text names this tech, however it's written there: "Express" is Express.js. */
+function namesTech(text: string, tech: string): boolean {
+  const wanted = canonicalTech(tech);
+  const words = text.match(/[\p{L}\p{N}.#+-]+/gu) ?? [];
+  // "Go" and "C" only as written: they're words or letters too.
+  const isIt = (written: string) => canonicalTech(written) === wanted && (wanted.length > 2 || written === tech);
+  return words.some((word, i) => isIt(word) || (i + 1 < words.length && isIt(`${word} ${words[i + 1]!}`)));
+}
+
+/**
+ * Up to three specific technologies, the ones used in most projects first (ties: as first listed). Said next to `mentioned`, a tie
+ * goes to that project's own, and what its pitch names already is left out.
+ */
+export function mainStack(projects: readonly Project[], mentioned?: Project): string[] {
   const unspecific = unspecificTech();
-  const counts = new Map<string, { label: string; count: number }>();
+  const own = new Set(mentioned?.tech.map(canonicalTech));
+  const counts = new Map<string, { label: string; count: number; own: number }>();
   for (const project of projects) {
     for (const tech of new Set(project.tech.map(canonicalTech))) {
       if (unspecific.has(tech)) continue;
       const label = project.tech.find((t) => canonicalTech(t) === tech)!;
-      const entry = counts.get(tech) ?? { label, count: 0 };
+      const entry = counts.get(tech) ?? { label, count: 0, own: own.has(tech) ? 1 : 0 };
       entry.count++;
       counts.set(tech, entry);
     }
   }
   // Map keeps insertion order and sort is stable, so ties stay in the order first listed.
-  return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 3).map((entry) => entry.label);
+  const labels = [...counts.values()].sort((a, b) => b.count - a.count || b.own - a.own).map((entry) => entry.label);
+  return labels.filter((label) => !mentioned || !namesTech(mentioned.pitch, label)).slice(0, 3);
+}
+
+/** The best by `points`, the first listed among equals; `alone` when no other has as many. */
+function best<T>(items: readonly T[], points: (item: T) => number): { item: T; points: number; alone: boolean } | null {
+  if (items.length === 0) return null;
+  const top = Math.max(...items.map(points));
+  const winners = items.filter((item) => points(item) === top);
+  return { item: winners[0]!, points: top, alone: winners.length === 1 };
 }
 
 /**
- * The project to mention: the most shared specific tech (Node.js, Django...) wins, then shared general
- * tech (REST API...) and topics; ties go to the project listed first. Null without projects.
+ * The project to mention, null without projects. A project clearly matches when one of its topics is the company's main business
+ * (the most shared tech decides between several), or when it shares more specific tech with the company (Node.js, Django...) than
+ * any other. When none does, it's the one you chose for that; without a choice, the closest by anything found on the site, and
+ * then the first listed.
  */
 export function pickProject(projects: readonly Project[], company: ProjectCompany): ProjectMatch | null {
   const unspecific = unspecificTech();
@@ -86,20 +111,29 @@ export function pickProject(projects: readonly Project[], company: ProjectCompan
     if (!companyTech.has(canonicalTech(label))) companyTech.set(canonicalTech(label), label);
   }
   const text = `${company.description ?? ''}\n${company.homepageText ?? ''}\n${company.matchedKeywords.join(', ')}`;
+  const isMentioned = (topic: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(topic)}(?![\\p{L}\\p{N}])`, 'iu').test(text);
 
-  let best: (ProjectMatch & { points: number }) | null = null;
-  for (const project of projects) {
+  const candidates = projects.map((project) => {
     const shared = [...new Set(project.tech.map(canonicalTech))].filter((tech) => companyTech.has(tech));
     const specific = shared.filter((tech) => !unspecific.has(tech));
-    const topics = project.topics.filter((topic) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(topic)}(?![\\p{L}\\p{N}])`, 'iu').test(text));
-    const points = specific.length * 3 + (shared.length - specific.length) + topics.length * 2;
-    if (!best || points > best.points) {
-      best = { project, sharedTech: specific.map((tech) => companyTech.get(tech)!), topics, stack: [], points };
-    }
-  }
-  if (!best) return null;
-  const { points: _points, ...match } = best;
-  return { ...match, stack: mainStack(projects) };
+    return {
+      project,
+      sharedTech: specific.map((tech) => companyTech.get(tech)!),
+      topics: project.topics.filter((topic) => isMainBusiness(topic, company)),
+      points: specific.length * 3 + (shared.length - specific.length) + project.topics.filter(isMentioned).length * 2,
+    };
+  });
+  const sameBusiness = best(candidates.filter(({ topics }) => topics.length > 0), ({ sharedTech }) => sharedTech.length);
+  const sameTools = best(candidates, ({ sharedTech }) => sharedTech.length);
+  const chosen =
+    sameBusiness?.item ??
+    (sameTools && sameTools.points > 0 && sameTools.alone ? sameTools.item : undefined) ??
+    candidates.find(({ project }) => project.fallback) ??
+    best(candidates, ({ points }) => points)?.item;
+  if (!chosen) return null;
+  const { project, sharedTech, topics } = chosen;
+  const [mostUsed] = mainStack(projects);
+  return { project, sharedTech, topics, stack: mostUsed && namesTech(project.pitch, mostUsed) ? null : mainStack(projects, project) };
 }
 
 const joinList = (items: readonly string[]) =>
@@ -114,15 +148,28 @@ function asWritten(topic: string): string {
   return label && label === label.toUpperCase() ? label : topic;
 }
 
-/** The {{projectLine}} sentences: why this project, what it is, and its link. */
+/** Whether `text` has one of the topic's words already: "algo trading" after "a trading platform". */
+function repeats(topic: string, text: string): boolean {
+  const wordsOf = (from: string) => (from.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map((word) => word.replace(/(?<=\p{L}{3})s$/u, ''));
+  const there = new Set(wordsOf(text));
+  return wordsOf(topic).some((word) => there.has(word));
+}
+
+/** The {{projectLine}} sentences: why this project, what it is, and its link. No tool or topic is named twice. */
 export function projectLine(match: ProjectMatch): string {
   const { project, sharedTech, topics } = match;
   const pitch = `${upperFirst(project.pitch)}${project.url ? ` (${project.url})` : ''}`;
   const fill = (pattern: string, values: Record<string, string>) =>
     pattern.replace(/\{\{(\w+)\}\}/g, (_m, key: string) => values[key] ?? '');
-  if (sharedTech.length > 0) return fill(PROJECT_LINE.sharedTech, { tech: joinList(sharedTech.slice(0, 2)), pitch });
-  if (topics.length > 0) return fill(PROJECT_LINE.topic, { topic: asWritten(topics[0]!), pitch });
-  const stack = match.stack.length > 0 ? match.stack : project.tech.slice(0, 3);
-  if (stack.length > 0) return fill(PROJECT_LINE.projectTech, { tech: joinList(stack), pitch });
+  const unnamed = (tech: readonly string[]) => tech.filter((label) => !namesTech(project.pitch, label));
+
+  const shared = unnamed(sharedTech).slice(0, 2);
+  if (shared.length > 0) return fill(PROJECT_LINE.sharedTech, { tech: joinList(shared), pitch });
+  if (topics.length > 0) {
+    const topic = topics.find((one) => !repeats(`${one} work`, project.pitch) && !/work/i.test(one));
+    return topic ? fill(PROJECT_LINE.topic, { topic: asWritten(topic), pitch }) : fill(PROJECT_LINE.sameWords, { pitch });
+  }
+  const stack = match.stack?.length === 0 ? unnamed(project.tech).slice(0, 3) : match.stack;
+  if (stack && stack.length > 0) return fill(PROJECT_LINE.projectTech, { tech: joinList(stack), pitch });
   return `${pitch}.`;
 }

@@ -86,14 +86,17 @@ export const LAST_WORDS_OF_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * {{projectLine}}: one of your work samples (Setup page), picked per company.
- * {{tech}} is the tech you share with the company (or your project's tech when none is shared),
- * {{topic}} a project topic found on their site, {{pitch}} the project's pitch (starting with a capital)
- * with its link.
+ * {{projectLine}}: one of your work samples (Setup page), picked per company. {{pitch}} is the sample's sentence (starting with a
+ * capital) with its link. {{tech}} never names what that sentence names already.
  */
 export const PROJECT_LINE = {
-  sharedTech: 'Like your team, I work with {{tech}}. {{pitch}}.',
+  /** {{tech}}: tools you both use. */
+  sharedTech: 'Like you, I work with {{tech}}. {{pitch}}.',
+  /** {{topic}}: the company's main business (services/mainBusiness.ts), when the sample is about it too. */
   topic: '{{pitch}}, which is close to your {{topic}} work.',
+  /** The same, when the topic's words are in the sample's sentence already ("a trading platform ... your algo trading work"). */
+  sameWords: '{{pitch}}, which is close to what you do.',
+  /** Nothing in common: {{tech}} is what you use most. */
   projectTech: 'Most of my work is in {{tech}}. {{pitch}}.',
 };
 

@@ -157,8 +157,8 @@ The **Setup** page holds everything that is about you rather than about the mach
 - **Field:** the kind of company to look for.
 - **What you want:** an internship or a job, the kind of work ("graphic design"), and the job title.
 - **About you:** who you are in a few words ("a final-year BBA student"), when you graduate, and your links.
-- **Your work:** samples the emails can mention. Each email picks the one closest to that company; with
-  none, emails skip that part.
+- **Your work:** samples the emails can mention. Each email picks the one that matches that company, or the
+  one you choose for when none clearly does; with no samples, emails skip that part.
 - **Email wording:** the templates, if you want to change them.
 
 A sample email next to the form updates as you type. The profile is stored in the database, so a laptop and
@@ -585,6 +585,11 @@ prompt, limits, banned words and fallback wording are in
    `npm run personalize -- --redo-fallback`) to upgrade lines written before it was installed, and
    **AI check** on the Overview page (or `npm run fitcheck`) for companies scored before it.
 
+Lines are written in normal sentence case: capitals copied from a website ("Smart Kiosk Software for Hotels")
+become small letters, while names and short forms (React Native, SaaS, API) keep theirs. The ordinary words are
+listed in [`src/config/ordinaryWords.ts`](src/config/ordinaryWords.ts); a word that isn't there may be a name, and
+stays as it is. Each run also fixes lines saved before, except the ones you edited or imported.
+
 Companies are processed one at a time. With a recent NVIDIA GPU (6 GB is enough for the 8B model) expect
 1–3 s each; on a laptop CPU, 20–60 s. Only the opening line and the fit check use the model: the rest of
 the email is your template, which keeps every email factual.
@@ -733,14 +738,23 @@ if you prefer.
 
 Add them on the Setup page: one sentence each, the tools used, and the kinds of company they suit.
 
-For each email the sample sharing the most specific tech with the company wins (Node.js, Django,
-Spring Boot... count more than "REST API"; MERN and MEAN count as their parts), then one whose
-`topics` appear on the company's site, then the first one listed. The sentences say why:
+A sample clearly matches a company when:
 
-- Shared tech: "Like your team, I work with Node.js and PostgreSQL. During an internship I built …"
-- A topic: "During an internship I built …, which is close to your fintech work."
-- Nothing in common: "Most of my work is in Node.js, Express.js and PostgreSQL. During my internship I built …",
-  naming the specific tech used in most of your samples.
+1. one of its kinds of company is the company's **main business**, in its own words: "Acme is a fintech
+   platform". Being on the site isn't enough: "trusted by fintech, healthcare and retail brands", "software for
+   fintech startups", a menu or a list of services say nothing about what the company is
+   ([`src/config/mainBusiness.ts`](src/config/mainBusiness.ts));
+2. or it shares more specific tools with the company than any other sample (Node.js, Django, Spring Boot...
+   "REST API" doesn't count; MERN and MEAN count as their parts).
+
+When none does, the email mentions the sample with **Mention this one when no sample clearly matches a
+company** switched on. Without one, it's the closest by anything found on the site, then the first one listed.
+The sentences say why, and name no tool or topic twice:
+
+- Shared tools: "Like you, I work with Node.js and PostgreSQL. During an internship I built …"
+- Its main business: "During an internship I built …, which is close to your fintech work."
+- Nothing in common: "Most of my work is in Node.js, Express.js and TypeScript. During my internship I built …",
+  naming the specific tools used in most of your samples (left out when the sample itself names the first of them).
 
 The wording is in `PROJECT_LINE` in [`src/config/personalization.ts`](src/config/personalization.ts). Two or
 three different samples work much better than one.
