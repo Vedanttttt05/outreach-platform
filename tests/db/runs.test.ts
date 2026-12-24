@@ -5,6 +5,7 @@ import { simpleParser, type AddressObject } from 'mailparser';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prisma, type Lead } from '../../src/db/client.js';
 import { setSendingPaused } from '../../src/services/appSettings.js';
+import { MailboxChecker } from '../../src/services/mailboxCheck.js';
 import { openOutbox, outboxPause, recordSent, resumeOutbox, saveEmail } from '../../src/services/outbox.js';
 import { outreachStatus, runOutreach, sendTestEmail, type OutreachEvent } from '../../src/services/outreach.js';
 import { unsettledEmails } from '../../src/services/unsettled.js';
@@ -15,7 +16,7 @@ import { approved, emailedBefore, goLive, killRuns, leftBehind, load, resultOf, 
 
 // Whole runs through the outbox: what the recipient gets, what stops a run, and two at the same time.
 
-vi.mock('../../src/utils/dns.js', () => ({ mailDeliverability: async () => 'yes', hasMailServer: async () => true }));
+vi.mock('../../src/utils/dns.js', () => ({ mailDeliverability: async () => 'yes', hasMailServer: async () => true, mailHosts: async () => null }));
 
 const server = await startMailServer();
 useMailServer(server.ports);
@@ -127,6 +128,27 @@ it('an address the server refuses is a bounce, and the company’s next contact 
   expect(await prisma.emailLog.count()).toBe(0);
   expect(await run()).toMatchObject({ sent: 1 });
   expect(server.accepted.map((email) => email.to)).toEqual([next.email]);
+});
+
+it('asks the mail server about a mailbox it confirmed long ago, and writes to nobody it doesn’t know any more', async () => {
+  change({ MAILBOX_CHECKS: true });
+  const longAgo = { mailboxCheck: 'valid', mailboxCheckedAt: new Date(Date.now() - 30 * 86_400_000) };
+  const [gone, there, silent] = [await approved('Gone', longAgo), await approved('There', longAgo), await approved('Silent', longAgo)];
+  const lately = await approved('Lately', { mailboxCheck: 'valid', mailboxCheckedAt: new Date() });
+  const asked: string[] = [];
+  const check = vi.spyOn(MailboxChecker.prototype, 'check').mockImplementation(async (email) => {
+    asked.push(email);
+    return email === gone.email ? { status: 'invalid', detail: '550 no such user' } : email === silent.email ? { status: 'unknown', detail: 'no answer' } : { status: 'valid', detail: '250 ok' };
+  });
+  try {
+    expect(await run()).toMatchObject({ sent: 3, bounced: 1 });
+  } finally {
+    check.mockRestore();
+  }
+  expect(asked.sort()).toEqual([gone.email, silent.email, there.email].sort());
+  expect(server.accepted.map((email) => email.to).sort()).toEqual([lately.email, silent.email, there.email].sort());
+  expect(await load(gone.id)).toMatchObject({ status: 'BOUNCED', mailboxCheck: 'invalid', emailLogs: [] });
+  expect((await load(there.id)).mailboxCheckedAt!.getTime()).toBeGreaterThan(Date.now() - 60_000);
 });
 
 it('an email whose resume was replaced while it waited is written again, with the new one', async () => {
