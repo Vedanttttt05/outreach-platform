@@ -646,8 +646,8 @@ and lead ones. Nothing is sent from it.
   its careers page.
 - **Openings for you:** what's open there now in your country or open to anyone, newest first, with **Apply**, **Mark
   applied** and **Not for me**. Openings in other countries are one click away.
-- **Apply on their site:** big companies such as Razorpay, Groww and CRED. They're on the list from the start, and
-  show up when they have an opening for you. You can take any of them off.
+- **Apply on their site:** big companies such as Razorpay, Groww and CRED. The first check puts them on the list, and
+  they show up here when they have an opening for you. You can take any of them off.
 
 A watched company that is also in your list gets the openings and the points for them there. In a terminal:
 

@@ -62,7 +62,7 @@ function openingsCard(data) {
       ? html`<ul class="openings">${rows.map(({ company, opening }) => openingRow(opening, company))}</ul>`
       : watched.length
         ? emptyState('briefcase', 'Nothing open for you right now', 'The boards are read again tomorrow; new openings show up here.')
-        : emptyState('eye', 'No companies on your list yet', 'Add a few you’d like to work at, and their openings show up here.')}
+        : emptyState('eye', 'You haven’t added a company yet', 'Add a few you’d like to work at, and their openings show up here.')}
   </section>`;
 }
 
