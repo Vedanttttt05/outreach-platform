@@ -38,7 +38,11 @@ const run = async (options: DiscoverOptions = {}) => {
   expect(results.filter((result) => result.status !== 'ok')).toEqual([]);
   return [...searched];
 };
-const saved = async () => (await prisma.company.findMany({ orderBy: { name: 'asc' }, include: { city: true } })).map((c) => [c.name, c.city?.name ?? null, c.locality]);
+/** By name. Sorted here: databases differ in whether "hn" comes before "Nova". */
+const saved = async () =>
+  (await prisma.company.findMany({ include: { city: true } }))
+    .map((c) => [c.name, c.city?.name ?? null, c.locality] as const)
+    .sort(([a], [b]) => a.localeCompare(b, 'en'));
 
 beforeEach(async () => {
   await emptyDatabase();
