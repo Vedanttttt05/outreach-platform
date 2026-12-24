@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
 import { env } from '../config/env.js';
 import { sendsHere, tendOutbox } from '../services/outboxWorker.js';
-import { runOutreach, type OutreachEvent, type OutreachOptions, type SendOutcome } from '../services/outreach.js';
+import { runOutreach, type InitialQueue, type OutreachEvent, type OutreachOptions, type SendOutcome } from '../services/outreach.js';
 import { loadProfile } from '../services/profile.js';
 import { sleep } from '../utils/delay.js';
 import { errorMessage, UserError } from '../utils/errors.js';
@@ -47,12 +47,13 @@ export function describeOutreachEvent(event: OutreachEvent): { message: string; 
 }
 
 /** " (5 more wait: 3 because ..., 2 until ...)". */
-function waitingNote({ waiting, unconfirmed, closed, wrongType }: { waiting: number; unconfirmed: number; closed: number; wrongType: number }): string {
+function waitingNote({ waiting, unconfirmed, closed, wrongType, sameDomain }: Pick<InitialQueue, 'waiting' | 'unconfirmed' | 'closed' | 'wrongType' | 'sameDomain'>): string {
   if (!waiting) return '';
-  const busy = waiting - unconfirmed - closed - wrongType;
+  const busy = waiting - unconfirmed - closed - wrongType - sameDomain;
   const reasons = [
     ...(closed > 0 ? [`${closed} because their company’s website says it has shut down`] : []),
     ...(wrongType > 0 ? [`${wrongType} because “Who to email” leaves out their company`] : []),
+    ...(sameDomain > 0 ? [`${sameDomain} because another company with the same email domain comes first`] : []),
     ...(busy > 0 ? [`${busy} because their company already has a conversation going`] : []),
     ...(unconfirmed > 0 ? [`${unconfirmed} until their mail server confirms the mailbox`] : []),
   ];

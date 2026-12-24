@@ -15,11 +15,12 @@ import { MailboxChecker } from './mailboxCheck.js';
 import { createDryRunMailer, createGmailMailer, newMessageId, type Mailer, type OutgoingEmail } from './mailer.js';
 import { cancelEmails, describePause, markBounced, outboxPause, saveEmail, wakeOutbox } from './outbox.js';
 import { emailsToday, overriding, SENDS_ELSEWHERE, sendSaved, sendsHere, untilTurnMs, whyNobody, whyStopped } from './outboxWorker.js';
-import { rankByCompany, RANKED_LEAD_SELECT } from './priority.js';
+import { rankByCompany, RANKED_LEAD_SELECT, type RankedLead } from './priority.js';
 import { MAILBOX_NOT_GONE } from './rescore.js';
+import { heldForDomain, type SameDomain } from './sameDomain.js';
 import {
-  addedByYou, AT_YOUR_COMPANIES, bounceState, chosenByYou, companiesInTouch, COMPANY_IN_TOUCH, confirmedOnlyNow, GUESSED_SOURCES, laneOf, mayGetFirstEmail,
-  NO_BOUNCE_PROBLEM, NO_FOLLOWUPS_THERE, outsideSendWindow, sendWindow, sentToday, todaysLimit, WITH_OPEN_EMAIL, type Lane, type WithCompany,
+  addedByYou, AT_YOUR_COMPANIES, bounceState, chosenByYou, companiesInTouch, COMPANY_IN_TOUCH, confirmedOnlyNow, firstEmailsConfirmedOnly, GUESSED_SOURCES, laneOf,
+  mayGetFirstEmail, NO_BOUNCE_PROBLEM, NO_FOLLOWUPS_THERE, outsideSendWindow, sendWindow, sentToday, todaysLimit, WITH_OPEN_EMAIL, type Lane, type WithCompany,
 } from './sendRules.js';
 import type { TemplateName } from './template.js';
 import { unsettledEmails } from './unsettled.js';
@@ -98,8 +99,10 @@ export interface InitialQueue {
   unconfirmed: number;
   /** ...the ones whose company has shut down... */
   closed: number;
-  /** ...and the ones whose company "Who to email" leaves out (the rest: a conversation is going). */
+  /** ...the ones whose company "Who to email" leaves out... */
   wrongType: number;
+  /** ...and the ones at a company with the same email domain as another one that comes first (the rest: a conversation is going). */
+  sameDomain: number;
 }
 
 /** The approved leads that may get a first email (mayGetFirstEmail and chosenByYou, for the database). */
@@ -122,18 +125,19 @@ export const sendableWhere = (confirmedOnly: boolean, who: WhoToEmail): Prisma.L
 });
 
 /**
- * Why a contact gets no first email for now: the company has shut down, a conversation is going with it, the mail
- * server says the mailbox doesn't exist, "Who to email" leaves the company out, the server wouldn't confirm the
- * mailbox, or it hasn't been asked yet.
+ * Why a contact gets no first email for now: the company has shut down, a conversation is going with it, another one with
+ * the same email domain comes first, the mail server says the mailbox doesn't exist, "Who to email" leaves the company
+ * out, the server wouldn't confirm the mailbox, or it hasn't been asked yet.
  */
-export type Hold = 'closed' | 'in_touch' | 'gone' | TypeHold | 'unconfirmed' | 'unchecked';
+export type Hold = 'closed' | 'in_touch' | 'same_domain' | 'gone' | TypeHold | 'unconfirmed' | 'unchecked';
 
 export function holdFor(
   lead: TypeHoldFacts & { mailboxCheck?: string | null },
-  { inTouch, confirmedOnly, who = 'everyone' }: { inTouch: boolean; confirmedOnly: boolean; who?: WhoToEmail },
+  { inTouch, sameDomain = false, confirmedOnly, who = 'everyone' }: { inTouch: boolean; sameDomain?: boolean; confirmedOnly: boolean; who?: WhoToEmail },
 ): Hold | null {
   if (hasShutDown(lead.company)) return 'closed';
   if (inTouch) return 'in_touch';
+  if (sameDomain) return 'same_domain';
   const check = lead.mailboxCheck ?? null;
   if (check === 'invalid') return 'gone';
   const wrongType = typeHold(lead, who);
@@ -144,12 +148,10 @@ export function holdFor(
 }
 
 /**
- * Approved leads to email, one per company: the best contact of each company we aren't already
- * talking to, best company first (services/priority.ts). With `confirmedOnly`, only contacts whose mail
- * server confirmed the mailbox, or whose address you chose yourself. Companies that have shut down, or that
- * "Who to email" leaves out, stay approved and wait.
+ * Whom to email of the approved leads, one per company, and which companies wait because of another one with the same
+ * email domain: also ones that aren't approved.
  */
-export async function initialQueue(confirmedOnly: boolean): Promise<InitialQueue> {
+async function pickFirstEmails(confirmedOnly: boolean) {
   const [approved, reachable, who] = await Promise.all([
     prisma.lead.count({ where: { status: 'READY' } }),
     prisma.lead.findMany({ where: { status: 'READY', AND: [mayGetFirstEmailWhere(confirmedOnly), { OR: [{ companyId: { not: null } }, { NOT: WITH_OPEN_EMAIL }] }] }, select: RANKED_LEAD_SELECT }),
@@ -158,20 +160,54 @@ export async function initialQueue(confirmedOnly: boolean): Promise<InitialQueue
   const open = reachable.filter((lead) => !hasShutDown(lead.company));
   const ready = open.filter((lead) => typeHold(lead, who) === null);
   const inTouch = await companiesInTouch(ready.map((lead) => lead.companyId));
-  const picked = rankByCompany(ready)
+  const best = rankByCompany(ready)
     .map((group) => group.best)
     .filter((lead) => lead.companyId === null || !inTouch.has(lead.companyId));
+  const held = await heldForDomain(best.flatMap((lead) => lead.companyId ?? []));
+  const isHeld = ({ companyId }: RankedLead) => companyId !== null && held.has(companyId);
+  return {
+    approved,
+    picked: best.filter((lead) => !isHeld(lead)),
+    held,
+    unconfirmed: approved - reachable.length,
+    closed: reachable.length - open.length,
+    wrongType: open.length - ready.length,
+    sameDomain: ready.filter(isHeld).length,
+  };
+}
+
+/**
+ * Approved leads to email, one per company: the best contact of each company we aren't already
+ * talking to, best company first (services/priority.ts). With `confirmedOnly`, only contacts whose mail
+ * server confirmed the mailbox, or whose address you chose yourself. Companies that have shut down, that
+ * "Who to email" leaves out, or that share their email domain with one that comes first, stay approved and wait.
+ */
+export async function initialQueue(confirmedOnly: boolean): Promise<InitialQueue> {
+  const { approved, picked, held: _held, ...waits } = await pickFirstEmails(confirmedOnly);
   const leads = new Map(
     (await prisma.lead.findMany({ where: { id: { in: picked.map((l) => l.id) } }, include: OUTREACH_LEAD_INCLUDE })).map((l) => [l.id, l]),
   );
   const queue = picked.map((l) => leads.get(l.id)).filter((lead): lead is OutreachLead => lead !== undefined);
-  return {
-    queue,
-    waiting: approved - queue.length,
-    unconfirmed: approved - reachable.length,
-    closed: reachable.length - open.length,
-    wrongType: open.length - ready.length,
-  };
+  return { queue, waiting: approved - queue.length, ...waits };
+}
+
+export interface FirstEmailRules {
+  confirmedOnly: boolean;
+  who: WhoToEmail;
+  /** The companies that wait because of another one with the same email domain, and which one. */
+  held: ReadonlyMap<number, SameDomain>;
+  /** The contacts at all other companies. */
+  notHeld: Prisma.LeadWhereInput;
+  /** Contacts who would get a first email once approved. */
+  sendable: Prisma.LeadWhereInput;
+}
+
+/** Who may get a first email as things are now, for the lists, the counts and approving. */
+export async function firstEmailRules(): Promise<FirstEmailRules> {
+  const [confirmedOnly, who] = await Promise.all([firstEmailsConfirmedOnly(), whoToEmail()]);
+  const { held } = await pickFirstEmails(confirmedOnly);
+  const notHeld: Prisma.LeadWhereInput = { OR: [{ companyId: null }, { companyId: { notIn: [...held.keys()] } }] };
+  return { confirmedOnly, who, held, notHeld, sendable: { AND: [sendableWhere(confirmedOnly, who), notHeld] } };
 }
 
 /**
@@ -320,7 +356,10 @@ export interface OutreachOptions {
 export type OutreachEvent =
   | { type: 'inbox'; summary: InboxSummary }
   | { type: 'inbox-failed'; reason: string }
-  | { type: 'plan'; dryRun: boolean; followups: number; initial: number; waiting: number; unconfirmed: number; closed: number; wrongType: number; leftToday: number; total: number }
+  | {
+      type: 'plan'; dryRun: boolean; followups: number; initial: number;
+      waiting: number; unconfirmed: number; closed: number; wrongType: number; sameDomain: number; leftToday: number; total: number;
+    }
   | { type: 'email'; done: number; total: number; outcome: SendOutcome }
   | { type: 'waiting'; ms: number }
   | { type: 'stopped'; reason: string };
@@ -334,7 +373,10 @@ export interface OutreachSummary {
   /** May have gone out: the Sent folder tells, or you do. */
   unknown: number;
   skipped: number;
-  /** Approved contacts held back: a conversation is going with their company, it has shut down, their mailbox isn't confirmed, or "Who to email" leaves them out. */
+  /**
+   * Approved contacts held back: a conversation is going with their company, it has shut down, another one with its email
+   * domain comes first, their mailbox isn't confirmed, or "Who to email" leaves them out.
+   */
   waiting: number;
   /** Sent today to the companies found for you, of DAILY_LIMIT. */
   sentToday: number;
@@ -427,7 +469,7 @@ async function sendingRun(options: OutreachOptions): Promise<OutreachSummary> {
   const left: Record<Lane, number> = { yours: await leftIn('yours'), found: await leftIn('found') };
   const followups = options.followups !== false && (inboxChecked || dryRun) ? await dueFollowups() : [];
   const { queue, ...waits }: InitialQueue =
-    options.initial !== false ? await initialQueue(confirmedOnly) : { queue: [], waiting: 0, unconfirmed: 0, closed: 0, wrongType: 0 };
+    options.initial !== false ? await initialQueue(confirmedOnly) : { queue: [], waiting: 0, unconfirmed: 0, closed: 0, wrongType: 0, sameDomain: 0 };
   summary.waiting = waits.waiting;
   const plan = planEmails(followups, queue, left, options.limit);
   emit({ type: 'plan', dryRun, followups: followups.length, initial: queue.length, ...waits, leftToday: left.yours + left.found, total: plan.length });
@@ -540,8 +582,10 @@ export async function outreachStatus() {
     unconfirmed: queue.unconfirmed,
     // Approved, but their company has shut down...
     closed: queue.closed,
-    // ...or "Who to email" leaves it out.
+    // ..."Who to email" leaves it out...
     wrongType: queue.wrongType,
+    // ...or another one with the same email domain comes first.
+    sameDomain: queue.sameDomain,
     confirmedOnly,
     followupsDue: followups.length,
     counts: Object.fromEntries(byStatus.map((row) => [row.status, row._count])) as Partial<Record<LeadStatus, number>>,

@@ -698,7 +698,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
 
     if (q.view !== 'rejected') {
       // One card per company, the ones whose email can go out first; its other contacts ride along to switch to.
-      const { groups, holds } = await reviewGroups(q);
+      const { groups, holds, held } = await reviewGroups(q);
       const page = groups.slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
       const ids = page.flatMap((group) => [group.best.id, ...group.others.map((lead) => lead.id)]);
       const rows = new Map((await prisma.lead.findMany({ where: { id: { in: ids } }, include })).map((row) => [row.id, row]));
@@ -706,7 +706,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         const best = rows.get(group.best.id);
         if (!best) return [];
         const alternates = group.others.map((lead) => rows.get(lead.id)).filter((row): row is LeadRow => row !== undefined);
-        const withHold = (row: LeadRow) => ({ ...view(row), hold: holds.get(row.id) ?? null });
+        const withHold = (row: LeadRow) => ({ ...view(row), hold: holds.get(row.id) ?? null, sameDomain: held.get(row.companyId ?? 0) ?? null });
         return [{ ...withHold(best), alternates: alternates.map(withHold) }];
       });
       return { total: groups.length, page: q.page, pageSize: q.pageSize, minScore: env.MIN_SCORE, perCompany: true, items };

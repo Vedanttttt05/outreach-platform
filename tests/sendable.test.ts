@@ -23,6 +23,9 @@ describe('holdFor', () => {
     expect(holdFor(lead(1, 1, null), free)).toBe('unchecked');
     expect(holdFor(lead(1, 1, 'invalid'), free)).toBe('gone');
     expect(holdFor(lead(1, 1, 'valid'), { ...free, inTouch: true })).toBe('in_touch');
+    expect(holdFor(lead(1, 1, 'valid'), { ...free, sameDomain: true })).toBe('same_domain');
+    // Whatever its mailbox: nobody there is emailed.
+    expect(holdFor(lead(1, 1, 'unknown'), { ...free, sameDomain: true })).toBe('same_domain');
   });
 
   it('follows the same exceptions as sending: your own companies, and SEND_UNCONFIRMED', () => {
@@ -36,6 +39,12 @@ describe('groupBySendability', () => {
   it('puts companies that can be emailed first, then the best score', () => {
     const { groups } = groupBySendability([lead(1, 1, 'unknown', { score: 9 }), lead(2, 2, 'valid', { score: 5 }), lead(3, 3, 'valid', { score: 6 }), lead(4, 4, 'valid', { score: 8 })], new Set([4]), true);
     expect(groups.map((g) => [g.best.id, g.hold])).toEqual([[3, null], [2, null], [1, 'unconfirmed'], [4, 'in_touch']]);
+  });
+
+  it('puts a company that waits for another one with its email domain with those that cannot, whatever its score', () => {
+    const { groups, holds } = groupBySendability([lead(1, 1, 'valid', { score: 9 }), lead(2, 1, 'valid'), lead(3, 2, 'valid', { score: 5 })], new Set(), true, 'everyone', new Set([1]));
+    expect(groups.map((g) => [g.best.id, g.hold])).toEqual([[3, null], [1, 'same_domain']]);
+    expect(holds.get(2)).toBe('same_domain');
   });
 
   it('picks the contact who can be emailed over a better one who cannot', () => {

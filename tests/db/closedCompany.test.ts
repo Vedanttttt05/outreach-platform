@@ -71,7 +71,7 @@ describe.each([
 
     const { queue, ...waits } = await initialQueue(true);
     expect(queue.map((lead) => lead.email).sort()).toEqual([open.email, kept.email, 'ravi@nowhere.example'].sort());
-    expect(waits).toEqual({ waiting: 2, unconfirmed: 0, closed: 2, wrongType: 0 });
+    expect(waits).toEqual({ waiting: 2, unconfirmed: 0, closed: 2, wrongType: 0, sameDomain: 0 });
     for (const who of WHO_TO_EMAIL) {
       const sendable = await prisma.lead.findMany({ where: { AND: [sendableWhere(true, who), { companyId: { not: null } }] }, select: { email: true } });
       expect(sendable.map((lead) => lead.email).sort(), who).toEqual([open.email, kept.email].sort());

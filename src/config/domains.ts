@@ -77,6 +77,26 @@ export const FREE_EMAIL_DOMAINS: readonly string[] = [
   'mail.com', 'yandex.com', 'inbox.com',
 ];
 
+/**
+ * Domains whose addresses belong to all sorts of companies and people, so that two companies having one in common says
+ * nothing about them (services/sameDomain.ts). Their subdomains count too.
+ */
+export const SHARED_EMAIL_DOMAINS: readonly string[] = [
+  ...FREE_EMAIL_DOMAINS,
+  // More mailbox providers, and the same ones in other countries.
+  'yahoo.co.uk', 'yahoo.fr', 'yahoo.de', 'yahoo.it', 'yahoo.es', 'yahoo.ca', 'yahoo.com.au', 'yahoo.com.br', 'yahoo.com.sg', 'yahoo.co.id', 'yahoo.co.jp',
+  'hotmail.co.uk', 'hotmail.fr', 'hotmail.de', 'hotmail.it', 'hotmail.es', 'hotmail.ca', 'outlook.fr', 'outlook.de', 'outlook.es',
+  'live.co.uk', 'live.fr', 'live.nl', 'live.ca', 'live.com.au', 'mac.com', 'gmx.net', 'gmx.de', 'gmx.at', 'gmx.ch', 'web.de', 'pm.me',
+  'tutanota.com', 'tuta.com', 'fastmail.com', 'hey.com', 'zoho.com', 'zoho.in', 'yandex.ru', 'mail.ru', 'qq.com', '163.com', '126.com', 'naver.com',
+  // Internet providers.
+  'vsnl.com', 'vsnl.net', 'vsnl.net.in', 'bsnl.in', 'bsnl.net.in', 'mtnl.net.in', 'sify.com', 'satyam.net.in', 'eth.net', 'hathway.net',
+  'airtelmail.in', 'dataone.in', 'sancharnet.in', 'comcast.net', 'verizon.net', 'att.net', 'sbcglobal.net', 'bellsouth.net', 'cox.net',
+  'btinternet.com', 'virginmedia.com', 'sky.com', 't-online.de', 'orange.fr', 'wanadoo.fr', 'free.fr', 'libero.it', 'bigpond.com',
+  'optusnet.com.au', 'shaw.ca', 'rogers.com',
+  // gmail.com misspelt in a listing.
+  'gamil.com', 'gmial.com', 'gmai.com', 'gmail.co', 'gmail.in',
+];
+
 /** Second-level suffixes, so "mail.acme.co.in" is recognized as belonging to "acme". */
 export const MULTI_PART_TLDS: readonly string[] = [
   'co.in', 'org.in', 'net.in', 'firm.in', 'gen.in', 'ind.in', 'ac.in', 'edu.in', 'gov.in', 'res.in',

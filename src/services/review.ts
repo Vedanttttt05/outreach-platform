@@ -9,12 +9,12 @@ import { NOT_SHUT_DOWN } from './closedCompany.js';
 import { productWhere } from './companyType.js';
 import { hiringWhere } from './openings.js';
 import { openEmails, takeBack } from './outbox.js';
-import { holdFor, sendableWhere, type Hold } from './outreach.js';
-import { companiesInTouch, COMPANY_IN_TOUCH, firstEmailsConfirmedOnly } from './sendRules.js';
+import { firstEmailRules, holdFor, type FirstEmailRules, type Hold } from './outreach.js';
+import { companiesInTouch, COMPANY_IN_TOUCH } from './sendRules.js';
 import { MAILBOX_NOT_GONE } from './rescore.js';
 import { activeField } from './activeProfile.js';
 import { compareContacts, rankByCompany, RANKED_LEAD_SELECT, type CompanyGroup, type RankedLead } from './priority.js';
-import { rightTypeLeadWhere, whoToEmail, type WhoToEmail } from './whoToEmail.js';
+import { rightTypeLeadWhere, type WhoToEmail } from './whoToEmail.js';
 
 /** Statuses a person can move a lead between before it's contacted. */
 const REVIEWABLE: readonly LeadStatus[] = ['NEW', 'READY', 'REJECTED'];
@@ -140,15 +140,18 @@ export const LEAD_COMPANY_SELECT = {
 /**
  * Companies with their contacts, the ones that can be emailed now first, then the ones that could be if you
  * said so ("Who to email" leaves them out). Within a company, a contact who can be emailed comes before a
- * better one who can't. `holds` has the reason for every contact.
+ * better one who can't. `sameDomain`: the companies that wait because of another one with the same email domain.
+ * `holds` has the reason for every contact.
  */
 export function groupBySendability(
   leads: readonly RankedLead[],
   inTouch: ReadonlySet<number>,
   confirmedOnly: boolean,
   who: WhoToEmail = 'everyone',
+  sameDomain: Pick<ReadonlySet<number>, 'has'> = new Set(),
 ): { groups: ReviewGroup[]; holds: Map<number, Hold | null> } {
-  const hold = (lead: RankedLead, to: WhoToEmail) => holdFor(lead, { inTouch: lead.companyId !== null && inTouch.has(lead.companyId), confirmedOnly, who: to });
+  const isIn = (companies: Pick<ReadonlySet<number>, 'has'>, { companyId }: RankedLead) => companyId !== null && companies.has(companyId);
+  const hold = (lead: RankedLead, to: WhoToEmail) => holdFor(lead, { inTouch: isIn(inTouch, lead), sameDomain: isIn(sameDomain, lead), confirmedOnly, who: to });
   const holds = new Map(leads.map((lead) => [lead.id, hold(lead, who)]));
   const groups = rankByCompany(leads).map((group) => {
     const contacts = [group.best, ...group.others];
@@ -164,12 +167,12 @@ export function groupBySendability(
  * The review queue, or the approved list, one entry per company (its best contact, plus the others to switch
  * to): companies that can be emailed now first, each part best company first. See services/priority.ts.
  */
-export async function reviewGroups(filters: LeadFilters): Promise<{ groups: ReviewGroup[]; holds: Map<number, Hold | null> }> {
-  const leads = await prisma.lead.findMany({ where: leadWhere(filters), select: RANKED_LEAD_SELECT });
-  const [inTouch, confirmedOnly, who] = await Promise.all([companiesInTouch(leads.map((lead) => lead.companyId)), firstEmailsConfirmedOnly(), whoToEmail()]);
-  const { groups, holds } = groupBySendability(leads, inTouch, confirmedOnly, who);
+export async function reviewGroups(filters: LeadFilters): Promise<{ groups: ReviewGroup[]; holds: Map<number, Hold | null>; held: FirstEmailRules['held'] }> {
+  const [leads, { confirmedOnly, who, held }] = await Promise.all([prisma.lead.findMany({ where: leadWhere(filters), select: RANKED_LEAD_SELECT }), firstEmailRules()]);
+  const inTouch = await companiesInTouch(leads.map((lead) => lead.companyId));
+  const { groups, holds } = groupBySendability(leads, inTouch, confirmedOnly, who, held);
   const wanted = filters.send === 'now' ? groups.filter((g) => g.hold === null) : filters.send === 'held' ? groups.filter((g) => g.hold !== null) : groups;
-  return { groups: wanted, holds };
+  return { groups: wanted, holds, held };
 }
 
 async function getReviewableLead(id: number) {
@@ -234,14 +237,13 @@ export async function approveLeads(ids: readonly number[]): Promise<number> {
 /**
  * Approves every queued contact with an opening line at companies scoring at least `minScore`. Only a
  * company's best contact is emailed; the others wait, and are used only if that one bounces. With `sendableOnly`,
- * contacts who wouldn't get an email yet stay in Review. Shared inboxes, and companies that have shut down or that
- * "Who to email" leaves out, always stay: they're for you to look at one by one.
+ * contacts who wouldn't get an email yet stay in Review. Shared inboxes, and companies that have shut down, that "Who to
+ * email" leaves out or that wait for another one with their email domain, always stay: they're for you to look at one by one.
  */
 export async function approveAll(minScore: number, city?: CityFilter, sendableOnly = false): Promise<number> {
-  const who = await whoToEmail();
-  const sendable = sendableOnly ? [sendableWhere(await firstEmailsConfirmedOnly(), who)] : [];
+  const { who, notHeld, sendable } = await firstEmailRules();
   const where: Prisma.LeadWhereInput = {
-    AND: [leadWhere({ view: 'review', city, minScore }), HAS_LINE, directContact(), NOT_SHUT_DOWN, rightTypeLeadWhere(who), ...sendable],
+    AND: [leadWhere({ view: 'review', city, minScore }), HAS_LINE, directContact(), NOT_SHUT_DOWN, notHeld, rightTypeLeadWhere(who), ...(sendableOnly ? [sendable] : [])],
   };
   const { count } = await prisma.lead.updateMany({ where, data: { status: 'READY', reviewedAt: new Date() } });
   return count;
@@ -273,10 +275,11 @@ export const inAutoApproveArea = (city: string | null, locality: string | null, 
  * scoring at least that, become READY without a review. Contacts that don't look like a person's own
  * mailbox (autoApproveProblem), or whose mail server didn't confirm the mailbox (unless SEND_UNCONFIRMED),
  * stay in Review, as do companies you added yourself (you'll want to read what they get) and those that have shut
- * down or that "Who to email" leaves out. Returns how many (0 when disabled).
+ * down, that "Who to email" leaves out or that wait for another one with their email domain. Returns how many (0 when disabled).
  */
 export async function autoApprove(): Promise<number> {
   if (env.AUTO_APPROVE_MIN_SCORE === undefined) return 0;
+  const { who, notHeld } = await firstEmailRules();
   const candidates = await prisma.lead.findMany({
     where: {
       AND: [
@@ -285,7 +288,8 @@ export async function autoApprove(): Promise<number> {
         HAS_LINE,
         { company: { pickedAt: null } },
         NOT_SHUT_DOWN,
-        rightTypeLeadWhere(await whoToEmail()),
+        notHeld,
+        rightTypeLeadWhere(who),
         // Unconfirmed mailboxes get no first email (SEND_UNCONFIRMED), so they wait in Review.
         env.SEND_UNCONFIRMED ? {} : { mailboxCheck: 'valid' },
       ],
@@ -352,7 +356,7 @@ const countCompanies = async (where: Prisma.LeadWhereInput): Promise<number> =>
   (await prisma.lead.groupBy({ by: ['companyId'], where, _count: true })).reduce((sum, group) => sum + (group.companyId === null ? group._count : 1), 0);
 
 export async function reviewCounts(city?: CityFilter) {
-  const sendable = sendableWhere(await firstEmailsConfirmedOnly(), await whoToEmail());
+  const { sendable } = await firstEmailRules();
   const count = (where: Prisma.LeadWhereInput) => prisma.lead.count({ where });
   const [toReview, sharedOnly, products, contacts, withoutLine, ruleBased, ready, rejected, canSend, readyCompanies, readySendable] = await Promise.all([
     companiesToReview(city),

@@ -60,6 +60,13 @@ describe('an email doesn’t go out', async () => {
   }, 'is taken back');
   holds('to a contact you rejected', { hold: setStatus('REJECTED'), because: "isn't approved any more", lift: setStatus('READY') }, 'is taken back');
   holds('to a company where someone else got one', { hold: colleagues('SENT'), because: 'already in touch', lift: noColleagues }, 'is taken back');
+  holds('to a company with the same email domain as another one that got one', {
+    hold: async (leads) => {
+      for (const { email } of leads) await contact(await company(`Also ${email}`), { email: `other-${email}`, status: 'SENT' });
+    },
+    because: /^you are already in touch with Also asha\d+@(\S+), which has the same email domain \(\1\)/,
+    lift: () => prisma.lead.deleteMany({ where: { email: { startsWith: 'other-' } } }),
+  }, 'is taken back');
   holds('to a company you talk to on LinkedIn', {
     hold: async (leads) => {
       for (const lead of leads) await prisma.conversation.create({ data: { companyId: lead.companyId!, channel: 'linkedin', repliedAt: new Date() } });
@@ -78,6 +85,21 @@ describe('an email doesn’t go out', async () => {
       because: 'inbox has to be checked',
       lift: () => undefined, // the next run checks it
     }, 'is taken back');
+  });
+
+  it('to both of two companies with the same email domain, also when both emails were saved already', async () => {
+    const leads = [await approved('Shelfwise'), await approved('Shelfwise Analytics', { email: 'hr@shelfwise.example' })];
+    for (const lead of leads) await leftBehind(lead);
+    await tendUntil(async () => expect(await prisma.emailLog.count({ where: { sentAt: null } })).toBe(0));
+    await run();
+    expect(server.accepted).toHaveLength(1);
+    expect((await prisma.lead.findMany()).map((lead) => lead.status).sort()).toEqual(['READY', 'SENT']);
+  });
+
+  it('…except follow-ups: they go on to two such companies that both got a first email before', async () => {
+    const leads = [await emailedBefore('Shelfwise'), await emailedBefore('Shelfwise Analytics', { email: 'hr@shelfwise.example' })];
+    expect(await run()).toMatchObject({ sent: 2, followupsSent: 2 });
+    expect(server.accepted.map((email) => email.to).sort()).toEqual(leads.map((lead) => lead.email).sort());
   });
 
   it('from another Gmail account than the one it was written for', async () => {

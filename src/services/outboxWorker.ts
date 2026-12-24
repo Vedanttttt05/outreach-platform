@@ -11,6 +11,7 @@ import {
   describePause, gate, gmailLogin, openEmails, openOutbox, outboxPause, settledByItself, takeBack, takenBack, untilWoken, whyFailed,
   type OpenEmail, type SavedEmail,
 } from './outbox.js';
+import { inTouchAtDomain } from './sameDomain.js';
 import {
   ANSWERED, bounceState, chosenByYou, confirmedOnlyNow, IN_TOUCH, laneOf, mayGetFirstEmail, NO_BOUNCE_PROBLEM, outsideSendWindow, sendWindow, sentToday,
   todaysLimit, WITH_OPEN_EMAIL, type Lane,
@@ -75,6 +76,8 @@ export async function whyNot({ id, type, lead, email }: OpenEmail): Promise<stri
       prisma.lead.count({ where: { companyId, id: { not: lead.id }, OR: [{ status: { in: [...(type === 'INITIAL' ? IN_TOUCH : ANSWERED)] } }, WITH_OPEN_EMAIL] } }),
     ]);
     if (talking + others > 0) return 'you are already in touch with their company';
+    const same = type === 'INITIAL' ? await inTouchAtDomain(companyId) : null;
+    if (same) return `you are already in touch with ${same.name}, which has the same email domain (${same.domain})`;
   }
 
   const hold = await companyHoldNow(lead.id, type);
