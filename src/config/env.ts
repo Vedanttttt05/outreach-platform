@@ -172,6 +172,12 @@ export type SetupSetting = 'GMAIL_USER' | 'GMAIL_APP_PASSWORD' | 'SENDER_NAME' |
 /** Whether saving this setting in .env would have an effect (a real environment variable wins over it). */
 export const isGivenOutside = (key: SetupSetting): boolean => GIVEN.has(key);
 
+/**
+ * The environment without what .env added, for starting another copy of the app: that one reads .env itself, and
+ * would take settings passed on to it for ones given outside, which its Setup page can't change.
+ */
+export const givenEnvironment = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([key]) => GIVEN.has(key)));
+
 /** Checks changed settings (throws when one isn't valid) and returns what makes them count, without a restart. */
 export function checkSettings(values: Partial<Record<SetupSetting, string>>): () => void {
   const result = envSchema.safeParse({ ...process.env, ...values });

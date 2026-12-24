@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { env } from '../config/env.js';
+import { env, givenEnvironment } from '../config/env.js';
 import { sleep } from '../utils/delay.js';
 import { UserError } from '../utils/errors.js';
 import { isMainModule, runMain } from '../utils/lifecycle.js';
@@ -47,6 +47,7 @@ export function startInBackground(port: number): void {
   const log = openSync(CONSOLE_LOG, 'a');
   spawn(process.execPath, ['--import', 'tsx', 'src/server/index.ts', '--port', String(port)], {
     cwd: ROOT,
+    env: givenEnvironment(),
     detached: true,
     windowsHide: true,
     stdio: ['ignore', log, log],
