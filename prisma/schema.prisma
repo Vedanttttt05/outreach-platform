@@ -184,6 +184,10 @@ model Company {
   typeByYou           CompanyType?
   /// When you said to email it although "Who to email" leaves its type out.
   emailAnywayAt       DateTime?
+  /// What its own website says about having shut down, in its words (services/closedCompany.ts): nobody there is emailed.
+  closedNotice        String?
+  /// When you said that it's still open, whatever its website says.
+  openByYouAt         DateTime?
   /// Openings that match what you look for (services/openings.ts): [{ title, url, location, source }].
   openings            Json?
   /// What its emails ask for: "job" (a full-time role, templates/job-*.md) or "internship"; null is an internship.
