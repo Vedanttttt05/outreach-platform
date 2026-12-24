@@ -66,6 +66,12 @@ describe('an email nobody knows about', () => {
     const { lead } = await unknownEmail();
     const at = { id: lead.companyId!, domain: 'acme.example' };
     const colleague = await contact(at, { status: 'READY' });
+    // The Review page says why, and the company isn't on the LinkedIn list either.
+    await prisma.company.update({ where: { id: at.id }, data: { linkedinPeople: [{ name: 'Asha Rao', url: 'https://linkedin.com/in/asha', title: 'Founder' }] } });
+    const { groups } = await reviewGroups({ view: 'ready' });
+    expect(groups.map((group) => [group.best.companyId, group.hold])).toEqual([[at.id, 'in_touch']]);
+    expect(JSON.stringify(await linkedinToday())).not.toContain('Acme');
+    // Neither a first email nor a follow-up.
     const followedUp = await contact(at, { status: 'SENT', lastContactedAt: new Date(Date.now() - 6 * DAY) });
     await prisma.emailLog.create({ data: { leadId: followedUp.id, type: 'INITIAL', subject: 'Hi', body: 'Hi', messageId: '<old@mail.example>', sentAt: new Date(Date.now() - 6 * DAY) } });
     const other = await approved('Other');
@@ -73,11 +79,6 @@ describe('an email nobody knows about', () => {
     await run();
     expect(server.accepted.map((email) => email.to)).toEqual([other.email]);
     expect((await load(colleague.id)).status).toBe('READY');
-    // Not on LinkedIn either, and the Review page says why.
-    await prisma.company.update({ where: { id: at.id }, data: { linkedinPeople: [{ name: 'Asha Rao', url: 'https://linkedin.com/in/asha', title: 'Founder' }] } });
-    expect(JSON.stringify(await linkedinToday())).not.toContain('Acme');
-    const { groups } = await reviewGroups({ view: 'ready' });
-    expect(groups.find((group) => group.best.id === colleague.id || group.best.id === lead.id)?.hold).toBe('in_touch');
   });
 
   it('“It was sent” records it: the contact gets its follow-ups, and it counts', async () => {
