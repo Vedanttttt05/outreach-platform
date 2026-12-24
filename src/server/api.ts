@@ -71,7 +71,7 @@ import {
   setLeadStatus,
 } from '../services/review.js';
 import { FIRST_EMAILS, loadTemplate } from '../services/template.js';
-import { askToResend } from '../services/unsettled.js';
+import { askToResend, unsettledEmails } from '../services/unsettled.js';
 import { checkWatchlist, newOpenings, watchesOpenings } from '../services/watchlist.js';
 import { whoToEmail } from '../services/whoToEmail.js';
 import { errorMessage, UserError } from '../utils/errors.js';
@@ -337,7 +337,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
   });
 
   app.get('/api/overview', async () => {
-    const [{ cities, outside }, leadsByStatus, scores, hunterUsed, review, ollama, productCompanies, unreachable, applied, conversations, linkedin, maps, openings] = await Promise.all([
+    const [{ cities, outside }, leadsByStatus, scores, hunterUsed, review, ollama, productCompanies, unreachable, applied, conversations, linkedin, maps, openings, unsettled] = await Promise.all([
       cityStats(),
       prisma.lead.groupBy({ by: ['status'], _count: true }),
       prisma.$queryRaw<Array<{ score: number; count: number }>>`
@@ -352,6 +352,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       linkedinLeftToday(),
       searchMaps(),
       newOpenings(),
+      unsettledEmails(),
     ]);
     const sum = (key: 'companies' | 'enriched' | 'qualified' | 'leads') => cities.reduce((s, c) => s + c[key], outside?.[key] ?? 0);
     const mapSources: readonly string[] = activeField().targeting?.maps.sources ?? [];
@@ -391,6 +392,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       review,
       conversations,
       linkedin,
+      // Emails that may have gone out or failed: only you can settle them, on the Outreach page.
+      emailsNeedYou: unsettled.filter((email) => email.state !== 'waiting').length,
       // Openings for you at the companies you watch, first seen this week.
       openings: watchesOpenings() ? openings : null,
       scoreDistribution: scores,
@@ -752,7 +755,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         take: q.pageSize,
         include: {
           company: { select: { id: true, name: true, score: true, city: { select: { name: true } } } },
-          emailLogs: { select: { type: true, sentAt: true, subject: true }, orderBy: { sentAt: 'asc' } },
+          emailLogs: { where: { sentAt: { not: null } }, select: { type: true, sentAt: true, subject: true }, orderBy: { sentAt: 'asc' } },
           inboxEvents: { orderBy: { receivedAt: 'desc' }, take: 1 },
         },
       }),

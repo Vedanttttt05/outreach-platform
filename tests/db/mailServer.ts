@@ -11,7 +11,7 @@ import { GMAIL_IMAP, GMAIL_SMTP, type MailServer } from '../../src/config/sendin
  */
 export type Step = 'connect' | 'login' | 'recipient' | 'data' | 'body' | 'accepted' | 'told';
 /** What the server does there: hang up, or give this reply instead. Nothing: it goes on as usual. */
-export type Reaction = 'hang up' | `${number} ${string}` | void;
+export type Reaction = 'hang up' | `${number}${' ' | '-'}${string}` | void;
 
 export interface StoredEmail {
   raw: string;

@@ -116,6 +116,23 @@ describe('the lists', () => {
   });
 });
 
+describe('emails that need you', () => {
+  it('lists none on a computer that never sent any, and settles nothing twice', async () => {
+    expect(await get('/api/outreach/status')).toMatchObject({ unsettled: [], outboxPaused: null });
+    expect(await get('/api/overview')).toMatchObject({ emailsNeedYou: 0 });
+    for (const answer of ['sent', 'resend']) expect((await ask('POST', `/api/outreach/emails/1/${answer}`)).status).toBe(400);
+    expect(await ask('POST', '/api/outreach/resume')).toEqual({ status: 200, body: { ok: true } });
+  });
+
+  it('shows a contact without the email that is still under way', async () => {
+    const lead = await contact(await company('Acme'), { status: 'SENT', lastContactedAt: new Date('2026-12-01') });
+    const email = { leadId: lead.id, subject: 'Hi', body: 'Hi' };
+    await prisma.emailLog.create({ data: { ...email, type: 'INITIAL', messageId: '<1@mail.example>', sentAt: new Date('2026-12-01') } });
+    await prisma.emailLog.create({ data: { ...email, type: 'FOLLOWUP_1', messageId: '<2@mail.example>' } });
+    expect((await get('/api/outreach/leads')).items).toMatchObject([{ email: lead.email, emails: [{ type: 'INITIAL' }] }]);
+  });
+});
+
 describe('openings', () => {
   it('watches what you paste, checks it at once, and keeps your marks', async () => {
     await city('Pune', 18);

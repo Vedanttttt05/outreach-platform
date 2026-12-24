@@ -325,6 +325,8 @@ model EmailLog {
   queuedAt      DateTime?
   /// You asked to send it again, and it hasn't been handed to the outbox yet.
   resendAskedAt DateTime?
+  /// Handed to the outbox again after it may have gone out. From then on it can't be taken back.
+  resent        Boolean   @default(false)
 
   lead Lead @relation(fields: [leadId], references: [id], onDelete: Restrict)
 

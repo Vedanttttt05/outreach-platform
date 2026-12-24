@@ -8,7 +8,7 @@ import { createLogger } from '../utils/logger.js';
 import { inSendWindow, nextSendWindow, startOfDay } from '../utils/time.js';
 import { inboxCheckedAt, nextEmailAt, sendingPaused, takeEmailTurn } from './appSettings.js';
 import {
-  describePause, gate, gmailLogin, openEmails, openOutbox, outboxPause, OVER, settledByItself, takeBack, takenBack, untilWoken, whyFailed,
+  describePause, gate, gmailLogin, openEmails, openOutbox, outboxPause, settledByItself, takeBack, takenBack, untilWoken, whyFailed,
   type OpenEmail, type SavedEmail,
 } from './outbox.js';
 import {
@@ -61,12 +61,13 @@ export async function whyNobody(): Promise<{ reason: string; until: Date | null 
 }
 
 const STATUS_BEFORE: Record<EmailType, LeadStatus> = { INITIAL: 'READY', FOLLOWUP_1: 'SENT', FOLLOWUP_2: 'FOLLOWUP_1' };
+const OVER_BECAUSE: Partial<Record<LeadStatus, string>> = { REPLIED: 'answered', UNSUBSCRIBED: 'asked you to stop', BOUNCED: "can't be reached" };
 
 /** Why this email mustn't go out (any more, or not today), or null. */
 export async function whyNot({ id, type, lead, email }: OpenEmail): Promise<string | null> {
   const { companyId } = lead;
   if (email.from !== env.GMAIL_USER && !email.from.endsWith(`<${env.GMAIL_USER}>`)) return 'it was written for another Gmail account';
-  if (lead.status !== STATUS_BEFORE[type]) return `${lead.email} ${OVER.includes(lead.status) ? "answered or can't be reached" : "isn't approved any more"}`;
+  if (lead.status !== STATUS_BEFORE[type]) return `${lead.email} ${OVER_BECAUSE[lead.status] ?? "isn't approved any more"}`;
 
   if (companyId !== null) {
     const [talking, others] = await Promise.all([
@@ -205,6 +206,8 @@ async function nextWork(): Promise<number | null> {
 async function handOver(open: OpenEmail): Promise<number | null> {
   if (await whyNot(open)) return null;
   try {
+    // Noted first: whether the app dies in between or not, the outbox's state says the rest.
+    await prisma.emailLog.updateMany({ where: { id: open.id, sentAt: null }, data: { resent: true } });
     await (await openOutbox()).resolve(open.outboxId, 'resend');
     await prisma.emailLog.updateMany({ where: { id: open.id, sentAt: null }, data: { resendAskedAt: null } });
     return Date.now();

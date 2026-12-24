@@ -111,6 +111,9 @@ function today(data, pilot) {
               html`<a class="btn btn-sm ${talks.overdue ? 'btn-primary' : ''}" href="#/outreach?view=replied">Answer</a>`,
             )
           : ''}
+        ${data.emailsNeedYou
+          ? item('alert', 'tone-warn', `${plural(data.emailsNeedYou, 'email needs', 'emails need')} you`, 'It didn’t go out, or nobody knows whether it did. Nobody else at that company gets one until you decide.', html`<a class="btn btn-sm" href="#/outreach">Decide</a>`)
+          : ''}
         ${talks.due ? item('clock', 'tone-warn', `${plural(talks.due, 'date', 'dates')} today or passed`, 'A call, interview or deadline you noted.', html`<a class="btn btn-sm" href="#/outreach?view=replied">See</a>`) : ''}
         ${item(
           'checkSquare',

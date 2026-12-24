@@ -142,7 +142,7 @@ export async function saveEmail(leadId: number, type: EmailType, email: Omit<Out
 }
 
 const OPEN_SELECT = {
-  id: true, type: true, queuedAt: true, resendAskedAt: true, outboxId: true,
+  id: true, type: true, queuedAt: true, resendAskedAt: true, resent: true, outboxId: true,
   lead: {
     select: {
       id: true, email: true, name: true, status: true, emailSource: true, mailboxCheck: true, companyId: true,
@@ -255,8 +255,18 @@ export async function recordFailed(email: OutboxEmail): Promise<void> {
   else tell(`An email to ${email.to} didn't go out: ${whyFailed(email)}. It's on the Outreach page.`);
 }
 
-/** The outbox's words for a problem, without the error code in front. */
-const words = (detail: string): string => detail.replace(/^E[A-Z]+: /, '').replace(/\.$/, '');
+/**
+ * A problem in the mail server's own words. "EMESSAGE: Message failed: 552-5.7.0 This was blocked 552 5.7.0 as spam
+ * x1si42 - gsmtp" becomes "552 5.7.0 This was blocked as spam": one code, and no request number of Gmail's.
+ */
+const words = (detail: string): string =>
+  detail
+    .replace(/^E[A-Z]+: /, '')
+    .replace(/^[^:]*: (?=\d{3}[ -])/, '')
+    .replace(/^(\d{3})-/, '$1 ')
+    .replace(/ \d{3}[ -]\d\.\d{1,3}\.\d{1,3} +/g, ' ')
+    .replace(/ \S+ - gsmtp$/, '')
+    .replace(/\.$/, '');
 export const whyFailed = (email: OutboxEmail): string => words(email.error ?? 'the reason is not known');
 
 /** Their mailbox doesn't exist, or refuses the email: they never get another one. */

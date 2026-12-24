@@ -3596,6 +3596,34 @@ label.btn:focus-within {
   outline-offset: 2px;
 }
 
+/* ─── Emails that need you ───────────────────────────────────────────────── */
+
+.need-you .today-list li {
+  align-items: flex-start;
+}
+
+.need-you .grow {
+  overflow-wrap: anywhere;
+}
+
+.need-you .actions {
+  flex: none;
+}
+
+@media (max-width: 900px) {
+  .need-you .today-list li {
+    flex-wrap: wrap;
+  }
+
+  .need-you .grow {
+    flex: 1 1 calc(100% - 42px);
+  }
+
+  .need-you .actions {
+    margin-left: 42px;
+  }
+}
+
 /* ─── Openings ───────────────────────────────────────────────────────────── */
 
 .openings-page {

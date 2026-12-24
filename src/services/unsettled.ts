@@ -2,7 +2,7 @@ import { env } from '../config/env.js';
 import { OUTBOX } from '../config/sending.js';
 import { prisma, type EmailType } from '../db/client.js';
 import { formatLocal } from '../utils/time.js';
-import { changedMeanwhile, openEmail, openEmails, openOutbox, OVER, settledByItself, takeBack, wakeOutbox, whyFailed, type OpenEmail } from './outbox.js';
+import { changedMeanwhile, openEmail, openEmails, openOutbox, OVER, settledByItself, wakeOutbox, whyFailed, type OpenEmail } from './outbox.js';
 import { waitsForResend, whyNobody, whyNot } from './outboxWorker.js';
 
 // The Outreach page's list of emails that aren't settled: they may have gone out, failed, or wait. And "Resend"
@@ -36,9 +36,12 @@ const isDone = ({ email, lead }: OpenEmail): boolean =>
 /** Every email that isn't settled, the ones that need you first. */
 export async function unsettledEmails(): Promise<UnsettledEmail[]> {
   const open = (await openEmails()).filter((one) => !isDone(one));
-  const nobody = open.length > 0 ? ((await whyNobody())?.reason ?? null) : null;
-  const emails = await Promise.all(
-    open.map(async (one) => ({
+  if (open.length === 0) return [];
+  const [nobody, reasons] = await Promise.all([whyNobody(), Promise.all(open.map((one) => whyNot(one)))]);
+  const stuck = open.map((one, i) => isResend(one) && !one.resendAskedAt && reasons[i] !== null);
+  const emails = open.map((one, i): UnsettledEmail => {
+    const waitsFor = nobody?.reason ?? (isResend(one) ? null : (reasons[i] ?? (stuck.includes(true) ? 'another email holds up the outbox' : null)));
+    return {
       id: one.id,
       resendAsked: waitsForResend(one),
       type: one.type,
@@ -46,30 +49,28 @@ export async function unsettledEmails(): Promise<UnsettledEmail[]> {
       name: one.lead.name,
       company: one.lead.company && { id: one.lead.company.id, name: one.lead.company.name },
       since: one.queuedAt,
-      ...(await describe(one, nobody)),
-    })),
-  );
+      ...(stuck[i]
+        ? { state: 'stuck', detail: `You asked to resend it, but ${reasons[i]}. The outbox can't take a resend back, so all other emails wait for this one.` }
+        : describe(one, waitsFor ? `It has to wait: ${waitsFor.replace(/\.$/, '')}.` : 'It goes out next.')),
+    };
+  });
   return emails.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.id - b.id);
 }
 
-async function describe(one: OpenEmail, nobody: string | null): Promise<Pick<UnsettledEmail, 'state' | 'detail'>> {
+/** It waits in the outbox once more after it may have gone out: if it mustn't go now, it holds up all the others. */
+const isResend = ({ resent, email }: OpenEmail): boolean => resent && email.state === 'queued';
+
+/** What happened to it. `next` says whether it goes out next, if it's in the queue. */
+function describe(one: OpenEmail, next: string): Pick<UnsettledEmail, 'state' | 'detail'> {
   const { email } = one;
-  /** Whether it goes out next, or what for it has to wait. */
-  const waits = (reason: string | null) => (reason ? `It has to wait: ${reason.replace(/\.$/, '')}.` : 'It goes out next.');
   switch (email.state) {
-    case 'unknown': {
-      const next = waitsForResend(one) ? `You asked to resend it. ${waits(nobody ?? (await whyNot(one)))}` : whatSentSays(one);
-      return { state: 'unknown', detail: `${howLost(one)}, so nobody knows whether they got it. ${next}` };
-    }
+    case 'unknown':
+      return { state: 'unknown', detail: `${howLost(one)}, so nobody knows whether they got it. ${waitsForResend(one) ? `You asked to resend it. ${next}` : whatSentSays(one)}` };
     case 'failed':
       if (!email.retryAt) return { state: 'failed', detail: `It didn't go out: ${whyFailed(email)}.` };
       return { state: 'waiting', detail: `It didn't go out: ${whyFailed(email)}. It is tried again from ${at(email.retryAt)}.` };
-    case 'queued': {
-      const reason = one.resendAskedAt ? null : await whyNot(one);
-      // One that was never tried is just taken back.
-      if (reason && email.attempt > 0) return { state: 'stuck', detail: `You asked to resend it, but ${reason}. The outbox can't take a resend back, so all other emails wait for this one.` };
-      return { state: 'waiting', detail: waits(nobody ?? reason) };
-    }
+    case 'queued':
+      return { state: 'waiting', detail: next };
     default:
       return { state: 'waiting', detail: 'It is being sent.' };
   }
@@ -86,7 +87,7 @@ function whatSentSays({ email }: OpenEmail): string {
   if (!sentCheck || sentCheck.at < unknownSince!) return 'The app looks for it in your Sent folder.';
   if (sentCheck.result === 'error') return `The app couldn't read your Sent folder (${sentCheck.error}) and keeps trying.`;
   if (sentCheck.at.getTime() < last) return `It isn't in your Sent folder so far. The app looks again until ${at(last)}.`;
-  return "It isn't in your Sent folder.";
+  return "It isn't in your Sent folder, so it probably didn't go out.";
 }
 
 /**
@@ -98,13 +99,8 @@ export async function askToResend(id: number): Promise<void> {
   const { state } = open.email;
   if (state === 'failed') await (await openOutbox()).retry(open.outboxId).catch(changedMeanwhile);
   // By the database's clock, as the time since when nobody knows. For one that is stuck: let it go anyway.
-  else if (state === 'unknown' || (state === 'queued' && (await isStuck(open)))) {
+  else if (state === 'unknown' || (isResend(open) && (await whyNot(open)))) {
     await prisma.$executeRaw`UPDATE "EmailLog" SET "resendAskedAt" = now() AT TIME ZONE 'UTC' WHERE id = ${id} AND "sentAt" IS NULL`;
   }
   wakeOutbox();
-}
-
-async function isStuck(open: OpenEmail): Promise<boolean> {
-  const reason = await whyNot(open);
-  return reason !== null && !(await takeBack(open, reason));
 }

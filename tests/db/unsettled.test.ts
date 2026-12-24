@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prisma, type Lead } from '../../src/db/client.js';
 import { checkInbox } from '../../src/services/inbox.js';
 import { linkedinToday } from '../../src/services/linkedinToday.js';
-import { answerSent, openEmails, openOutbox } from '../../src/services/outbox.js';
+import { answerSent, gate, openEmails } from '../../src/services/outbox.js';
 import { whyStopped } from '../../src/services/outboxWorker.js';
 import { dueFollowups, outreachResults, outreachStatus } from '../../src/services/outreach.js';
 import { reviewGroups } from '../../src/services/review.js';
@@ -53,7 +53,7 @@ describe('an email nobody knows about', () => {
     const [email] = await unsettledEmails();
     expect(email).toMatchObject({ id, state: 'unknown', type: 'INITIAL', to: lead.email, name: 'Asha Rao', company: { name: 'Acme' }, resendAsked: false });
     expect(email!.detail).toMatch(/^The connection to Gmail broke off while it was being sent, so nobody knows whether they got it\. /);
-    await tendUntil(async () => expect((await unsettledEmails())[0]!.detail).toContain("It isn't in your Sent folder."));
+    await tendUntil(async () => expect((await unsettledEmails())[0]!.detail).toContain("It isn't in your Sent folder, so it probably didn't go out."));
     // It isn't counted as sent, but it may have been: it uses up one of today's emails.
     expect(await sentToday('found')).toBe(0);
     expect(await outreachResults()).toMatchObject({ sent: 0 });
@@ -155,7 +155,7 @@ describe('an email that failed', () => {
     server.onStep = (step) => (step === 'recipient' ? '451 4.3.0 Try again later' : undefined);
     const { events } = await run();
     expect(events.find((event) => event.type === 'email')).toMatchObject({ outcome: { status: 'failed', reason: expect.stringContaining('It is tried again by itself') } });
-    expect(await unsettledEmails()).toMatchObject([{ state: 'waiting', detail: expect.stringMatching(/^It didn't go out: .*451 4\.3\.0 Try again later.* It is tried again from /) }]);
+    expect(await unsettledEmails()).toMatchObject([{ state: 'waiting', detail: expect.stringMatching(/^It didn't go out: 451 4\.3\.0 Try again later\. It is tried again from /) }]);
     server.onStep = () => undefined;
     await tendUntil(async () => expect((await load(lead.id)).status).toBe('SENT'));
     expect(receivedBy(lead)).toBe(1);
@@ -163,10 +163,15 @@ describe('an email that failed', () => {
 
   it('waits for you when the server refuses its content, and “Resend” tries again', async () => {
     const lead = await approved('Acme');
-    server.onStep = (step) => (step === 'body' ? '552 5.7.0 This message was blocked because its content presents a potential security issue' : undefined);
+    // As Gmail writes it: a code on every line, and a number of its own at the end.
+    server.onStep = (step) =>
+      step === 'body' ? '552-5.7.0 This message was blocked because its content presents a potential\r\n552-5.7.0 security issue. For more, go to\r\n552 5.7.0  https://support.google.com/mail/?p=BlockedMessage a1-2002si9442531b3a.77 - gsmtp' : undefined;
     expect(await run()).toMatchObject({ failed: 1 });
     const [email] = await unsettledEmails();
-    expect(email).toMatchObject({ state: 'failed', detail: expect.stringMatching(/^It didn't go out: .*552 5\.7\.0 This message was blocked/) });
+    expect(email).toMatchObject({
+      state: 'failed',
+      detail: "It didn't go out: 552 5.7.0 This message was blocked because its content presents a potential security issue. For more, go to https://support.google.com/mail/?p=BlockedMessage.",
+    });
     // The next run doesn't try it again by itself.
     expect(await run()).toMatchObject({ failed: 0, sent: 0 });
     server.onStep = () => undefined;
@@ -179,9 +184,15 @@ describe('an email that failed', () => {
 describe('a resend that mustn’t go out any more', () => {
   it('can’t be taken back, so everything waits, and the page says so', async () => {
     const { lead, id } = await unknownEmail();
-    // They answered in the moment between the hand-over and the next try.
-    await (await openOutbox()).resolve((await openEmails())[0]!.outboxId, 'resend');
-    await prisma.lead.update({ where: { id: lead.id }, data: { status: 'REPLIED' } });
+    // They answer after it was handed to the outbox, and before the outbox asks whether it may send.
+    const { maySend } = gate;
+    gate.maySend = async () => {
+      gate.maySend = maySend;
+      await prisma.lead.update({ where: { id: lead.id }, data: { status: 'REPLIED' } });
+      return maySend();
+    };
+    await askToResend(id);
+    await tendUntil(async () => expect(await unsettledEmails()).toMatchObject([{ id, state: 'stuck' }]));
     const other = await approved('Other');
     const { sent, stoppedBecause } = await run();
     expect(sent).toBe(0);
@@ -189,10 +200,17 @@ describe('a resend that mustn’t go out any more', () => {
     expect(await whyStopped()).toBe(stoppedBecause);
     expect(server.accepted).toEqual([]);
     expect((await load(other.id)).status).toBe('READY');
-    expect(await unsettledEmails()).toMatchObject([{ id, state: 'stuck', detail: expect.stringContaining("The outbox can't take a resend back, so all other emails wait for this one.") }]);
+    const waiting = await approved('Waits');
+    await leftBehind(waiting);
+    expect(await unsettledEmails()).toMatchObject([
+      { id, state: 'stuck', detail: `You asked to resend it, but ${lead.email} answered. The outbox can't take a resend back, so all other emails wait for this one.` },
+      { state: 'waiting', to: waiting.email, detail: 'It has to wait: another email holds up the outbox.' },
+    ]);
     // You let it go, and the others follow.
     await askToResend(id);
+    expect(await unsettledEmails()).toMatchObject([{ id, state: 'waiting', detail: 'It goes out next.' }, { state: 'waiting', detail: 'It goes out next.' }]);
     await tendUntil(async () => expect(receivedBy(lead)).toBe(1));
+    await tendUntil(async () => expect(receivedBy(waiting)).toBe(1));
     await run();
     expect(receivedBy(other)).toBe(1);
     expect((await load(lead.id)).status).toBe('REPLIED');

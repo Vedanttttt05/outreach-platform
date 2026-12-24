@@ -54,10 +54,11 @@ describe('a run stops, and takes its email back,', () => {
   const statuses = async () => Promise.all(leads.map(statusOf));
 
   it('when Gmail refuses the login, until you resume', async () => {
-    server.onStep = (step) => (step === 'login' ? '535 5.7.8 Username and Password not accepted' : undefined);
+    server.onStep = (step) =>
+      step === 'login' ? '535-5.7.8 Username and Password not accepted. For more information, go to\r\n535 5.7.8  https://support.google.com/mail/?p=BadCredentials d9443c01a7336-2a0 - gsmtp' : undefined;
     const { sent, failed, stoppedBecause } = await run();
     expect({ sent, failed }).toEqual({ sent: 0, failed: 0 });
-    expect(stoppedBecause).toMatch(/^Gmail refused the login \(.*535 5\.7\.8 Username and Password not accepted\)\. Connect Gmail again on the Setup page/);
+    expect(stoppedBecause).toMatch(/^Gmail refused the login \(535 5\.7\.8 Username and Password not accepted\. For more information, go to https:\/\/support\.google\.com\/mail\/\?p=BadCredentials\)\. Connect Gmail again on the Setup page/);
     expect(await outreachStatus()).toMatchObject({ outboxPaused: stoppedBecause, unsettled: [] });
     expect(await openCount()).toBe(0);
 

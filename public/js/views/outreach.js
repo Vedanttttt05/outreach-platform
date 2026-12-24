@@ -27,6 +27,14 @@ function writeFilters(filters) {
   history.replaceState(null, '', `#/outreach${params.size ? `?${params}` : ''}`);
 }
 
+/** Emails that aren't settled (services/unsettled.ts): what happened, and what you can do about it. */
+const UNSETTLED = {
+  stuck: { pill: ['holds up the others', 'status-failed'], tone: 'tone-bad' },
+  unknown: { pill: ['may have gone out', 'conf-low'], tone: 'tone-warn' },
+  failed: { pill: ['didn’t go out', 'status-failed'], tone: 'tone-bad' },
+};
+const SETTLED = { sent: 'Recorded as sent', resend: 'It goes out as soon as sending allows it' };
+
 const count = (status, statuses) => statuses.reduce((sum, s) => sum + (status.counts[s] ?? 0), 0);
 
 function banners(status, pilot) {
@@ -34,6 +42,10 @@ function banners(status, pilot) {
     ${pilot?.sendingPaused
       ? html`<div class="banner banner-warn">${icon('pause')}<div><strong>Sending is paused.</strong> No email goes out, from the autopilot or from Send now, until you resume. Inbox checks and everything else carry on.</div>
           <div class="actions"><button class="btn btn-primary btn-sm" data-pause="resume">${icon('play')}Resume sending</button></div></div>`
+      : ''}
+    ${status.outboxPaused
+      ? html`<div class="banner banner-error">${icon('alert')}<div><strong>Sending has stopped.</strong> ${status.outboxPaused}</div>
+          <div class="actions"><button class="btn btn-primary btn-sm" data-action="resume">${icon('play')}Resume sending</button></div></div>`
       : ''}
     ${status.dryRun
       ? html`<div class="banner banner-warn">${icon('info')}<div><strong>Dry run.</strong> “Dry run” writes each email to <code>logs/dry-run.log</code>
@@ -45,6 +57,33 @@ function banners(status, pilot) {
       : ''}
     ${status.bounceProblem ? html`<div class="banner banner-error">${icon('alert')}<div><strong>Sending is paused.</strong> ${status.bounceProblem}</div></div>` : ''}
     ${!status.bounceProblem && status.bounceNote ? html`<div class="banner banner-warn">${icon('alert')}<div><strong>Confirmed mailboxes only.</strong> ${status.bounceNote}</div></div>` : ''}`;
+}
+
+const emailTo = (email) => `${STEP[email.type]} to ${email.name ?? email.to}${email.company ? ` at ${email.company.name}` : ''}`;
+
+/** Emails only you can settle: they may have gone out, or failed. */
+function needYou(status) {
+  const emails = (status.unsettled ?? []).filter((email) => email.state !== 'waiting');
+  if (emails.length === 0) return '';
+  const button = (email, answer, label) => html`<button class="btn btn-sm" data-settle="${answer}" data-email="${email.id}">${label}</button>`;
+  return html`
+    <div class="card need-you">
+      <div class="card-head"><div><h2>Emails that need you</h2><p>Until you decide, nobody else at ${emails.length === 1 ? 'this company' : 'these companies'} gets an email.</p></div></div>
+      <ul class="today-list">${emails.map((email) => {
+        const { pill: [label, cls], tone } = UNSETTLED[email.state];
+        return html`<li>
+          <span class="label-icon ${tone}">${icon('alert')}</span>
+          <div class="grow">
+            <div class="today-title">${emailTo(email)} <span class="pill ${cls}">${label}</span></div>
+            <div class="muted small">${email.name ? `${email.to} · ` : ''}${email.detail}${email.state === 'failed' && email.type === 'INITIAL' ? html` To drop it instead, reject the contact on the <a href="#/review?view=ready">Review page</a>.` : ''}</div>
+          </div>
+          <div class="actions">
+            ${email.state === 'unknown' ? button(email, 'sent', 'It was sent') : ''}
+            ${email.state === 'stuck' ? button(email, 'resend', 'Send it anyway') : email.resendAsked ? '' : button(email, 'resend', 'Resend')}
+          </div>
+        </li>`;
+      })}</ul>
+    </div>`;
 }
 
 /** Why approved contacts wait: a conversation with their company, or a mailbox nobody confirmed. */
@@ -72,7 +111,7 @@ function stats(status) {
 }
 
 /** The autopilot: its switch, when it does each step, and what it did lately. */
-function autopilotCard(pilot) {
+function autopilotCard(pilot, status) {
   if (!pilot) return '';
   const { send, inbox, refresh, upkeep } = pilot;
   return html`
@@ -81,7 +120,7 @@ function autopilotCard(pilot) {
         <div><h2>Autopilot</h2><p>While this UI runs it sends approved emails and due follow-ups every sending day, checks the inbox every ${inbox.everyHours} hours, keeps AI checks and opening lines up to date daily, and finds new companies every week. Start it with Windows: <code>npm run autostart -- on</code>.</p></div>
         ${autopilotSwitch(pilot.enabled)}
       </div>
-      ${send.problem && !pilot.sendingPaused ? html`<div class="banner banner-warn">${icon('alert')}<div>${send.problem}</div></div>` : ''}
+      ${send.problem && !pilot.sendingPaused && !status.outboxPaused ? html`<div class="banner banner-warn">${icon('alert')}<div>${send.problem}</div></div>` : ''}
       ${pilot.enabled
         ? html`<dl class="kv">
             <dt>Next emails</dt><dd>${pilot.sendingPaused ? 'paused' : send.problem ? '—' : html`<strong>${send.nextLabel}</strong>, up to ${send.dailyLimit} that day${send.picksWaiting ? ` plus ${send.picksDailyLimit} to companies you added` : ''}: ${fmt.number(send.followupsDue)} follow-ups due and ${fmt.number(send.readyToSend)} approved`}${send.note ? html`<div class="muted small">${send.note}</div>` : ''}</dd>
@@ -101,7 +140,9 @@ function autopilotCard(pilot) {
 }
 
 function actions(status, paused) {
-  const blocked = paused || (!status.dryRun && (status.setupIssues.length > 0 || status.bounceProblem));
+  const elsewhere = !status.dryRun && status.sendsHere === false;
+  const blocked = paused || elsewhere || (!status.dryRun && (status.setupIssues.length > 0 || status.bounceProblem || status.outboxPaused));
+  const next = (status.unsettled ?? []).filter((email) => email.state === 'waiting');
   const { picks } = status;
   const left = Math.max(0, status.dailyLimit - status.sentToday) + Math.max(0, picks.dailyLimit - picks.sentToday);
   const most = status.dailyLimit + picks.dailyLimit;
@@ -115,7 +156,9 @@ function actions(status, paused) {
         <button class="btn" data-action="followups" ${blocked || status.followupsDue === 0 ? 'disabled' : ''}>Only follow-ups (${status.followupsDue})</button>
         <button class="btn" data-action="inbox" ${status.mailConfigured ? '' : 'disabled'} title="${status.mailConfigured ? 'Record replies and bounces now' : 'Connect Gmail on the Setup page first'}">${icon('inbox')}Check inbox</button>
       </div>
-      ${paused ? html`<p class="small muted">Sending is paused: resume it at the top of this page to send.</p>` : ''}
+      ${paused || (!status.dryRun && status.outboxPaused) ? html`<p class="small muted">Sending is ${paused ? 'paused' : 'stopped'}: resume it at the top of this page to send.</p>` : ''}
+      ${elsewhere ? html`<p class="small muted">Another computer sends your emails: AUTOPILOT_TASKS in .env leaves “send” out on this one.</p>` : ''}
+      ${next.map((email) => html`<p class="small muted">${emailTo(email)}: ${email.detail}</p>`)}
       ${left === 0 ? html`<p class="small muted">Today's limit is used up; the rest goes out tomorrow.</p>` : ''}
       ${status.warmup ? html`<p class="small muted warmup-note" title="SEND_WARMUP in .env">${icon('info')}${status.warmup}</p>` : ''}
       ${!status.dryRun && status.sendWindow?.closed ? html`<p class="small muted">Outside sending hours: a run now only checks the inbox. ${status.sendWindow.closed}</p>` : ''}
@@ -230,8 +273,9 @@ export async function render(root, params) {
           : ''}
       </div>
       ${banners(status, pilot)}
+      ${needYou(status)}
       ${stats(status)}
-      ${autopilotCard(pilot)}
+      ${autopilotCard(pilot, status)}
       <div class="grid grid-2">
         ${actions(status, Boolean(pilot?.sendingPaused))}
         <div class="card"><div class="card-head"><div><h2>Inbox activity</h2></div></div>${activity(events)}</div>
@@ -333,9 +377,28 @@ export async function render(root, params) {
       });
       return;
     }
+    const settle = event.target.closest('button[data-settle]');
+    if (settle) {
+      withBusy(settle, async () => {
+        try {
+          await api.settleEmail(settle.dataset.email, settle.dataset.settle);
+          toast(SETTLED[settle.dataset.settle], 'success');
+        } finally {
+          // Also when it was settled meanwhile: then the row goes away.
+          await render(root, params);
+        }
+      });
+      return;
+    }
     const button = event.target.closest('button[data-action]');
     if (!button) return;
     withBusy(button, async () => {
+      if (button.dataset.action === 'resume') {
+        await api.resumeSending();
+        toast('Sending resumed', 'success');
+        await render(root, params);
+        return;
+      }
       const limit = Number(page.querySelector('input[name="limit"]').value) || undefined;
       if (button.dataset.action === 'send') await startJob({ type: 'send', limit });
       if (button.dataset.action === 'followups') await startJob({ type: 'send', followupsOnly: true, limit });

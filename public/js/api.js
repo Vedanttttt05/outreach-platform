@@ -80,6 +80,10 @@ export const api = {
   outreachEvents: () => request('GET', '/api/outreach/events'),
   outreachResults: () => request('GET', '/api/outreach/results'),
   markReplied: (id) => request('POST', `/api/outreach/leads/${id}/replied`),
+  /** An email nobody knows about, or that failed: your answer. `answer` is 'sent' or 'resend'. */
+  settleEmail: (id, answer) => request('POST', `/api/outreach/emails/${id}/${answer}`),
+  /** After Gmail refused the login or a sending limit: not the pause of setSendingPaused, which is yours. */
+  resumeSending: () => request('POST', '/api/outreach/resume'),
   // { running, queued, history, interrupted }; older servers sent less (or { current, history }).
   jobs: async () => {
     const data = await request('GET', '/api/jobs');
