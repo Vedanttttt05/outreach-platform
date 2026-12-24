@@ -600,7 +600,9 @@ Nothing is sent without your approval. Use the **Review** page of the UI, or `np
 terminal (`--city`, `--min-score`):
 
 - Companies that can be emailed now come first. The rest say why not: their website says they've
-  [shut down](#companies-that-have-shut-down), their mail server doesn't confirm the mailbox, or it hasn't been checked yet. **Look for someone else** asks the mail server again and looks for
+  [shut down](#companies-that-have-shut-down), another company
+  [with the same email domain](#two-companies-with-the-same-email-domain) comes first, their mail server doesn't confirm the
+  mailbox, or it hasn't been checked yet. **Look for someone else** asks the mail server again and looks for
   another person they name; **LinkedIn** opens their page, people and a note. Companies you're in touch
   with, or where someone who can be emailed is already approved, aren't listed; they come back if that
   email bounces.
@@ -656,6 +658,17 @@ sentence. If the website is wrong or was misread, **It's still open** lets its e
 The app looks for this each time it reads a website; **Recalculate scores** looks through the homepages it read before.
 "Applications closed", "closed on Sundays", a closed funding round, an office that closed or another company's end don't
 count. The words are in [`src/config/closed.ts`](src/config/closed.ts), in English only.
+
+### Two companies with the same email domain
+
+Listings sometimes have one company under two names, or each of its offices as a company of its own. If two companies in
+your list have addresses at the same domain (`hr@acme.example` and `press@acme.example`), only one of them gets a first email: the
+one you're already in touch with, or else the better one of those you approved. This works in every line of work, and it's
+asked again just before each email goes out. The other company's Review card says which one comes first; its turn comes only
+if that email bounces. Follow-ups to anyone you already wrote to go on.
+
+Every address the app knows of a company counts, also one you rejected. Domains that all sorts of companies use, such as
+`gmail.com` or an internet provider's, don't: they're listed in [`src/config/domains.ts`](src/config/domains.ts).
 
 ## Openings
 

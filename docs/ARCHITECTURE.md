@@ -185,6 +185,18 @@ that closes, no "if", no question and nothing that says it's for a while. The se
 `Company.closedNotice`. In every field, such a company gets no first email and no follow-up, whoever added it, until you
 say that it's still open (`openByYouAt`). The same places as above ask for it, and the follow-up queue too.
 
+### Two companies with the same email domain
+
+Two companies whose contacts have addresses at the same domain get one first email between them, in every field
+(`src/services/sameDomain.ts`). Nothing is stored: `heldForDomain` goes through the companies you're in touch with and then
+the approved ones in the order of their emails, and each one that doesn't wait itself holds back the others at its domains.
+Every address of a company counts, whatever its status, but not `SHARED_EMAIL_DOMAINS` (`src/config/domains.ts`). It has to
+be the exact domain: some endings are handed out to many companies (`north.bank.in` and `south.bank.in` are two banks).
+
+`firstEmailRules` (`src/services/outreach.ts`) gives the lists, the counts, "Approve all", auto-approve and the LinkedIn
+list who may get a first email now, these companies left out. `whyNot` (`src/services/outboxWorker.ts`) asks once more
+before every try, so two emails that were saved at the same moment can't both go out.
+
 ### 5. Opening lines (AI lane)
 
 The model writes only the words after "I saw that {company}": 3 to 12 words about what the company
