@@ -80,11 +80,15 @@ function namePattern({ name, domain }: SiteWords): string | null {
 const MONTHS = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december';
 const DATE = `(?:the )?(?:end of|early|late|mid|spring|summer|autumn|winter|\\d{1,2}(?:st|nd|rd|th)?\\b|(?:19|20)\\d\\d|(?:${MONTHS})\\b)`;
 const YEARS = 'after (?:[\\w-]+ ){0,4}(?:years?|months?|decades?|run|journey)\\b';
-/** Pages are read without their line breaks, so the next heading can follow straight on: "Acme has shut down Read our story". */
-const NEXT_HEADING = '(?:Read|Thanks?|We|Our|It|The|This|For|After|If|Dear|Contact|Home|Since|Effective|As|Please|You|Your|All|Learn|Visit|Click|To|What|Why|How|Goodbye|Farewell)\\b';
 /** What may come after the verb: nothing, when, why, or "and". Not what it does to something else ("shut down idle servers"). */
-const AFTER = `(?=\\s*(?:$|[.!;:,()|–—-])|\\s+(?-i:${NEXT_HEADING})|\\s+(?:(?:on|in|from|since|by|as of|as from|with effect from|effective)\\s+${DATE}|as of\\b|effective\\b|at the end of\\b|${YEARS}|due to\\b|because\\b|owing to\\b|permanently\\b|for good\\b|forever\\b|and (?!re-?(?:start|open|boot))))`;
+const AFTER = `(?=\\s*(?:$|[.!;:,()|–—-])|\\s+(?:(?:on|in|from|since|by|as of|as from|with effect from|effective)\\s+${DATE}|as of\\b|effective\\b|at the end of\\b|${YEARS}|due to\\b|because\\b|owing to\\b|permanently\\b|for good\\b|forever\\b|and (?!re-?(?:start|open|boot))))`;
 const AFTER_CLOSED = new RegExp(`^(?=\\s*(?:[.!]|$)|\\s+${YEARS}|\\s+in\\s+${DATE})`, 'i');
+const NEXT_HEADING = /(?<=\s)(?:Read|Thanks?|We|Our|It|The|This|For|After|If|Dear|Contact|Home|Since|Effective|As|Please|You|Your|All|Learn|Visit|Click|To|What|Why|How|Goodbye|Farewell)\b/g;
+/**
+ * Whether what follows the verb fits `ends`. Pages are read without their line breaks, so the next heading can follow
+ * straight on, known by its capital letter: "Acme has shut down Read our story".
+ */
+const fits = (ends: RegExp, rest: string): boolean => ends.test(rest) || [...rest.matchAll(NEXT_HEADING)].some(({ index }) => ends.test(rest.slice(0, index)));
 
 /** The words with which a company's own website says that it has shut down or is about to, or null. */
 export function closedNotice(site: SiteWords): string | null {
@@ -105,14 +109,14 @@ export function closedNotice(site: SiteWords): string | null {
   /** Where the sentence about the company starts, when `verb` ends the company itself: what's before it, and what follows. */
   const RULES: Array<[verb: RegExp, starts: (before: string, verb: string) => number, follows: (after: string, verb: string) => boolean]> = [
     // "Acme has shut down", "We are shutting down Acme on 31 March".
-    [ENDS, (before) => before.search(byItself), (rest) => ends.test(rest)],
+    [ENDS, (before) => before.search(byItself), (rest) => fits(ends, rest)],
     // "Acme has closed." But not "Acme has closed its Series A" or "Acme is closed on Sundays".
     [CLOSED, (before) => (byName ? before.search(byName) : -1), (rest) => AFTER_CLOSED.test(rest)],
     // "We've made the difficult decision to close Acme."
-    [TO_END, (before) => (DECIDED.test(before) ? before.search(whoDecided) : -1), (rest, verb) => (/\b(?:close|discontinue|sunset)$/i.test(verb) ? endsItself : ends).test(rest)],
-    [JOURNEY_ENDED, (before) => before.search(itsJourney), (rest) => ends.test(rest)],
+    [TO_END, (before) => (DECIDED.test(before) ? before.search(whoDecided) : -1), (rest, verb) => fits(/\b(?:close|discontinue|sunset)$/i.test(verb) ? endsItself : ends, rest)],
+    [JOURNEY_ENDED, (before) => before.search(itsJourney), (rest) => fits(ends, rest)],
     // "It is with a heavy heart that we announce the closure of Acme."
-    [THE_END_OF, (before) => before.search(/(?:\bthe )?$/i), (rest) => endsByName.test(rest)],
+    [THE_END_OF, (before) => before.search(/(?:\bthe )?$/i), (rest) => fits(endsByName, rest)],
   ];
 
   for (const raw of site.texts) {
