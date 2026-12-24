@@ -127,7 +127,7 @@ export async function checkCompanyContacts(company: Company & { domain: string }
     const person = editable ? personFor(lead.email.slice(0, lead.email.indexOf('@')), people) : null;
     if (!person || (lead.confidence === 'HIGH' && lead.name?.includes(' '))) continue;
     named.add(lead.id);
-    updates.set(lead.id, { confidence: 'HIGH', name: person.name, role: lead.role ?? person.role });
+    updates.set(lead.id, { confidence: 'HIGH', name: lead.nameByHand ? lead.name : person.name, role: lead.role ?? person.role });
   }
 
   // 2. What the mail server says about the contacts that could be emailed.

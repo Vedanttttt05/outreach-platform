@@ -1,9 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { prisma } from '../../src/db/client.js';
+import { prisma, type Lead } from '../../src/db/client.js';
+import { checkCompanyContacts } from '../../src/jobs/contacts.js';
 import { buildApp } from '../../src/server/app.js';
 import { JobRunner } from '../../src/server/jobRunner.js';
 import { profileSchema, setActiveProfile } from '../../src/services/activeProfile.js';
+import type { MailboxChecker } from '../../src/services/mailboxCheck.js';
+import { recalculateScores } from '../../src/services/rescore.js';
 import { STUDENT } from '../profile.setup.js';
 import { city, company, contact, emptyDatabase } from './factories.js';
 
@@ -130,6 +133,34 @@ describe('emails that need you', () => {
     await prisma.emailLog.create({ data: { ...email, type: 'INITIAL', messageId: '<1@mail.example>', sentAt: new Date('2026-12-01') } });
     await prisma.emailLog.create({ data: { ...email, type: 'FOLLOWUP_1', messageId: '<2@mail.example>' } });
     expect((await get('/api/outreach/leads')).items).toMatchObject([{ email: lead.email, emails: [{ type: 'INITIAL' }] }]);
+  });
+});
+
+describe('the greeting on the Review page', () => {
+  it('says "there" for a word that may not be a name, until you type one, which stays', async () => {
+    const at = await company('Acme');
+    const lead = await contact(at, { email: 'zubayra@acme.example', name: 'Zubayra' });
+    const edit = async (name: string) => (await ask('PATCH', `/api/leads/${lead.id}`, { name })).body;
+    const card = async () => (await get('/api/leads?view=review')).items[0];
+    expect(await card()).toMatchObject({ name: 'Zubayra', greeting: 'there' });
+    expect((await get(`/api/leads/${lead.id}/preview`)).to).toBe('zubayra@acme.example');
+
+    expect(await edit('Zubayra')).toMatchObject({ name: 'Zubayra', greeting: 'Zubayra', nameByHand: true });
+    await recalculateScores();
+    const preview = await get(`/api/leads/${lead.id}/preview`);
+    expect(preview).toMatchObject({ to: 'Zubayra <zubayra@acme.example>', text: expect.stringMatching(/^Hi Zubayra,/) });
+
+    // "there" is no name, and neither is nothing.
+    for (const none of ['there', ' ']) expect(await edit(none)).toMatchObject({ name: null, greeting: 'there', nameByHand: true });
+  });
+
+  it("isn't changed by the app looking for contacts, once you typed the name", async () => {
+    const at = await company('Acme', { people: [{ name: 'Asha Kale', role: 'Founder', source: 'site', url: null }] });
+    const [typed, found] = [await contact(at, { email: 'asha@acme.example', name: 'Asha ji', nameByHand: true }), await contact(at, { email: 'ashakale@acme.example', name: 'Ashakale' })];
+    const checker = { checkMany: async (emails: string[]) => new Map(emails.map((email) => [email, { status: 'valid', detail: '250 ok' }])) } as unknown as MailboxChecker;
+    await checkCompanyContacts({ ...at, domain: at.domain! }, checker);
+    const nameOf = async ({ id }: Lead) => (await prisma.lead.findUniqueOrThrow({ where: { id } })).name;
+    expect([await nameOf(typed), await nameOf(found)]).toEqual(['Asha ji', 'Asha Kale']);
   });
 });
 

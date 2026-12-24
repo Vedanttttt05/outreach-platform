@@ -146,8 +146,6 @@ export interface FieldSpec {
     unspecific: readonly string[];
   };
   people: {
-    /** Whether a first name taken from a mailbox ("invest@", "kpca@") is really a word or an abbreviation. */
-    notFirstName?: (name: string) => boolean;
     /** People search on LinkedIn, besides founders and CEOs. */
     leaders: readonly string[];
     /** Job titles worth showing next to a person, besides the shared ones. */

@@ -1,7 +1,8 @@
 import { env, placeKey } from '../config/env.js';
 import { prisma, type LeadStatus, type Prisma } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
-import { composeEmail, EMAIL_COMPANY_SELECT, resumeAttachment, sendingSetupIssues, templateFor } from './composer.js';
+import { cleanText } from '../utils/normalize.js';
+import { composeEmail, EMAIL_COMPANY_SELECT, GREETING_FALLBACK, recipientName, resumeAttachment, sendingSetupIssues, templateFor } from './composer.js';
 import { isDepartmentMailbox, isFreeEmail } from './emailExtractor.js';
 import { inCity, type CityFilter } from './cities.js';
 import { productWhere } from './companyType.js';
@@ -183,7 +184,7 @@ async function getReviewableLead(id: number) {
 
 export interface LeadEdit {
   personalizedLine?: string | null;
-  /** The contact's name; its first word is used in "Hi <name>,". Empty = "Hi there,". */
+  /** The contact's name; its first word is used in "Hi <name>,", whatever the app thinks of it. Empty = "Hi there,". */
   name?: string | null;
 }
 
@@ -199,7 +200,11 @@ export async function editLead(id: number, edit: LeadEdit) {
       if (!line && lead.status === 'READY') data.status = 'NEW';
     }
   }
-  if (edit.name !== undefined) data.name = edit.name?.replace(/\s+/g, ' ').trim() || null;
+  if (edit.name !== undefined) {
+    const name = cleanText(edit.name);
+    data.name = name?.toLowerCase() === GREETING_FALLBACK ? null : name;
+    data.nameByHand = true;
+  }
   return prisma.lead.update({ where: { id }, data });
 }
 
@@ -311,7 +316,7 @@ export async function previewEmail(id: number): Promise<EmailPreview> {
   const email = await composeEmail('initial', { lead, company: lead.company });
   return {
     leadId: lead.id,
-    to: lead.name ? `${lead.name} <${lead.email}>` : lead.email,
+    to: recipientName(lead) ? `${lead.name} <${lead.email}>` : lead.email,
     subject: email.subject ?? '',
     text: email.text,
     html: email.html,

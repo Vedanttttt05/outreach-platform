@@ -277,6 +277,8 @@ model Lead {
   id               Int         @id @default(autoincrement())
   companyId        Int?
   name             String?
+  /// You typed the name (Review page), so the greeting uses it as it is.
+  nameByHand       Boolean     @default(false)
   /// Always stored lowercase.
   email            String      @unique
   role             String?

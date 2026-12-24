@@ -1,4 +1,4 @@
-import { notFirstName, fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
+import { fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
 import { defineField, term, type Term } from './types.js';
 
 // Core engineering: mechanical, civil, electrical. Manufacturers, contractors and engineering consultants. Edit freely.
@@ -110,7 +110,6 @@ export const engineering = defineField({
     commonWords: ['systems', 'panels', 'control', 'steel', 'structures'],
   }),
   people: {
-    notFirstName,
     leaders: ['"plant head"', '"project manager"', '"design engineer"'],
     roles: [
       ['Plant Head', /\bplant (?:head|manager)\b|\bworks manager\b/i],

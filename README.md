@@ -609,6 +609,10 @@ terminal (`--city`, `--min-score`):
   company best (and why it was picked).
 - Edit the opening line, or the name used in "Hi <name>," (empty means "Hi there,"). Edits save when
   you leave the field.
+- Every email, follow-ups included, uses a name only when it's surely a person's: you typed it, it came with a surname
+  (from the site's team page, for example), or it's a common first name
+  ([`src/config/firstNames.ts`](src/config/firstNames.ts)). `enq@` and `link@` read like names too, so any other gets
+  "Hi there,".
 - **Preview** shows the full email exactly as it would be sent, plus anything still to
   fill in on the Setup page. **Send me a test** mails that exact
   email, with the resume, to your own address.

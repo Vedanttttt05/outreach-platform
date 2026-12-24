@@ -29,7 +29,7 @@ import {
 } from '../services/cities.js';
 import { isProduct, productWhere } from '../services/companyType.js';
 import {
-  firstNameFor,
+  greetedName,
   GREETING_FALLBACK,
   LINKEDIN_NOTE_LIMIT,
   lineContext,
@@ -675,7 +675,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       const { homepageText: _text, fitCheck: _verdict, productSignals, ...companyFields } = company ?? { homepageText: null, fitCheck: null, productSignals: null };
       return {
         ...lead,
-        greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK,
+        greeting: greetedName(lead) ?? GREETING_FALLBACK,
         company: company && { ...companyFields, pitch: company.pitch ?? profile().ask, city: company.city?.name ?? null, product: isProduct(company), ...typeView(company), signsRead: productSignals !== null },
         project: match && { name: match.project.name, because: match.sharedTech.length ? match.sharedTech : match.topics },
         // The email around the opening line, so the card reads like the email it edits.
@@ -713,7 +713,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       await editLead(id, { personalizedLine: patch.personalizedLine, name: patch.name });
     }
     const lead = patch.status ? await setLeadStatus(id, patch.status) : await prisma.lead.findUniqueOrThrow({ where: { id } });
-    return { ...lead, greeting: firstNameFor(lead.name) ?? GREETING_FALLBACK };
+    return { ...lead, greeting: greetedName(lead) ?? GREETING_FALLBACK };
   });
 
   app.post('/api/leads/approve-all', async (request) => {

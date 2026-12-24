@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { basename, extname, resolve } from 'node:path';
 import { env } from '../config/env.js';
+import { notFirstName } from '../config/fields/shared.js';
+import { isFirstName } from '../config/firstNames.js';
 import { BUSINESS_WORDS_REGEX } from '../config/keywords.js';
 import type { Company, Lead, Prisma } from '../db/client.js';
 import { shortCompanyName, stripHonorifics } from '../utils/normalize.js';
@@ -11,7 +13,7 @@ import { loadProjects, pickProject, projectLine, type Project, type ProjectCompa
 import { loadTemplate, OMIT, renderTemplate, type RenderedTemplate, type Template, type TemplateName } from './template.js';
 import { article, jobNoun, linksLine, plural, upperFirst } from './wording.js';
 
-/** Greeting when the contact's first name isn't known: "Hi there,". */
+/** Greeting when it isn't certain what the contact's first name is: "Hi there,". */
 export const GREETING_FALLBACK = 'there';
 
 /** .env.example values that would otherwise go out in real emails. */
@@ -19,17 +21,54 @@ export const EXAMPLE_SENDER_NAME = 'Your Name';
 const EXAMPLE_GITHUB_URL = /github\.com\/your-username/i;
 export const EXAMPLE_GMAIL_USER = 'you@gmail.com';
 
+const capitalized = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+
+/** The first word of a name, without "Dr." and the like. Null when it's only an initial ("R Sharma"). */
+function firstWord(name: string | null | undefined): string | null {
+  const first = name ? stripHonorifics(name).split(/\s+/)[0]?.replace(/[^\p{L}'-]/gu, '') : undefined;
+  return first && first.length > 1 ? capitalized(first) : null;
+}
+
 /**
- * The first name to greet, or null when the stored name isn't safely a person's first name: initials
- * ("R Sharma"), mailbox words saved by older versions ("Grow", "Sales Kr") or business names.
+ * The first name in a stored name, or null when it can't be one: initials, mailbox words saved by older versions
+ * ("Grow", "Sales Kr"), business names, abbreviations ("ACME Limited"). What's left can still be any word: greetedName
+ * decides about the greeting.
  */
 export function firstNameFor(name: string | null | undefined): string | null {
-  const first = name ? stripHonorifics(name).split(/\s+/)[0]?.replace(/[^\p{L}'-]/gu, '') : undefined;
-  if (!first || first.length < 2) return null;
-  if (isRoleWord(first) || BUSINESS_WORDS_REGEX.test(first) || isMailboxWithSuffix(first.toLowerCase())) return null;
-  if (activeField().people.notFirstName?.(first)) return null;
-  return first.charAt(0).toUpperCase() + first.slice(1);
+  const first = firstWord(name);
+  if (!first) return null;
+  const isWord = isRoleWord(first) || BUSINESS_WORDS_REGEX.test(first) || isMailboxWithSuffix(first.toLowerCase()) || notFirstName(first);
+  const inCapitals = first.length > 2 && first === first.toUpperCase();
+  if ((isWord || inCapitals) && !isFirstName(first)) return null;
+  return inCapitals ? capitalized(first.toLowerCase()) : first;
 }
+
+/** What the greeting depends on. A name that came without an address (LinkedIn) has no `email`. */
+export type GreetedContact = Pick<Lead, 'name'> & Partial<Pick<Lead, 'email' | 'emailSource' | 'nameByHand'>>;
+
+/** "Deshmane Asha" for deshmane.asha@: the address again, not a name somebody gave. (A NAME_PATTERN address was made from the name.) */
+function readOffAddress({ name, email, emailSource }: GreetedContact): boolean {
+  const words = (text: string) => text.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean).join(' ');
+  return emailSource !== 'NAME_PATTERN' && !!name && !!email && words(name) === words(email.slice(0, email.indexOf('@')));
+}
+
+/**
+ * The first name this contact is greeted with, in every email, or null for "Hi there,". A wrong name is worse than none
+ * ("Hi Enq," for enq@), so it has to be surely a person's:
+ * - you typed it,
+ * - it's a common first name (config/firstNames.ts), or
+ * - it came with a surname from somewhere else than the address: "Tejomayee Rao" on the team page.
+ */
+export function greetedName(contact: GreetedContact): string | null {
+  if (contact.nameByHand) return firstWord(contact.name);
+  const first = firstNameFor(contact.name);
+  if (!first || isFirstName(first)) return first;
+  const hasSurname = stripHonorifics(contact.name!).split(/\s+/).length > 1;
+  return hasSurname && !readOffAddress(contact) ? first : null;
+}
+
+/** The name on the email's "To" line, left out under the same rule: "Enq <enq@acme.in>" looks just as odd. */
+export const recipientName = (contact: GreetedContact): string | null => (greetedName(contact) ? contact.name : null);
 
 /** The company fields an email can use (select these when loading a lead to email). */
 export const EMAIL_COMPANY_SELECT = {
@@ -43,7 +82,7 @@ export const EMAIL_COMPANY_SELECT = {
 } satisfies Prisma.CompanySelect;
 
 export interface EmailParts {
-  lead: Pick<Lead, 'name' | 'personalizedLine'>;
+  lead: GreetedContact & Pick<Lead, 'personalizedLine'>;
   company: (Pick<Company, 'name'> & Partial<ProjectCompany & AskedFor>) | null;
 }
 
@@ -131,7 +170,7 @@ type Values = Record<string, string | null | typeof OMIT>;
 export function templateValues({ lead, company }: EmailParts, projects: readonly Project[] | null = null): Values {
   const match = projects ? projectFor(company, projects) : null;
   return {
-    firstName: firstNameFor(lead.name) ?? GREETING_FALLBACK,
+    firstName: greetedName(lead) ?? GREETING_FALLBACK,
     company: company ? shortCompanyName(company.name) : null,
     personalizedLine: lead.personalizedLine,
     projectLine: projects ? (match ? projectLine(match) : OMIT) : null,
@@ -210,7 +249,7 @@ export type LinkedinNoteCompany = Pick<Company, 'name' | 'domain' | 'description
  */
 export function linkedinNote(template: Template, company: LinkedinNoteCompany, personName: string | null = null): string {
   const values = {
-    firstName: firstNameFor(personName) ?? GREETING_FALLBACK,
+    firstName: greetedName({ name: personName }) ?? GREETING_FALLBACK,
     company: shortCompanyName(company.name),
     topic: topServiceOrTech(company),
     work: fallbackWork(company),

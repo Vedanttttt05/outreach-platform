@@ -190,7 +190,8 @@ One card per company. Companies that can be emailed now come first, decided by t
 the order the emails will go out: by type in software, then by score; at the same score, companies
 hiring now, then companies selling their own product, then the most direct contact. You edit the line
 or the greeting, switch to the company's other contact, preview the full email, and approve or reject.
-Nothing is sent without approval.
+Nothing is sent without approval. The greeting uses a name only when it's surely a person's (`greetedName` in
+`src/services/composer.ts`, with the common first names in `src/config/firstNames.ts`), and "Hi there," otherwise.
 
 ### 7. Send (mail lane)
 

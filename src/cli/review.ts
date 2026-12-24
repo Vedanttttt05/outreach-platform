@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { env } from '../config/env.js';
 import { prisma, type EmailSource, type LineSource } from '../db/client.js';
 import { findCityByName } from '../services/cities.js';
-import { firstNameFor, GREETING_FALLBACK, sendingSetupIssues } from '../services/composer.js';
+import { greetedName, GREETING_FALLBACK, sendingSetupIssues } from '../services/composer.js';
 import { loadProfile } from '../services/profile.js';
 import { approveLeads, editLead, LEAD_COMPANY_SELECT, LEAD_ORDER, leadWhere, previewEmail, setLeadStatus } from '../services/review.js';
 import { errorMessage, UserError } from '../utils/errors.js';
@@ -48,7 +48,7 @@ type QueuedLead = Awaited<ReturnType<typeof loadQueue>>[number];
 function card(lead: QueuedLead, position: number, total: number): string {
   const c = lead.company;
   const place = [c?.city?.name, c?.locality && c.locality !== c.city?.name ? `(${c.locality})` : null].filter(Boolean).join(' ');
-  const greeting = `"Hi ${firstNameFor(lead.name) ?? GREETING_FALLBACK},"`;
+  const greeting = `"Hi ${greetedName(lead) ?? GREETING_FALLBACK},"`;
   const line = lead.personalizedLine
     ? `${lead.personalizedLine}  [${lead.lineSource ? LINE_SOURCE[lead.lineSource] : 'unknown'}]`
     : '(none yet: choose "Edit opening line", or run npm run personalize)';

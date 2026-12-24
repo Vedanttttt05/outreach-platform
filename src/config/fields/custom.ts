@@ -1,4 +1,4 @@
-import { notFirstName, fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS } from './shared.js';
+import { fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS } from './shared.js';
 import { defineField, term, type Field, type Term } from './types.js';
 
 /** A field you describe yourself on the Setup page. */
@@ -83,6 +83,6 @@ export function customField({ name, siteWords, nameWords }: CustomFieldInput): F
       tools: [],
       topic: field,
     }),
-    people: { notFirstName, leaders: ['director', 'manager', 'partner'], roles: [] },
+    people: { leaders: ['director', 'manager', 'partner'], roles: [] },
   });
 }

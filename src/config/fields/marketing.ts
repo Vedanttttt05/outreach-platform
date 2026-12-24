@@ -1,4 +1,4 @@
-import { notFirstName, fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
+import { fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
 import { defineField, term, type Term } from './types.js';
 
 // Marketing: digital, advertising, social media, PR and media agencies. Edit freely.
@@ -107,7 +107,6 @@ export const marketing = defineField({
     topicWording: { 'Public relations': 'PR' },
   }),
   people: {
-    notFirstName,
     leaders: ['"marketing manager"', '"creative director"', '"account director"'],
     roles: [
       ['CMO', /\bcmo\b|\bchief marketing\b/i],

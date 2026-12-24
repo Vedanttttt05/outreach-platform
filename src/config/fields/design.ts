@@ -1,4 +1,4 @@
-import { notFirstName, fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
+import { fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
 import { defineField, term, type Term } from './types.js';
 
 // Design: graphic, brand, UI/UX, product and motion design. Interior and fashion design have different
@@ -104,7 +104,6 @@ export const design = defineField({
     commonWords: ['packaging', 'websites', 'logos', 'brand', 'identities', 'animations'],
   }),
   people: {
-    notFirstName,
     leaders: ['"creative director"', '"design lead"', '"art director"'],
     roles: [
       ['Creative Director', /\bcreative director\b/i],

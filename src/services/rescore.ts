@@ -33,6 +33,8 @@ export interface StoredContact {
   role: string | null;
   emailSource: EmailSource;
   confidence: Confidence;
+  /** You typed the name, so it stays. */
+  nameByHand?: boolean;
 }
 
 /** "Reachus" from reachus@: a name read off the mailbox itself rather than found next to it. */
@@ -47,8 +49,8 @@ const nameFromMailbox = (name: string, email: string) =>
 export function regradeContact(contact: StoredContact, companyName: string): { confidence: Confidence; name: string | null } {
   if (contact.emailSource === 'MANUAL') return { confidence: contact.confidence, name: contact.name };
   const graded = classifyEmail({ email: contact.email, source: contact.emailSource, name: contact.name, role: contact.role }, companyName);
-  const name = graded.confidence === 'LOW' && contact.name && nameFromMailbox(contact.name, contact.email) ? null : contact.name;
-  return { confidence: graded.confidence, name };
+  const readOff = !contact.nameByHand && contact.name !== null && nameFromMailbox(contact.name, contact.email);
+  return { confidence: graded.confidence, name: graded.confidence === 'LOW' && readOff ? null : contact.name };
 }
 
 /** Saves a company's new breakdown and totals, and moves its untouched leads between NEW and REJECTED. */
@@ -169,7 +171,7 @@ export async function recalculateScores(cityId?: number): Promise<RecalculateSum
     cursor = batch.at(-1)!.id;
     const contacts = await prisma.lead.findMany({
       where: { companyId: { in: batch.map((company) => company.id) }, ...MAILBOX_NOT_GONE },
-      select: { id: true, companyId: true, email: true, name: true, role: true, emailSource: true, confidence: true },
+      select: { id: true, companyId: true, email: true, name: true, nameByHand: true, role: true, emailSource: true, confidence: true },
     });
     const contactsOf = new Map<number | null, typeof contacts>();
     for (const contact of contacts) contactsOf.set(contact.companyId, [...(contactsOf.get(contact.companyId) ?? []), contact]);

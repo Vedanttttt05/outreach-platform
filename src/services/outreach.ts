@@ -6,7 +6,7 @@ import { errorMessage, UserError } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
 import { addDays, describeSendWindow } from '../utils/time.js';
 import { recordReply } from './conversations.js';
-import { composeEmail, EMAIL_COMPANY_SELECT, resumeAttachment, sendingSetupIssues } from './composer.js';
+import { composeEmail, EMAIL_COMPANY_SELECT, recipientName, resumeAttachment, sendingSetupIssues } from './composer.js';
 import { isFreeEmail } from './emailExtractor.js';
 import { isProduct } from './companyType.js';
 import { AWAITING_REPLY, checkInbox, type InboxSummary } from './inbox.js';
@@ -198,7 +198,7 @@ export function buildEmail(lead: OutreachLead, type: EmailType, rendered: { subj
   const initial = lead.emailLogs.find((l) => l.type === 'INITIAL');
   const subject = type === 'INITIAL' ? (rendered.subject ?? '') : `Re: ${initial?.subject ?? lead.subject ?? ''}`.trim();
   return {
-    to: { email: lead.email, name: lead.name },
+    to: { email: lead.email, name: recipientName(lead) },
     subject,
     text: rendered.text,
     html: rendered.html,

@@ -1,4 +1,4 @@
-import { notFirstName, fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
+import { fitCheckFor, GENERAL_SOURCES, lineFor, PLACE_NAME_PATTERNS, TEACHING_NAME_PATTERNS } from './shared.js';
 import { defineField, term, type Term } from './types.js';
 
 // Finance and accounting: CA firms, tax and audit practices, advisory, investment and wealth firms. Edit freely.
@@ -110,7 +110,6 @@ export const finance = defineField({
     topicWording: { Taxation: 'tax', 'Business valuation': 'valuation', 'Virtual CFO': 'virtual CFO' },
   }),
   people: {
-    notFirstName,
     leaders: ['CFO', 'partner', '"chartered accountant"'],
     roles: [
       ['CFO', /\bcfo\b|\bchief financ\w+\b/i],

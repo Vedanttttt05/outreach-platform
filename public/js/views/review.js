@@ -78,6 +78,12 @@ const chosenBecause = (lead, company) => {
   if (lead.emailSource === 'MANUAL') return 'you typed it in';
   return company?.pickedAt && !GUESSED.has(lead.emailSource) ? 'you added this company yourself' : '';
 };
+/** Why the greeting doesn't use the name it has: the app isn't sure that it's a person's. */
+const greetingHint = (lead) =>
+  lead.name && lead.greeting === 'there'
+    ? `“${lead.name}” may not be a person's first name, so the email says “Hi there,”. Type a name to use it.`
+    : 'Name used in the greeting; leave empty for “Hi there,”';
+
 const mailboxNote = (lead, company) => {
   const note = MAILBOX_NOTES[lead.mailboxCheck];
   if (!note) return '';
@@ -225,7 +231,7 @@ function leadCard(lead, view, minScore) {
         </div>
       </header>
       <div class="draft" title="The start of the email; “Preview” shows all of it">
-        <label class="greeting" title="Name used in the greeting; leave empty for “Hi there,”">Hi <input type="text" name="name" value="${lead.greeting === 'there' ? '' : lead.greeting}" placeholder="there">,</label>
+        <label class="greeting" title="${greetingHint(lead)}">Hi <input type="text" name="name" value="${lead.greeting === 'there' ? '' : lead.greeting}" placeholder="there">,</label>
         ${lead.context?.before ? html`<p class="draft-text">${lead.context.before}</p>` : ''}
         <textarea name="line" rows="1" aria-label="Opening line" placeholder="No opening line yet. Write one, or use “Write opening lines” above.">${lead.personalizedLine ?? ''}</textarea>
         ${lead.context?.after ? html`<p class="draft-text after">${lead.context.after}</p>` : ''}

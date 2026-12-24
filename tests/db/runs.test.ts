@@ -47,6 +47,27 @@ it('sends the email that was planned: names, subject, both texts, the resume and
   expect(await load(lead.id)).toMatchObject({ status: 'SENT', messageId: email.messageId, lastMessageId: email.messageId, subject: email.subject, lastContactedAt: log!.sentAt });
 });
 
+it('greets enq@ and link@ with "Hi there," in the first email and both follow-ups, and a person by name', async () => {
+  const enq = await approved('Shop', { email: 'enq@shop.example', name: 'Enq' });
+  const link = await emailedBefore('Links', { email: 'link@links.example', name: 'Link' });
+  const priya = await emailedBefore('Person', { email: 'priya@person.example', name: 'Priya' });
+  /** Runs, as if the emails before it went out long enough ago for the next follow-up. Whom it wrote to, and how each email starts. */
+  const nextRun = async () => {
+    server.reset();
+    await prisma.lead.updateMany({ where: { lastContactedAt: { not: null } }, data: { lastContactedAt: new Date(Date.now() - 30 * 86_400_000) } });
+    expect(await run()).toMatchObject({ failed: 0, unknown: 0 });
+    const emails = await Promise.all(server.accepted.map((email) => simpleParser(email.raw)));
+    return Object.fromEntries(emails.map((email) => [(email.to as AddressObject).text, email.text!.split('\n')[0]]));
+  };
+  // Neither name is on the "To" line.
+  const [toEnq, toLink] = ['enq@shop.example', 'link@links.example'];
+  const greetings = { [toEnq]: 'Hi there,', [toLink]: 'Hi there,', '"Priya" <priya@person.example>': 'Hi Priya,' };
+  expect(await nextRun()).toEqual(greetings); // the first email to enq@, the first follow-up to the others
+  expect(await nextRun()).toEqual(greetings);
+  expect(await nextRun()).toEqual({ [toEnq]: 'Hi there,' });
+  expect(await Promise.all([enq, link, priya].map(statusOf))).toEqual(['FOLLOWUP_2', 'FOLLOWUP_2', 'FOLLOWUP_2']);
+});
+
 describe('a run stops, and takes its email back,', () => {
   let leads: Lead[];
   beforeEach(async () => {
