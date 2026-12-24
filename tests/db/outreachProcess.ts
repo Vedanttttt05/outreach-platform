@@ -12,6 +12,8 @@ registerHooks({ resolve: (name, context, next) => (name.endsWith('/utils/dns.js'
 
 const { useMailServer } = await import('./mailServer.js');
 useMailServer(JSON.parse(process.env.MAIL_PORTS!));
+const { OUTBOX } = await import('../../src/config/sending.js');
+Object.assign(OUTBOX, JSON.parse(process.env.OUTBOX!));
 const { loadProfile } = await import('../../src/services/profile.js');
 const { runOutreach } = await import('../../src/services/outreach.js');
 await loadProfile();

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { classifySmtpError, describeEmail, MailAccountError, RecipientRejectedError } from '../src/services/mailer.js';
-import { buildEmail, dailyLimitFor, followupDue, nextFollowupAt, outsideSendWindow, type OutreachLead, chosenByYou, mayGetFirstEmail, planEmails, tooManyBounces } from '../src/services/outreach.js';
+import { buildEmail, followupDue, nextFollowupAt, planEmails, type OutreachLead } from '../src/services/outreach.js';
+import { chosenByYou, dailyLimitFor, mayGetFirstEmail, outsideSendWindow, tooManyBounces } from '../src/services/sendRules.js';
 import { describeSendWindow, formatLocal, inSendWindow, nextSendWindow, startOfDay, type SendWindow } from '../src/utils/time.js';
 
 const day = (iso: string) => new Date(iso);

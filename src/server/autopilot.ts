@@ -5,6 +5,7 @@ import { AUTOPILOT_TASKS, type AutopilotTask } from '../config/env.js';
 import { sendingPaused, setSendingPaused } from '../services/appSettings.js';
 import { AWAITING_REPLY } from '../services/inbox.js';
 import { ollamaStatus } from '../services/ollama.js';
+import { wakeOutbox } from '../services/outbox.js';
 import { outreachStatus } from '../services/outreach.js';
 import { sleep } from '../utils/delay.js';
 import { errorMessage } from '../utils/errors.js';
@@ -141,10 +142,11 @@ function canSend(facts: Facts): boolean {
 
 async function loadFacts(): Promise<Facts> {
   const [status, ollama, paused] = await Promise.all([outreachStatus(), ollamaStatus(), sendingPaused()]);
+  wakeOutbox(); // the database is awake now anyway: a good moment to look after the open emails too
   const issues = status.setupIssues;
   return {
     dryRun: status.dryRun,
-    blocked: status.bounceProblem ?? (issues.length > 0 ? `Fix this first: ${issues.join('; ')}` : null),
+    blocked: status.outboxPaused ?? status.bounceProblem ?? (issues.length > 0 ? `Fix this first: ${issues.join('; ')}` : null),
     mailReady: status.mailConfigured,
     readyToSend: status.readyToSend,
     followupsDue: status.followupsDue,
@@ -226,8 +228,14 @@ export class Autopilot {
   /** Pauses or resumes sending on every computer. The inbox checks, AI checks and discovery go on. */
   async setSendingPaused(paused: boolean): Promise<void> {
     await (this.options.savePaused ?? setSendingPaused)(paused);
+    wakeOutbox();
     this.queueCheckedAt = null;
     this.event(paused ? 'Sending paused: no email goes out until you resume it.' : 'Sending resumed.');
+  }
+
+  /** Something you should know that no step of its own caused, for its activity list. */
+  note(message: string): void {
+    this.event(message);
   }
 
   private event(message: string): void {

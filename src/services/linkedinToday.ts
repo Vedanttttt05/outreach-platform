@@ -5,7 +5,8 @@ import { startOfDay } from '../utils/time.js';
 import { activeField } from './activeProfile.js';
 import { parseStoredPeople } from './linkedin.js';
 import { typeRank } from './companyType.js';
-import { COMPANY_IN_TOUCH, firstEmailsConfirmedOnly, sendableWhere } from './outreach.js';
+import { sendableWhere } from './outreach.js';
+import { COMPANY_IN_TOUCH, firstEmailsConfirmedOnly } from './sendRules.js';
 import { rightTypeWhere, whoToEmail } from './whoToEmail.js';
 
 // The short daily list of companies to write to on LinkedIn: they fit, but no email can reach them.

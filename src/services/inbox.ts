@@ -13,11 +13,13 @@ import {
   QUOTE_START,
 } from '../config/sending.js';
 import { prisma, type InboxEventType, type LeadStatus } from '../db/client.js';
-import { errorMessage } from '../utils/errors.js';
+import { errorMessage, UserError } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
 import { addDays } from '../utils/time.js';
+import { markInboxChecked } from './appSettings.js';
 import { recordAnswer, recordReply } from './conversations.js';
 import { isFreeEmail } from './emailExtractor.js';
+import { answerSent, cancelEmails, openEmails, OVER } from './outbox.js';
 
 const log = createLogger('inbox');
 
@@ -210,14 +212,19 @@ async function mailboxToScan(client: ImapFlow): Promise<string> {
 export async function checkInbox(options: { signal?: AbortSignal } = {}): Promise<InboxSummary> {
   const config = requireMailConfig();
   const summary: InboxSummary = { mailbox: '', scanned: 0, replies: 0, autoReplies: 0, bounces: 0, optOuts: 0, answered: 0 };
-  const select = { id: true, email: true, companyId: true, emailLogs: { select: { messageId: true, sentAt: true } } } as const;
+  const select = { id: true, email: true, companyId: true, emailLogs: { select: { messageId: true, sentAt: true, queuedAt: true } } } as const;
   const [waiting, talking] = await Promise.all([
-    prisma.lead.findMany({ where: { status: { in: [...AWAITING_REPLY] } }, select }),
+    // An email that isn't settled may have reached them: an answer to it counts too, and proves that it did.
+    prisma.lead.findMany({ where: { OR: [{ status: { in: [...AWAITING_REPLY] } }, { status: { notIn: OVER }, emailLogs: { some: { sentAt: null } } }] }, select }),
     prisma.lead.findMany({ where: { status: 'REPLIED', company: { conversation: { isNot: null } } }, select }),
   ]);
   const watched = [...talking, ...waiting];
-  const firstSent = watched.flatMap((l) => l.emailLogs.map((e) => e.sentAt)).sort((a, b) => a.getTime() - b.getTime())[0];
-  if (!firstSent) return summary;
+  const times = watched.flatMap((l) => l.emailLogs.map((e) => (e.sentAt ?? e.queuedAt)?.getTime() ?? Infinity));
+  const firstSent = times.length > 0 ? new Date(Math.min(...times, Date.now())) : null;
+  if (!firstSent) {
+    await markInboxChecked();
+    return summary;
+  }
   const index = buildLeadIndex(watched.map((l) => ({ id: l.id, email: l.email, messageIds: l.emailLogs.map((e) => e.messageId) })));
   const companyOf = new Map(watched.map((l) => [l.id, l.companyId]));
   const inConversation = new Set(talking.map((l) => l.id));
@@ -306,13 +313,28 @@ export async function checkInbox(options: { signal?: AbortSignal } = {}): Promis
     const status: LeadStatus | null =
       event.type === 'REPLY' ? 'REPLIED' : event.type === 'OPT_OUT' ? 'UNSUBSCRIBED' : event.type === 'BOUNCE' ? 'BOUNCED' : null;
     if (status) {
-      await prisma.lead.updateMany({ where: { id: event.leadId, status: { in: [...AWAITING_REPLY] } }, data: { status } });
+      await prisma.lead.updateMany({ where: { id: event.leadId, status: { notIn: OVER } }, data: { status } });
       log.info({ leadId: event.leadId, from: event.msg.from }, `${event.type.toLowerCase().replace('_', ' ')}: ${event.snippet ?? ''}`);
     }
+    await noteArrived(event.leadId, event.msg);
+    // Nothing that waits goes out to them any more: to nobody at the company, or after a bounce not to this contact.
+    if (status) await cancelEmails(status === 'BOUNCED' || companyId === null ? { id: event.leadId } : { companyId }, status === 'BOUNCED' ? 'the last email bounced' : 'they answered');
   }
   for (const { leadId, at } of answers) {
     const companyId = companyOf.get(leadId) ?? null;
     if (companyId !== null && (await recordAnswer(companyId, at))) summary.answered++;
   }
+  if (!options.signal?.aborted) await markInboxChecked();
   return summary;
+}
+
+/** An answer to an email nobody knew about, or a bounce of it, proves that it went out. */
+async function noteArrived(leadId: number, msg: InboundMessage): Promise<void> {
+  const about = new Set([...messageIds(msg.inReplyTo), ...msg.references, ...messageIds(msg.text)]);
+  for (const { id, email } of await openEmails({ id: leadId })) {
+    if (email.state !== 'unknown' || !about.has(email.messageId)) continue;
+    await answerSent(id).catch((error: unknown) => {
+      if (!(error instanceof UserError)) throw error; // the Sent folder just told as well
+    });
+  }
 }

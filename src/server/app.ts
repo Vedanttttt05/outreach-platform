@@ -2,10 +2,13 @@ import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { env } from '../config/env.js';
-import { sendWindow } from '../services/outreach.js';
+import { onOutboxNews } from '../services/outbox.js';
+import { sendsHere, tendOutbox } from '../services/outboxWorker.js';
 import { loadProfile } from '../services/profile.js';
+import { sendWindow } from '../services/sendRules.js';
 import { watchesOpenings } from '../services/watchlist.js';
 import { keepAwake } from '../utils/awake.js';
+import { sleep } from '../utils/delay.js';
 import { errorMessage } from '../utils/errors.js';
 import { onShutdown } from '../utils/lifecycle.js';
 import { logger } from '../utils/logger.js';
@@ -46,12 +49,16 @@ export async function startApp(host: string, port: number): Promise<void> {
   const app = await buildApp(jobs, autopilot);
 
   const stop = new AbortController();
+  let tending = Promise.resolve();
   onShutdown(async () => {
     stop.abort();
     jobs.abortAll();
-    await jobs.waitForRunning(STOP_TIMEOUT_MS);
+    // An email that's being sent right now gets the time to finish too.
+    await Promise.all([jobs.waitForRunning(STOP_TIMEOUT_MS), Promise.race([tending, sleep(STOP_TIMEOUT_MS)])]);
     await app.close();
   });
   await app.listen({ host, port });
   void autopilot.run(stop.signal);
+  onOutboxNews((message) => autopilot.note(message));
+  if (sendsHere()) tending = tendOutbox(stop.signal);
 }

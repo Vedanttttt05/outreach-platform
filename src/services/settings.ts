@@ -10,6 +10,7 @@ import { profileSaved } from './activeProfile.js';
 import { EXAMPLE_GMAIL_USER, EXAMPLE_SENDER_NAME, resumeAttachment, resumeFile } from './composer.js';
 import { verifySmtp } from './mailer.js';
 import { ollamaStatus } from './ollama.js';
+import { wakeOutbox } from './outbox.js';
 
 // The settings only this computer has (Gmail login, your name, the resume file), filled in on the Setup page
 // and kept in .env. They never go to the database, and the password never goes back to the browser.
@@ -46,6 +47,7 @@ export async function saveSettings(values: Partial<Record<SetupSetting, string>>
   await writeFile(`${ENV_FILE}.new`, next, { mode: 0o600 });
   await rename(`${ENV_FILE}.new`, ENV_FILE);
   apply();
+  wakeOutbox(); // it may send again now, or in another way
 }
 
 /** Logs in to Gmail for sending and for reading replies. Sends nothing. Throws with what to do about it. */

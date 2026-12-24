@@ -9,6 +9,32 @@ export interface MailServer {
 export const GMAIL_SMTP: Readonly<MailServer> = { host: 'smtp.gmail.com', port: 465, secure: true };
 export const GMAIL_IMAP: Readonly<MailServer> = { host: 'imap.gmail.com', port: 993, secure: true };
 
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+/** How emails go out through the outbox (nodemailer-outbox), in milliseconds. */
+export const OUTBOX = {
+  /** How often its worker looks for something to do, while it runs. */
+  pollMs: 2 * SECOND,
+  /** It gives up on one try after this long... */
+  sendTimeoutMs: 2 * MINUTE,
+  /** ...and when nothing was heard of a try for this long, nobody knows whether the email went out. */
+  leaseMs: 3 * MINUTE,
+  /** When to look for such an email in the Sent folder, counted from then. After the last look it's up to you. */
+  sentChecks: [5 * SECOND, 15 * SECOND, 45 * SECOND, ...[2, 5, 10, 20, 40, 75].map((minutes) => minutes * MINUTE)],
+  /** An email that certainly didn't go out is tried again after this long, then twice as long, and so on for half a day. */
+  retry: { baseDelayMs: 30 * SECOND },
+  /** A run goes on when nobody knows for this long what became of an email. */
+  patienceMs: 30 * SECOND,
+  /** While the worker runs for an open email, the app looks this often whether it's still needed. */
+  tendMs: 5 * SECOND,
+  /** In sending hours the open emails are looked at this often anyway: another computer may have changed something. */
+  lookMs: 20 * MINUTE,
+  /** A resend that isn't possible yet is tried again after this long. */
+  resendAgainMs: 2 * MINUTE,
+};
+/** A follow-up only goes out when the inbox was checked in the last hours: they may have answered. */
+export const INBOX_FRESH_HOURS = 4;
+
 /**
  * Sending pauses when, over the last `days`, at least `minBounces` first emails bounced and they are
  * more than `maxRate` of those sent. Many bounces get a Gmail account flagged; fix the data first.

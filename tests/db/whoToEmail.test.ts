@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../../src/config/env.js';
 import { prisma, type CompanyType, type Prisma } from '../../src/db/client.js';
 import { profileSchema, setActiveProfile } from '../../src/services/activeProfile.js';
+import { markInboxChecked } from '../../src/services/appSettings.js';
 import { linkedinToday } from '../../src/services/linkedinToday.js';
-import type { Mailer, OutgoingEmail } from '../../src/services/mailer.js';
 import { initialQueue, OUTREACH_LEAD_INCLUDE, sendableWhere, sendStep } from '../../src/services/outreach.js';
 import { RANKED_LEAD_SELECT } from '../../src/services/priority.js';
 import { addPick } from '../../src/services/picks.js';
@@ -12,6 +12,8 @@ import { approveAll, autoApprove, reviewCounts, reviewGroups, setLeadStatus } fr
 import { emailAnyway, rightTypeLeadWhere, rightTypeWhere, sayType, setWhoToEmail, typeHold, WHO_TO_EMAIL, whoToEmail } from '../../src/services/whoToEmail.js';
 import { STUDENT } from '../profile.setup.js';
 import { company, contact, emptyDatabase } from './factories.js';
+import { startMailServer, useMailServer } from './mailServer.js';
+import { goLive } from './sending.js';
 
 // No lookups: every domain here is made up.
 vi.mock('../../src/utils/dns.js', () => ({ mailDeliverability: async () => 'yes', hasMailServer: async () => true }));
@@ -24,12 +26,6 @@ beforeEach(async () => {
   settings.AUTO_APPROVE_MIN_SCORE = 5;
   settings.AUTO_APPROVE_CITIES = [];
 });
-
-/** A mailer that sends nothing and keeps what it was given. */
-function fakeMailer(): Mailer & { sent: OutgoingEmail[] } {
-  const sent: OutgoingEmail[] = [];
-  return { dryRun: false, sent, send: async (email) => void sent.push(email), close: () => undefined };
-}
 
 const HIRING = { hiring: true, openings: [{ title: 'Backend Intern', url: null, location: null, source: 'site' }] };
 /** One company of each kind, each with a contact who could be emailed today. */
@@ -175,8 +171,15 @@ describe('Review', () => {
   });
 });
 
-describe('each first email as it goes out', () => {
+describe('each first email as it goes out', async () => {
   const load = (id: number) => prisma.lead.findUniqueOrThrow({ where: { id }, include: OUTREACH_LEAD_INCLUDE });
+  const server = await startMailServer();
+  afterAll(() => server.close());
+  beforeEach(async () => {
+    server.reset();
+    useMailServer(server.ports);
+    await goLive();
+  });
 
   it('is asked about once more: the setting or the company may have changed since the run was planned', async () => {
     const at = await company('Turns out an agency');
@@ -185,16 +188,15 @@ describe('each first email as it goes out', () => {
     const planned = (await initialQueue(true)).queue[0]!;
     await prisma.company.update({ where: { id: at.id }, data: { companyType: 'AGENCY' } });
 
-    const mailer = fakeMailer();
-    const outcome = await sendStep(planned, 'INITIAL', mailer, 'you@gmail.com', true);
+    const outcome = await sendStep(planned, 'INITIAL', { confirmedOnly: true });
     expect(outcome).toMatchObject({ status: 'skipped', reason: expect.stringContaining('works for clients') });
-    expect(mailer.sent).toEqual([]);
+    expect(server.accepted).toEqual([]);
     expect(await load(lead.id)).toMatchObject({ status: 'READY', emailLogs: [] });
 
     // "Email anyway" sends it.
     await emailAnyway(at.id, true);
-    expect(await sendStep(planned, 'INITIAL', mailer, 'you@gmail.com', true)).toMatchObject({ status: 'sent' });
-    expect(mailer.sent.map((email) => email.to.email)).toEqual([lead.email]);
+    expect(await sendStep(planned, 'INITIAL', { confirmedOnly: true })).toMatchObject({ status: 'sent' });
+    expect(server.accepted.map((email) => email.to)).toEqual([lead.email]);
     expect((await load(lead.id)).status).toBe('SENT');
   });
 
@@ -202,24 +204,23 @@ describe('each first email as it goes out', () => {
     const at = await company('Razorpay', { domain: 'razorpay.com', companyType: null, pickedAt: new Date() });
     const careers = await contact(at, { email: 'careers@razorpay.com', name: null, emailSource: 'MANUAL', status: 'READY' });
     const person = await contact(at, { email: 'asha.rao@razorpay.com', emailSource: 'MANUAL', status: 'READY' });
-    const mailer = fakeMailer();
     for (const who of WHO_TO_EMAIL) {
       await setWhoToEmail(who);
       expect((await initialQueue(true)).queue.map((lead) => lead.id), who).toEqual([person.id]);
-      expect(await sendStep(await load(careers.id), 'INITIAL', mailer, 'you@gmail.com', true), who).toMatchObject({ status: 'skipped', reason: expect.stringContaining('too big') });
+      expect(await sendStep(await load(careers.id), 'INITIAL', { confirmedOnly: true }), who).toMatchObject({ status: 'skipped', reason: expect.stringContaining('too big') });
     }
-    expect(mailer.sent).toEqual([]);
+    expect(server.accepted).toEqual([]);
   });
 
   it('lets follow-ups to an agency you already wrote to finish', async () => {
     const lead = await contact(await company('Agency', { companyType: 'AGENCY', productName: null }), {
       status: 'SENT', lastContactedAt: new Date(Date.now() - 6 * 86_400_000), subject: 'Backend internship', messageId: '<a@gmail.com>', lastMessageId: '<a@gmail.com>',
     });
-    await prisma.emailLog.create({ data: { leadId: lead.id, type: 'INITIAL', subject: 'Backend internship', body: 'Hi', messageId: '<a@gmail.com>' } });
+    await prisma.emailLog.create({ data: { leadId: lead.id, type: 'INITIAL', subject: 'Backend internship', body: 'Hi', messageId: '<a@gmail.com>', sentAt: lead.lastContactedAt } });
     await setWhoToEmail('product');
-    const mailer = fakeMailer();
-    expect(await sendStep(await load(lead.id), 'FOLLOWUP_1', mailer, 'you@gmail.com', true)).toMatchObject({ status: 'sent' });
-    expect(mailer.sent).toHaveLength(1);
+    await markInboxChecked(); // they haven't answered
+    expect(await sendStep(await load(lead.id), 'FOLLOWUP_1', { confirmedOnly: true })).toMatchObject({ status: 'sent' });
+    expect(server.accepted).toHaveLength(1);
   });
 });
 

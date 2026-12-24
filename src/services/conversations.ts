@@ -3,6 +3,7 @@ import { REPLY_WITHIN_DAYS } from '../config/sending.js';
 import { prisma, type Conversation, type LeadStatus } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
 import { addDays, startOfDay } from '../utils/time.js';
+import { cancelEmails } from './outbox.js';
 
 // What happens after a company answers: whose turn it is, where it stands (a call, a test task, an
 // interview), and what to remember. One conversation per company, however many contacts it has.
@@ -59,6 +60,7 @@ export async function startConversation(companyId: number, channel: Channel): Pr
   if (!(await prisma.company.findUnique({ where: { id: companyId }, select: { id: true } }))) throw new UserError('Company not found');
   await recordReply(companyId, new Date(), channel);
   await prisma.lead.updateMany({ where: { companyId, status: { in: AWAITING } }, data: { status: 'REPLIED' } });
+  await cancelEmails({ companyId }, 'you are in a conversation with the company');
 }
 
 export interface ConversationEdit {

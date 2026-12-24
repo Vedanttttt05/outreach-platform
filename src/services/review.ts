@@ -6,7 +6,9 @@ import { isDepartmentMailbox, isFreeEmail } from './emailExtractor.js';
 import { inCity, type CityFilter } from './cities.js';
 import { productWhere } from './companyType.js';
 import { hiringWhere } from './openings.js';
-import { companiesInTouch, COMPANY_IN_TOUCH, firstEmailsConfirmedOnly, holdFor, sendableWhere, type Hold } from './outreach.js';
+import { openEmails, takeBack } from './outbox.js';
+import { holdFor, sendableWhere, type Hold } from './outreach.js';
+import { companiesInTouch, COMPANY_IN_TOUCH, firstEmailsConfirmedOnly } from './sendRules.js';
 import { MAILBOX_NOT_GONE } from './rescore.js';
 import { activeField } from './activeProfile.js';
 import { compareContacts, rankByCompany, RANKED_LEAD_SELECT, type CompanyGroup, type RankedLead } from './priority.js';
@@ -171,6 +173,10 @@ async function getReviewableLead(id: number) {
   if (!lead) throw new UserError(`Lead #${id} not found`);
   if (!REVIEWABLE.includes(lead.status)) {
     throw new UserError(`${lead.email} was already contacted (${lead.status.toLowerCase().replace('_', ' ')}); it can't be changed here.`);
+  }
+  // An email that waits to go out was written before your change, so it's taken back. One on its way can't be.
+  for (const open of await openEmails({ id })) {
+    if (!(await takeBack(open, 'you changed something on the Review page'))) throw new UserError(`An email to ${lead.email} may have gone out already. See "Emails that need you" on the Outreach page.`);
   }
   return lead;
 }

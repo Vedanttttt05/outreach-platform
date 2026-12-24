@@ -1,14 +1,18 @@
 import { parseArgs } from 'node:util';
 import { env } from '../config/env.js';
+import { sendsHere, tendOutbox } from '../services/outboxWorker.js';
 import { runOutreach, type OutreachEvent, type OutreachOptions, type SendOutcome } from '../services/outreach.js';
 import { loadProfile } from '../services/profile.js';
+import { sleep } from '../utils/delay.js';
 import { errorMessage, UserError } from '../utils/errors.js';
-import { isMainModule, runMain, shutdownSignal } from '../utils/lifecycle.js';
+import { isMainModule, onShutdown, runMain, shutdownSignal } from '../utils/lifecycle.js';
 import { createLogger } from '../utils/logger.js';
 import { renderTable } from '../utils/table.js';
 import { formatDuration } from '../utils/time.js';
 
 const log = createLogger('send');
+
+const STOP_TIMEOUT_MS = 10_000;
 
 const STEP_NAMES = { INITIAL: 'first email', FOLLOWUP_1: 'follow-up 1', FOLLOWUP_2: 'follow-up 2' } as const;
 
@@ -61,6 +65,9 @@ function outcomeLine(outcome: SendOutcome, done: number, total: number): { messa
   if (outcome.status === 'sent') return { message: `${prefix} Sent ${step} to ${who}: ${outcome.subject}`, level: 'info' };
   if (outcome.status === 'bounced') return { message: `${prefix} Bounced, ${who}: ${outcome.reason}`, level: 'warn' };
   if (outcome.status === 'skipped') return { message: `${prefix} Skipped ${who}: ${outcome.reason}`, level: 'warn' };
+  if (outcome.status === 'unknown') {
+    return { message: `${prefix} Not known whether the ${step} to ${who} went out (${outcome.reason}). Your Sent folder is checked; if that doesn't tell, the Outreach page asks you`, level: 'warn' };
+  }
   return { message: `${prefix} Failed ${step} to ${who}: ${outcome.reason}`, level: 'error' };
 }
 
@@ -113,14 +120,21 @@ if (isMainModule(import.meta.url)) {
       return;
     }
     await loadProfile();
-    const summary = await runOutreach({
+    const done = new AbortController();
+    // Emails that aren't settled are looked after during the run, as the app does all the time.
+    const tending = options.dryRun || env.DRY_RUN || !sendsHere() ? null : tendOutbox(AbortSignal.any([shutdownSignal, done.signal]));
+    const run = runOutreach({
       ...options,
       signal: shutdownSignal,
       onProgress: (event) => {
         const line = describeOutreachEvent(event);
         if (line) log[line.level](line.message);
       },
-    });
+    }).finally(() => done.abort());
+    // Ctrl+C: an email that waits is taken back, and one that's being sent gets the time to finish.
+    onShutdown(() => Promise.race([run.catch(() => undefined), sleep(STOP_TIMEOUT_MS)]));
+    const summary = await run;
+    await tending;
     console.log(
       `\n${renderTable([
         {
@@ -129,6 +143,7 @@ if (isMainModule(import.meta.url)) {
           followups: summary.followupsSent,
           bounced: summary.bounced,
           failed: summary.failed,
+          unknown: summary.unknown,
           waiting: summary.waiting,
           today: `${summary.sentToday}/${summary.dailyLimit}`,
           yours: `${summary.picksSentToday}/${summary.picksDailyLimit}`,
@@ -136,6 +151,7 @@ if (isMainModule(import.meta.url)) {
         },
       ])}`,
     );
+    if (summary.failed + summary.unknown > 0 && !summary.dryRun) log.info('Emails that failed or that nobody knows about are looked after while the app runs (npm run ui), and on its Outreach page.');
     if (summary.dryRun && summary.sent > 0) log.info('Read them in logs/dry-run.log. Set DRY_RUN=false in .env to send for real.');
   });
 }

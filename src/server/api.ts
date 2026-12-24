@@ -48,6 +48,8 @@ import { linkedinSearchLinks, parseStoredPeople } from '../services/linkedin.js'
 import { linkedinLeftToday, linkedinToday } from '../services/linkedinToday.js';
 import { ollamaStatus } from '../services/ollama.js';
 import { hiringWhere, isHiringNow, parseStoredOpenings } from '../services/openings.js';
+import { answerSent, resumeOutbox } from '../services/outbox.js';
+import { SENDS_ELSEWHERE, sendsHere } from '../services/outboxWorker.js';
 import { markReplied, nextFollowupAt, outreachResults, outreachStatus, runOutreach, sendTestEmail, type OutreachSummary } from '../services/outreach.js';
 import { addPick, lookUp, setPitch } from '../services/picks.js';
 import { activeField, profile } from '../services/activeProfile.js';
@@ -69,6 +71,7 @@ import {
   setLeadStatus,
 } from '../services/review.js';
 import { FIRST_EMAILS, loadTemplate } from '../services/template.js';
+import { askToResend } from '../services/unsettled.js';
 import { checkWatchlist, newOpenings, watchesOpenings } from '../services/watchlist.js';
 import { whoToEmail } from '../services/whoToEmail.js';
 import { errorMessage, UserError } from '../utils/errors.js';
@@ -796,6 +799,23 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
   // They answered some other way (a call, LinkedIn): no more follow-ups to that company.
   app.post('/api/outreach/leads/:id/replied', async (request) => ({ stopped: await markReplied(idParam.parse(request.params).id) }));
 
+  // Emails that failed or that nobody knows about ("unsettled" in the status): your answers.
+  app.post('/api/outreach/emails/:id/sent', async (request) => {
+    await answerSent(idParam.parse(request.params).id);
+    return { ok: true };
+  });
+
+  app.post('/api/outreach/emails/:id/resend', async (request) => {
+    await askToResend(idParam.parse(request.params).id);
+    return { ok: true };
+  });
+
+  // The outbox stopped all sending because of the Gmail account. Not the pause above, which is yours.
+  app.post('/api/outreach/resume', async () => {
+    await resumeOutbox();
+    return { ok: true };
+  });
+
   app.get('/api/outreach/results', async () => outreachResults());
 
   app.get('/api/outreach/events', async () =>
@@ -1123,8 +1143,9 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
 
   app.post('/api/jobs', async (request, reply) => {
     const body = jobBody.parse(request.body ?? {});
-    if (body.type === 'send' && !env.DRY_RUN && (await sendingPaused())) {
-      throw new UserError('Sending is paused. Resume it on the Outreach page first.');
+    if (body.type === 'send' && !env.DRY_RUN) {
+      if (!sendsHere()) throw new UserError(SENDS_ELSEWHERE);
+      if (await sendingPaused()) throw new UserError('Sending is paused. Resume it on the Outreach page first.');
     }
     const job = startFromBody(body);
     return reply.status(202).send({ ...job, waitingFor: jobs.waitingFor(job.id) });

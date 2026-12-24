@@ -3,9 +3,12 @@ import { once } from 'node:events';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { vi } from 'vitest';
 import { env } from '../../src/config/env.js';
+import { OUTBOX } from '../../src/config/sending.js';
 import { prisma, type Prisma } from '../../src/db/client.js';
 import { profileSchema } from '../../src/services/activeProfile.js';
+import { tendOutbox } from '../../src/services/outboxWorker.js';
 import { OUTREACH_LEAD_INCLUDE, runOutreach, type OutreachEvent, type OutreachOptions, type OutreachSummary } from '../../src/services/outreach.js';
 import { saveProfile } from '../../src/services/profile.js';
 import { STUDENT } from '../profile.setup.js';
@@ -23,6 +26,12 @@ export const LIVE = {
   DRY_RUN: 'false', GMAIL_USER: 'asha@mail.example', GMAIL_APP_PASSWORD: 'not-a-password', SENDER_NAME: 'Asha Rao', RESUME_PATH: resume,
   SEND_HOURS: '0-24', SEND_WEEKENDS: 'true', SEND_WARMUP: 'false', MIN_DELAY_SEC: '0', MAX_DELAY_SEC: '0', MAILBOX_CHECKS: 'false',
 };
+
+/** Minutes become milliseconds. */
+export const FAST: Partial<typeof OUTBOX> = {
+  pollMs: 20, sendTimeoutMs: 1500, leaseMs: 2000, sentChecks: [50, 150, 400], retry: { baseDelayMs: 100 }, patienceMs: 300, tendMs: 30, lookMs: 300, resendAgainMs: 100,
+};
+Object.assign(OUTBOX, FAST);
 
 /** Real sending as in LIVE, with this in the app's settings, and a profile without anything left to fill in. */
 export async function goLive(changes: Partial<typeof env> = {}): Promise<void> {
@@ -47,13 +56,25 @@ export async function run(options: OutreachOptions = {}): Promise<OutreachSummar
   return { ...summary, events };
 }
 
+/** Looks after the open emails as the app does, until this is so (and says so if it never is). */
+export async function tendUntil(isSo: () => unknown): Promise<void> {
+  const stop = new AbortController();
+  const tending = tendOutbox(stop.signal);
+  try {
+    await vi.waitFor(isSo, { timeout: 15_000, interval: 30 });
+  } finally {
+    stop.abort();
+    await tending;
+  }
+}
+
 const children = new Set<ChildProcess>();
 
 /** The same run in a process of its own, with real settings from its environment. */
 export function runElsewhere(server: MailServerForTests, settings: Record<string, string> = {}): ChildProcess {
   const child = fork('tests/db/outreachProcess.ts', {
     execArgv: ['--import', 'tsx'],
-    env: { ...process.env, ...LIVE, ...settings, MAIL_PORTS: JSON.stringify(server.ports) },
+    env: { ...process.env, ...LIVE, ...settings, MAIL_PORTS: JSON.stringify(server.ports), OUTBOX: JSON.stringify(FAST) },
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
   });
   children.add(child.on('exit', () => children.delete(child)));

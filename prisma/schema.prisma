@@ -309,15 +309,22 @@ model Lead {
   @@index([companyId])
 }
 
-/// One row per email actually sent. The (leadId, type) constraint makes sending idempotent.
+/// One row per email, saved in one transaction with the email in the outbox that sends it (services/outbox.ts).
+/// The (leadId, type) constraint keeps a step from being sent twice.
 model EmailLog {
-  id        Int       @id @default(autoincrement())
-  leadId    Int
-  type      EmailType
-  subject   String
-  body      String
-  messageId String    @unique
-  sentAt    DateTime  @default(now())
+  id            Int       @id @default(autoincrement())
+  leadId        Int
+  type          EmailType
+  subject       String
+  body          String
+  messageId     String    @unique
+  /// When the mail server took it. Empty while the email is open: waiting, being sent, failed, or nobody knows.
+  sentAt        DateTime?
+  /// The email in the outbox (nodemailer_outbox.emails). Empty for emails sent before there was one.
+  outboxId      String?   @unique @db.Uuid
+  queuedAt      DateTime?
+  /// You asked to send it again, and it hasn't been handed to the outbox yet.
+  resendAskedAt DateTime?
 
   lead Lead @relation(fields: [leadId], references: [id], onDelete: Restrict)
 

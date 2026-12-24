@@ -41,6 +41,13 @@ export function city(name: string, south: number, data: Partial<Prisma.CityUnche
 
 /** Everything the tests create, gone. */
 export async function emptyDatabase(): Promise<void> {
+  // The outbox makes its own tables, once something needs them.
+  await prisma.$executeRaw`DO $$ BEGIN
+    IF to_regclass('nodemailer_outbox.emails') IS NOT NULL THEN
+      TRUNCATE nodemailer_outbox.emails, nodemailer_outbox.attempts, nodemailer_outbox.alerts;
+      UPDATE nodemailer_outbox.control SET paused_at = NULL, pause_reason = NULL, pause_detail = NULL, sent_handler_seen_at = NULL;
+    END IF;
+  END $$`;
   await prisma.$transaction([
     prisma.emailLog.deleteMany(), prisma.inboxEvent.deleteMany(), prisma.lead.deleteMany(),
     prisma.conversation.deleteMany(), prisma.company.deleteMany(), prisma.appSetting.deleteMany(), prisma.city.deleteMany(),
