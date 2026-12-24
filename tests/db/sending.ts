@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { vi } from 'vitest';
 import { env } from '../../src/config/env.js';
 import { OUTBOX } from '../../src/config/sending.js';
-import { prisma, type Prisma } from '../../src/db/client.js';
+import { prisma, type EmailType, type Lead, type Prisma } from '../../src/db/client.js';
 import { profileSchema } from '../../src/services/activeProfile.js';
+import { saveEmail, type SavedEmail } from '../../src/services/outbox.js';
 import { tendOutbox } from '../../src/services/outboxWorker.js';
 import { OUTREACH_LEAD_INCLUDE, runOutreach, type OutreachEvent, type OutreachOptions, type OutreachSummary } from '../../src/services/outreach.js';
 import { saveProfile } from '../../src/services/profile.js';
@@ -33,9 +34,10 @@ export const FAST: Partial<typeof OUTBOX> = {
 };
 Object.assign(OUTBOX, FAST);
 
+const defaults = { ...env };
 /** Real sending as in LIVE, with this in the app's settings, and a profile without anything left to fill in. */
 export async function goLive(changes: Partial<typeof env> = {}): Promise<void> {
-  Object.assign(env, {
+  Object.assign(env, defaults, {
     ...LIVE, DRY_RUN: false, SEND_HOURS: { start: 0, end: 24 }, SEND_WEEKENDS: true, SEND_WARMUP: false, MIN_DELAY_SEC: 0, MAX_DELAY_SEC: 0, MAILBOX_CHECKS: false,
     DAILY_LIMIT: 25, PICKS_DAILY_LIMIT: 10, ...changes,
   });
@@ -54,6 +56,13 @@ export async function emailedBefore(name: string, lead: Partial<Prisma.LeadUnche
 /** An approved contact at a company of their own. */
 export async function approved(name: string, lead: Partial<Prisma.LeadUncheckedCreateInput> = {}, at: Partial<Prisma.CompanyUncheckedCreateInput> = {}) {
   return contact(await company(name, at), { status: 'READY', ...lead });
+}
+
+/** An email that a run saved before it died: it waits in the outbox, and nobody looks after it. */
+export async function leftBehind(lead: Lead, type: EmailType = 'INITIAL'): Promise<SavedEmail> {
+  const saved = await saveEmail(lead.id, type, { to: { email: lead.email, name: lead.name }, subject: 'Backend internship', text: 'Hi', html: '<p>Hi</p>' });
+  if (!saved) throw new Error(`${lead.email} got this email already`);
+  return saved;
 }
 
 export const load = (id: number) => prisma.lead.findUniqueOrThrow({ where: { id }, include: OUTREACH_LEAD_INCLUDE });

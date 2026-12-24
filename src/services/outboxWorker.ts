@@ -118,8 +118,10 @@ async function checkQueue(): Promise<{ allowed: number; blocked: string | null }
   return { allowed, blocked };
 }
 
-/** Why nothing goes out now, or null. */
-export const whyStopped = async (): Promise<string | null> => (await whyNobody())?.reason ?? (await checkQueue()).blocked;
+/** Why nothing goes out from here now, or null. */
+export async function whyStopped(): Promise<string | null> {
+  return sendsHere() ? ((await whyNobody())?.reason ?? (await checkQueue()).blocked) : SENDS_ELSEWHERE;
+}
 
 /** How long the pause after the last email still takes, in ms. */
 export async function untilTurnMs(): Promise<number> {
