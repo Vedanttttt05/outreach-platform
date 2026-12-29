@@ -103,9 +103,9 @@ function stats(status) {
     html`<div class="kpi"><div class="label"><span class="label-icon ${tone}">${icon(iconName)}</span>${label}</div><div class="value">${value}</div>${sub}</div>`;
   return html`
     <div class="kpis">
-      ${kpi('send', 'tone-accent', 'Sent today', html`${status.sentToday}<span class="of">/ ${status.dailyLimit}</span>`, html`${progressBar(status.sentToday, status.dailyLimit)}<div class="sub" title="Companies you added have their own daily limit (PICKS_DAILY_LIMIT), on top">+${status.picks.sentToday} / ${status.picks.dailyLimit} to companies you added</div>`)}
+      ${kpi('send', 'tone-accent', 'First emails today', html`${status.sentToday}<span class="of">/ ${status.dailyLimit}</span>`, html`${progressBar(status.sentToday, status.dailyLimit)}<div class="sub" title="Companies you added have their own daily limit (PICKS_DAILY_LIMIT), on top">+${status.picks.sentToday} / ${status.picks.dailyLimit} to companies you added</div>`)}
       ${kpi('checkSquare', '', 'Ready to send', fmt.number(status.readyToSend), status.waiting ? html`<div class="sub" title="${waitingTitle(status)}">+${status.waiting} waiting</div>` : '')}
-      ${kpi('clock', '', 'Follow-ups due', fmt.number(status.followupsDue), status.followupsHeld ? html`<div class="sub" title="Their companies are agencies, unclear or too big (“Who to email” on the Setup page). Nothing goes to them.">+${fmt.number(status.followupsHeld)} on hold</div>` : '')}
+      ${kpi('clock', '', 'Follow-ups due', fmt.number(status.followupsDue), html`<div class="sub" title="Follow-ups have their own daily limit (FOLLOWUP_DAILY_LIMIT)">${status.followups.sentToday} / ${status.followups.dailyLimit} sent today</div>${status.followupsHeld ? html`<div class="sub" title="Their companies are agencies, unclear or too big (“Who to email” on the Setup page). Nothing goes to them.">+${fmt.number(status.followupsHeld)} on hold</div>` : ''}`)}
       ${kpi('mail', '', 'Waiting for a reply', fmt.number(count(status, TABS[0].statuses)))}
       ${kpi('reply', 'tone-good', 'Replied', fmt.number(count(status, TABS[1].statuses)))}
       ${kpi('alert', 'tone-bad', 'Bounced', fmt.number(count(status, TABS[2].statuses)))}
@@ -125,7 +125,7 @@ function autopilotCard(pilot, status) {
       ${send.problem && !pilot.sendingPaused && !status.outboxPaused ? html`<div class="banner banner-warn">${icon('alert')}<div>${send.problem}</div></div>` : ''}
       ${pilot.enabled
         ? html`<dl class="kv">
-            <dt>Next emails</dt><dd>${pilot.sendingPaused ? 'paused' : send.problem ? '—' : html`<strong>${send.nextLabel}</strong>, up to ${send.dailyLimit} that day${send.picksWaiting ? ` plus ${send.picksDailyLimit} to companies you added` : ''}: ${fmt.number(send.followupsDue)} follow-ups due and ${fmt.number(send.readyToSend)} approved`}${send.note ? html`<div class="muted small">${send.note}</div>` : ''}</dd>
+            <dt>Next emails</dt><dd>${pilot.sendingPaused ? 'paused' : send.problem ? '—' : html`<strong>${send.nextLabel}</strong>, up to ${send.dailyLimit} first emails${send.picksWaiting ? ` (plus ${send.picksDailyLimit} to companies you added)` : ''} and ${send.followupsDailyLimit} follow-ups that day: ${fmt.number(send.followupsDue)} follow-ups due and ${fmt.number(send.readyToSend)} approved`}${send.note ? html`<div class="muted small">${send.note}</div>` : ''}</dd>
             <dt>Inbox</dt><dd>${inbox.mailReady === false
               ? html`<span class="warn-text">Gmail isn't connected, so replies can't be read: do it on the <a href="#/setup">Setup page</a></span>`
               : `${inbox.lastAt ? `looked ${fmt.ago(inbox.lastAt)}` : 'not looked at yet'} · ${fmt.number(inbox.awaitingReply)} waiting for a reply`}</dd>
@@ -146,29 +146,29 @@ function actions(status, paused) {
   const blocked = paused || elsewhere || (!status.dryRun && (status.setupIssues.length > 0 || status.bounceProblem || status.outboxPaused));
   const next = (status.unsettled ?? []).filter((email) => email.state === 'waiting');
   const { picks } = status;
-  const left = Math.max(0, status.dailyLimit - status.sentToday) + Math.max(0, picks.dailyLimit - picks.sentToday);
-  const most = status.dailyLimit + picks.dailyLimit;
+  const most = status.togetherLimit + picks.dailyLimit;
+  const left = Math.min(status.left.found + status.left.followups, Math.max(0, status.togetherLimit - status.sentToday - status.followups.sentToday)) + status.left.yours;
   const [minDelay, maxDelay] = status.delaySec.map((s) => Math.round(s / 60));
   return html`
     <div class="card">
-      <div class="card-head"><div><h2>Send now</h2><p>The same as the autopilot's run, right away: checks the inbox, sends due follow-ups, then first emails to approved leads: companies you added first, then the best of the rest.</p></div></div>
+      <div class="card-head"><div><h2>Send now</h2><p>The same as the autopilot's run, right away: checks the inbox, then sends due follow-ups and first emails to approved leads by turns: companies you added first, then the best of the rest.</p></div></div>
       <div class="send-row">
         <button class="btn btn-primary" data-action="send" ${blocked || left === 0 ? 'disabled' : ''}>${icon('send')}${status.dryRun ? 'Dry run' : 'Send'}</button>
         <label>up to <input type="number" name="limit" min="1" max="${most}" value="${Math.min(left || most, most)}"> emails</label>
-        <button class="btn" data-action="followups" ${blocked || status.followupsDue === 0 ? 'disabled' : ''}>Only follow-ups (${status.followupsDue})</button>
+        <button class="btn" data-action="followups" ${blocked || status.followupsDue === 0 || status.left.followups === 0 ? 'disabled' : ''}>Only follow-ups (${status.followupsDue})</button>
         <button class="btn" data-action="inbox" ${status.mailConfigured ? '' : 'disabled'} title="${status.mailConfigured ? 'Record replies and bounces now' : 'Connect Gmail on the Setup page first'}">${icon('inbox')}Check inbox</button>
       </div>
       ${paused || (!status.dryRun && status.outboxPaused) ? html`<p class="small muted">Sending is ${paused ? 'paused' : 'stopped'}: resume it at the top of this page to send.</p>` : ''}
       ${elsewhere ? html`<p class="small muted">Another computer sends your emails: AUTOPILOT_TASKS in .env leaves “send” out on this one.</p>` : ''}
       ${next.map((email) => html`<p class="small muted">${emailTo(email)}: ${email.detail}</p>`)}
-      ${left === 0 ? html`<p class="small muted">Today's limit is used up; the rest goes out tomorrow.</p>` : ''}
+      ${left === 0 ? html`<p class="small muted">Today's limits are used up; the rest goes out tomorrow.</p>` : ''}
       ${status.warmup ? html`<p class="small muted warmup-note" title="SEND_WARMUP in .env">${icon('info')}${status.warmup}</p>` : ''}
       ${!status.dryRun && status.sendWindow?.closed ? html`<p class="small muted">Outside sending hours: a run now only checks the inbox. ${status.sendWindow.closed}</p>` : ''}
       <details class="explain">
         <summary>${icon('chevronRight')}How sending works</summary>
-        <p>Each run checks the inbox first (anyone who replied or bounced gets no follow-up), sends due follow-ups, then first emails to approved leads:
+        <p>Each run checks the inbox first (anyone who replied or bounced gets no follow-up), then sends due follow-ups and first emails to approved leads by turns:
           companies you added first, then the best of the rest, one contact per company, ${minDelay}–${maxDelay} minutes apart,
-          at most ${status.dailyLimit} a day to the companies found for you plus ${picks.dailyLimit} to companies you added (each limit counts its own follow-ups),
+          at most ${status.dailyLimit} first emails a day to the companies found for you plus ${picks.dailyLimit} to companies you added, and ${status.followups.dailyLimit} follow-ups,
           only ${status.sendWindow?.label ?? 'in sending hours'} (dry runs any time).
           Follow-ups go ${status.followupDays[0]} days after the first email and ${status.followupDays[1]} days after that, in the same thread.</p>
       </details>

@@ -116,11 +116,11 @@ describe('the queue of follow-ups', () => {
     expect(await prisma.lead.count({ where: { status: 'SENT' } })).toBe(13);
   });
 
-  it('leaves room in the day for first emails', async () => {
+  it('is what a run plans, next to the first emails', async () => {
     await contact(await company('Agency', { companyType: 'AGENCY', productName: null }), { status: 'SENT', lastContactedAt: new Date(Date.now() - 6 * 86_400_000) });
     const product = await contact(await company('Product'), { status: 'READY' });
     await setWhoToEmail('product');
-    const plan = planEmails(await dueFollowups(), (await initialQueue(true)).queue, { yours: 0, found: 1 });
+    const plan = planEmails(await dueFollowups(), (await initialQueue(true)).queue, { left: { yours: 1, found: 1, followups: 1 } });
     expect(plan.map(([lead, type]) => [lead.id, type])).toEqual([[product.id, 'INITIAL']]);
   });
 });

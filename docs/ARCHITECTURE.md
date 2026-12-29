@@ -229,10 +229,13 @@ Each run:
 2. sends due follow-ups, 4 days after the first email and 7 days after that, in the same thread;
 3. sends first emails in the review order, one contact per company.
 
+Steps 2 and 3 take turns (`planEmails`), so a run that is cut short got to both.
+
 Safeguards:
 
-- 2 to 5 minutes between emails, and at most `DAILY_LIMIT` (25) a day, follow-ups included.
-- A warm-up of 10 emails a day in the first week of real sending, then 18 in the second.
+- 2 to 5 minutes between emails, and at most `DAILY_LIMIT` (10) first emails and `FOLLOWUP_DAILY_LIMIT` (20) follow-ups a day:
+  neither takes the other's place. First emails to companies you added have `PICKS_DAILY_LIMIT` (10).
+- A warm-up of 10 emails a day in the first week of real sending, then 18 in the second, follow-ups included.
 - Real emails go out only Monday to Friday, 10:00 to 17:00 in your time zone.
 - An email is saved with its `EmailLog` row in one transaction and then goes out through an outbox
   ([OUTBOX_PLAN.md](OUTBOX_PLAN.md)), so a crash or a lost connection neither sends it twice nor loses it. If nobody

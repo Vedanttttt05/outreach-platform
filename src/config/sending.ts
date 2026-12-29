@@ -42,7 +42,8 @@ export const INBOX_FRESH_HOURS = 4;
 export const BOUNCE_GUARD = { days: 14, minBounces: 3, maxRate: 0.08 } as const;
 
 /**
- * Emails a day in the first and second week of real sending (with SEND_WARMUP), before DAILY_LIMIT.
+ * Emails a day, follow-ups included, in the first and second week of real sending (with SEND_WARMUP), before
+ * DAILY_LIMIT and FOLLOWUP_DAILY_LIMIT count in full.
  * A new sender that jumps straight to its full volume of cold email looks like spam to Gmail.
  */
 export const WARMUP_DAILY_LIMITS = [10, 18] as const;

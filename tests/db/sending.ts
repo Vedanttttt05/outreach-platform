@@ -39,7 +39,7 @@ const defaults = { ...env };
 export async function goLive(changes: Partial<typeof env> = {}): Promise<void> {
   Object.assign(env, defaults, {
     ...LIVE, DRY_RUN: false, SEND_HOURS: { start: 0, end: 24 }, SEND_WEEKENDS: true, SEND_WARMUP: false, MIN_DELAY_SEC: 0, MAX_DELAY_SEC: 0, MAILBOX_CHECKS: false,
-    DAILY_LIMIT: 25, PICKS_DAILY_LIMIT: 10, ...changes,
+    DAILY_LIMIT: 25, FOLLOWUP_DAILY_LIMIT: 20, PICKS_DAILY_LIMIT: 10, ...changes,
   });
   await saveProfile(profileSchema.parse({ ...STUDENT, links: { github: 'https://github.com/asha-rao' } }));
 }

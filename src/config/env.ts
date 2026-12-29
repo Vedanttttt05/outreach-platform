@@ -54,9 +54,11 @@ const envSchema = z
     GRADUATION: optionalString,
     GITHUB_PROFILE_URL: z.preprocess(blankToUndefined, z.url().optional()),
 
-    /** Emails a day to the companies found for you (first emails and follow-ups). */
-    DAILY_LIMIT: intWithDefault(25).pipe(z.number().min(1)),
-    /** Emails a day to companies you added yourself, on top of DAILY_LIMIT; they go out first. */
+    /** First emails a day to the companies found for you. */
+    DAILY_LIMIT: intWithDefault(10).pipe(z.number().min(1)),
+    /** Follow-ups a day, to all companies. Each gets up to two, so twice DAILY_LIMIT keeps them from piling up. */
+    FOLLOWUP_DAILY_LIMIT: intWithDefault(20).pipe(z.number().min(1)),
+    /** First emails a day to companies you added yourself, on top of DAILY_LIMIT; they go out first. */
     PICKS_DAILY_LIMIT: intWithDefault(10).pipe(z.number().min(1)),
     /** Days without a reply before follow-up 1, and between follow-up 1 and 2. */
     FOLLOWUP_1_DAYS: intWithDefault(4).pipe(z.number().min(1)),

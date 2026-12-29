@@ -85,7 +85,7 @@ While the UI runs, the autopilot does the daily routine; each step is an ordinar
 
 - **Sending:** every sending day (`SEND_HOURS`, Monday to Friday by default), a few minutes after the window
   opens (a different number each day), it checks the inbox and sends due follow-ups and approved emails, best
-  first. `DAILY_LIMIT`, the warm-up, the sending hours and the bounce guard apply as always; emails approved
+  first. `DAILY_LIMIT`, `FOLLOWUP_DAILY_LIMIT`, the warm-up, the sending hours and the bounce guard apply as always; emails approved
   later in the day go out on a second run. It never sends while `DRY_RUN=true`.
 - **Inbox:** every 2 hours between 08:00 and 23:00, while anyone may still reply.
 - **AI check and opening lines:** once a day, when Ollama is running: companies that need a verdict get one,
@@ -300,7 +300,7 @@ A test run over six cities, with Overture alone, gave 12,588 companies in about 
 | Mumbai | 1,871 | 785 | Thane, Navi Mumbai, Kalyan left out |
 | Navi Mumbai | 424 | 2,411 | its window overlaps most of Mumbai |
 
-That is far more than you can email at 25 a day. Scoring (next phase) is what picks the best ones,
+That is far more than you can email at 10 new companies a day. Scoring (next phase) is what picks the best ones,
 so it's fine to add every city you'd work in.
 
 **Getting keys (all optional, all free tiers):**
@@ -627,8 +627,7 @@ terminal (`--city`, `--min-score`):
 - **Approve** (needs an opening line), **reject**, or approve every company scoring at least N
   (by default only those that can be emailed now). Only a
   company's best approved contact is emailed; its other contacts are used only if that one bounces.
-- At `DAILY_LIMIT` 25, follow-ups included, about 8 new companies a day can be emailed once follow-ups
-  start, so the order above decides who hears from you first.
+- At most `DAILY_LIMIT` (10) new companies a day are emailed, so the order above decides who hears from you first.
 
 Your decisions stick: re-scoring a company never changes a lead you approved, rejected or edited.
 With `AUTO_APPROVE_MIN_SCORE` set, leads with a HIGH-confidence contact at companies scoring at least
@@ -713,8 +712,8 @@ How these companies differ from the ones found automatically:
 - they get +10 ("Added by you"), and the score penalties (CMS-only site, training company, large
   employer...) are dropped, since you checked the company yourself;
 - they're never approved automatically, whatever `AUTO_APPROVE_*` says: you approve each one;
-- they have their own daily limit, `PICKS_DAILY_LIMIT` (10), on top of `DAILY_LIMIT`, and go out first.
-  Their follow-ups count toward it too, so they never take the place of the 25 found companies' emails;
+- they have their own daily limit, `PICKS_DAILY_LIMIT` (10), for first emails, on top of `DAILY_LIMIT`, and go
+  out first, so they never take the place of the found companies' emails. Their follow-ups count toward `FOLLOWUP_DAILY_LIMIT`;
 - an address you typed, or one the app found on their site or through Hunter, gets its first email
   unless its mail server says it doesn't exist, even with `SEND_UNCONFIRMED=false`: you approve each
   one yourself. Addresses guessed from a name or a pattern still need their mail server to confirm them;
@@ -854,6 +853,8 @@ Or the **Outreach** page. One run, once a day (weekday mornings work best), does
    contact per company is emailed; the company's other approved contact waits, and is only used if the
    first one bounces.
 
+Follow-ups and first emails go out by turns, so a run that is cut short got to both.
+
 ### When an email gets lost
 
 Sometimes the connection drops, or the computer goes off, at the very moment an email goes out. Then nobody can
@@ -888,11 +889,12 @@ by phone or on LinkedIn, use **I answered**.
 
 ### Rules that always apply
 
-- At most `DAILY_LIMIT` emails a day (first emails and follow-ups together, counted in `TIMEZONE`), with a
+- At most `DAILY_LIMIT` (10) first emails and `FOLLOWUP_DAILY_LIMIT` (20) follow-ups a day, counted in `TIMEZONE`.
+  Neither takes the other's place. Each company gets up to two follow-ups, so twice as many keep up. There's a
   random `MIN_DELAY_SEC`–`MAX_DELAY_SEC` pause between them, also across a restart. Gmail allows far more;
   staying low keeps the account healthy and gives you time to answer replies.
 - A new sender warms up (`SEND_WARMUP=true`, the default): 10 emails a day in the first week of real
-  sending and 18 in the second, then `DAILY_LIMIT`. Jumping straight to full volume looks like spam.
+  sending and 18 in the second, follow-ups included, then the full limits. Jumping straight to full volume looks like spam.
 - Real emails only go out in working hours: `SEND_HOURS` (default `10-17`) in `TIMEZONE`, Monday to
   Friday unless `SEND_WEEKENDS=true`. An email that lands at 3 a.m. or on a Sunday sits under the next
   morning's mail. Outside the window a run only checks the inbox and says when the window opens; a run
@@ -919,7 +921,7 @@ with a list of what is wrong. See [`.env.example`](.env.example) for every optio
 stay empty; those sources are skipped and logged.
 
 Sending: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `SENDER_NAME`, `RESUME_PATH`, `JOB_RESUME_PATH`,
-`DAILY_LIMIT` (25), `PICKS_DAILY_LIMIT` (10, companies you added), `SEND_WARMUP` (true), `MIN_DELAY_SEC`/`MAX_DELAY_SEC` (120/300), `FOLLOWUP_1_DAYS`/`FOLLOWUP_2_DAYS` (4/7),
+`DAILY_LIMIT` (10 first emails), `FOLLOWUP_DAILY_LIMIT` (20), `PICKS_DAILY_LIMIT` (10, companies you added), `SEND_WARMUP` (true), `MIN_DELAY_SEC`/`MAX_DELAY_SEC` (120/300), `FOLLOWUP_1_DAYS`/`FOLLOWUP_2_DAYS` (4/7),
 `SEND_HOURS` (10-17), `SEND_WEEKENDS` (false), `DRY_RUN` (true) and `TIMEZONE` (Asia/Kolkata).
 
 Each field's targeting (name keywords, map categories, scoring words, prompts) is one file in

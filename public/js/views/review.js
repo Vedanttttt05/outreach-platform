@@ -209,7 +209,7 @@ function filterBar(cities, filters, minScore, status) {
           <label title="The others stay in Review: approving them sends nothing until their mailbox is confirmed"><input type="checkbox" name="bulkSendable" checked> that can be emailed now</label>
           <button class="btn btn-sm" data-action="approve-all">Approve all</button>
           ${status?.newCompaniesPerDay
-            ? html`<span class="muted small bulk-note" title="Follow-ups count toward DAILY_LIMIT: each company gets up to 3 emails">Emails go out best first, about ${status.newCompaniesPerDay} new companies a day once follow-ups start. ${fmt.number(status.counts.sendable)} can be emailed now.</span>`
+            ? html`<span class="muted small bulk-note" title="DAILY_LIMIT in .env. Follow-ups have their own limit, FOLLOWUP_DAILY_LIMIT.">Emails go out best first, up to ${status.newCompaniesPerDay} new companies a day. ${fmt.number(status.counts.sendable)} can be emailed now.</span>`
             : ''}
         </div>`
       : ''}`;

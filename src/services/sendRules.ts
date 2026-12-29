@@ -1,6 +1,6 @@
 import { env } from '../config/env.js';
 import { BOUNCE_GUARD, WARMUP_DAILY_LIMITS } from '../config/sending.js';
-import { prisma, type EmailSource, type Lead, type LeadStatus, type Prisma } from '../db/client.js';
+import { prisma, type EmailSource, type EmailType, type Lead, type LeadStatus, type Prisma } from '../db/client.js';
 import { addDays, describeSendWindow, formatLocal, inSendWindow, nextSendWindow, startOfDay, type SendWindow } from '../utils/time.js';
 import { AWAITING_REPLY } from './inbox.js';
 
@@ -37,7 +37,7 @@ export async function companiesInTouch(ids: ReadonlyArray<number | null>): Promi
 
 // ─── Companies you added ────────────────────────────────────────────────────
 
-/** Leads at companies you added yourself: their emails count toward PICKS_DAILY_LIMIT, not DAILY_LIMIT. */
+/** Leads at companies you added yourself: their first emails count toward PICKS_DAILY_LIMIT, not DAILY_LIMIT. */
 export const AT_YOUR_COMPANIES = { company: { pickedAt: { not: null } } } satisfies Prisma.LeadWhereInput;
 
 export type WithCompany = { company: { pickedAt: Date | null } | null };
@@ -55,19 +55,24 @@ export const chosenByYou = (lead: Pick<Lead, 'emailSource'> & WithCompany): bool
 
 // ─── Limits ─────────────────────────────────────────────────────────────────
 
-/** Whose emails: those to companies you added, or to the ones found for you. Each has its own daily limit. */
-export type Lane = 'yours' | 'found';
-export const laneOf = (lead: WithCompany): Lane => (addedByYou(lead) ? 'yours' : 'found');
+/**
+ * What each daily limit is for: first emails to companies you added (PICKS_DAILY_LIMIT), first emails to the ones
+ * found for you (DAILY_LIMIT), and follow-ups to anyone (FOLLOWUP_DAILY_LIMIT). None takes another's place.
+ */
+export const LANES = ['yours', 'found', 'followups'] as const;
+export type Lane = (typeof LANES)[number];
+export const laneOf = (type: EmailType, lead: WithCompany): Lane => (type !== 'INITIAL' ? 'followups' : addedByYou(lead) ? 'yours' : 'found');
 
-/** Emails sent today (first emails and follow-ups) in this lane, in TIMEZONE. */
+/** Emails sent today in this lane, in TIMEZONE. */
 export function sentToday(lane: Lane, now = new Date()): Promise<number> {
   const yours: Prisma.EmailLogWhereInput = { lead: AT_YOUR_COMPANIES };
-  return prisma.emailLog.count({ where: { sentAt: { gte: startOfDay(now, env.TIMEZONE) }, ...(lane === 'yours' ? yours : { NOT: yours }) } });
+  const inLane: Record<Lane, Prisma.EmailLogWhereInput> = { yours: { type: 'INITIAL', ...yours }, found: { type: 'INITIAL', NOT: yours }, followups: { type: { not: 'INITIAL' } } };
+  return prisma.emailLog.count({ where: { sentAt: { gte: startOfDay(now, env.TIMEZONE) }, ...inLane[lane] } });
 }
 
 export interface DailyLimit {
   limit: number;
-  /** What the warm-up allows and until when, while it holds the limit below DAILY_LIMIT. */
+  /** What the warm-up allows and until when, while it holds the limit below that. */
   warmup: string | null;
 }
 
@@ -75,14 +80,14 @@ const DAY_MS = 86_400_000;
 const shortDate = (date: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: env.TIMEZONE, day: 'numeric', month: 'short' }).format(date);
 
 /**
- * Emails allowed on `now`'s day. With SEND_WARMUP, the first weeks of real sending allow fewer than
- * DAILY_LIMIT (WARMUP_DAILY_LIMITS), counted from the first email sent: a new sender that starts
- * at full volume looks like spam to Gmail.
+ * Emails allowed on `now`'s day to the companies found for you, first emails and follow-ups together: the sum of
+ * their limits. With SEND_WARMUP, the first weeks of real sending allow fewer (WARMUP_DAILY_LIMITS), counted from
+ * the first email sent: a new sender that starts at full volume looks like spam to Gmail.
  */
 export function dailyLimitFor(
   firstSentAt: Date | null,
   now = new Date(),
-  { dailyLimit = env.DAILY_LIMIT, warmup = env.SEND_WARMUP }: { dailyLimit?: number; warmup?: boolean } = {},
+  { dailyLimit = env.DAILY_LIMIT + env.FOLLOWUP_DAILY_LIMIT, warmup = env.SEND_WARMUP }: { dailyLimit?: number; warmup?: boolean } = {},
 ): DailyLimit {
   if (!warmup) return { limit: dailyLimit, warmup: null };
   const week = firstSentAt ? Math.floor((now.getTime() - firstSentAt.getTime()) / (7 * DAY_MS)) : 0;
@@ -92,12 +97,12 @@ export function dailyLimitFor(
   return {
     limit: cap,
     warmup: firstSentAt
-      ? `Warm-up: ${cap} emails a day in week ${week + 1} of sending; DAILY_LIMIT=${dailyLimit} from ${shortDate(new Date(firstSentAt.getTime() + WARMUP_DAILY_LIMITS.length * 7 * DAY_MS))}.`
-      : `Warm-up: the first weeks of sending allow ${steps} emails a day, then DAILY_LIMIT=${dailyLimit}.`,
+      ? `Warm-up: ${cap} emails a day, follow-ups included, in week ${week + 1} of sending; up to ${dailyLimit} from ${shortDate(new Date(firstSentAt.getTime() + WARMUP_DAILY_LIMITS.length * 7 * DAY_MS))}.`
+      : `Warm-up: the first weeks of sending allow ${steps} emails a day, follow-ups included, then up to ${dailyLimit}.`,
   };
 }
 
-/** Today's limit, warm-up included. */
+/** Today's limit for first emails and follow-ups together, warm-up included. */
 export async function todaysLimit(now = new Date()): Promise<DailyLimit> {
   const first = await prisma.emailLog.findFirst({ orderBy: { sentAt: 'asc' }, select: { sentAt: true } });
   return dailyLimitFor(first?.sentAt ?? null, now);

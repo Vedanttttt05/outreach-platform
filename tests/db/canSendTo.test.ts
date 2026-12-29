@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BOUNCE_GUARD, INBOX_FRESH_HOURS, WARMUP_DAILY_LIMITS } from '../../src/config/sending.js';
-import { prisma, type Lead } from '../../src/db/client.js';
+import { prisma, type EmailType, type Lead } from '../../src/db/client.js';
 import { markInboxChecked } from '../../src/services/appSettings.js';
 import { setWhoToEmail } from '../../src/services/whoToEmail.js';
 import { change, rulesTest, type Rule } from './canSend.js';
@@ -12,10 +12,10 @@ import { approved, emailedBefore, leftBehind, run, tendUntil } from './sending.j
 vi.mock('../../src/utils/dns.js', () => ({ mailDeliverability: async () => 'yes', hasMailServer: async () => true }));
 
 /** This many emails went out today, to other companies. */
-async function sentToday(count: number, at: Parameters<typeof company>[1] = {}): Promise<void> {
+async function sentToday(count: number, at: Parameters<typeof company>[1] = {}, type: EmailType = 'INITIAL'): Promise<void> {
   for (let i = 0; i < count; i++) {
     const lead = await contact(await company(`Got one today ${i}`, at), { status: 'SENT', lastContactedAt: new Date() });
-    await prisma.emailLog.create({ data: { leadId: lead.id, type: 'INITIAL', subject: 'Hi', body: 'Hi', messageId: `<today-${i}@mail.example>`, sentAt: new Date() } });
+    await prisma.emailLog.create({ data: { leadId: lead.id, type, subject: 'Hi', body: 'Hi', messageId: `<today-${i}@mail.example>`, sentAt: new Date() } });
   }
 }
 const atYourCompany = (name: string) => approved(name, {}, { pickedAt: new Date() });
@@ -76,6 +76,12 @@ describe('an email doesn’t go out', async () => {
   }, 'is taken back');
 
   describe('as a follow-up', () => {
+    holds('once FOLLOWUP_DAILY_LIMIT is used up', {
+      type: 'FOLLOWUP_1',
+      hold: async () => (await sentToday(3, {}, 'FOLLOWUP_1'), change({ FOLLOWUP_DAILY_LIMIT: 3 })),
+      because: "today's limit of 3 follow-ups",
+      lift: () => change({ FOLLOWUP_DAILY_LIMIT: 20 }),
+    }, 'is taken back');
     holds('to someone who answered', { type: 'FOLLOWUP_1', hold: setStatus('REPLIED'), because: 'answered', lift: setStatus('SENT') }, 'is taken back');
     holds('to a company where someone else answered', { type: 'FOLLOWUP_1', hold: colleagues('REPLIED'), because: 'already in touch', lift: noColleagues }, 'is taken back');
     holds('to a company that has shut down', { ...SHUTS_DOWN, type: 'FOLLOWUP_1' }, 'is taken back');
@@ -112,6 +118,19 @@ describe('an email doesn’t go out', async () => {
     // The next run writes it again, from the new one.
     await run();
     expect(server.accepted.map((email) => [email.to, email.headers.get('from')])).toEqual([[lead.email, 'Asha Rao <ravi@mail.example>']]);
+  });
+
+  it('beyond its own limit, while the other kind goes on', async () => {
+    change({ DAILY_LIMIT: 2, FOLLOWUP_DAILY_LIMIT: 1, PICKS_DAILY_LIMIT: 1 });
+    for (const name of ['Before A', 'Before B']) await emailedBefore(name);
+    for (const name of ['New A', 'New B', 'New C']) await approved(name);
+    // Follow-ups to companies you added are follow-ups like the others.
+    await emailedBefore('Yours before', {}, { pickedAt: new Date() });
+    expect(await run()).toMatchObject({ sent: 3, followupsSent: 1, sentToday: 2, dailyLimit: 2, followupsSentToday: 1, followupsDailyLimit: 1, picksSentToday: 0 });
+    expect(server.accepted).toHaveLength(3);
+    // The next run says why the rest waits.
+    expect(await run()).toMatchObject({ sent: 0, stoppedBecause: expect.stringMatching(/\(2\) for first emails\. .*\(1\) for follow-ups\. The rest goes out tomorrow\.$/) });
+    expect(server.accepted).toHaveLength(3);
   });
 
   it('goes to the limit and not beyond, also with emails left behind', async () => {

@@ -665,9 +665,9 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
       autoApproveMinScore: env.AUTO_APPROVE_MIN_SCORE ?? null,
       sharedInboxes: env.SHARED_INBOXES,
       dryRun: env.DRY_RUN,
-      // Follow-ups share the daily limit: each company takes up to 3 emails (the first and 2 follow-ups).
+      // First emails only, so as many new companies: follow-ups have a limit of their own.
       dailyLimit: env.DAILY_LIMIT,
-      newCompaniesPerDay: Math.max(1, Math.round(env.DAILY_LIMIT / 3)),
+      newCompaniesPerDay: env.DAILY_LIMIT,
     };
   });
 

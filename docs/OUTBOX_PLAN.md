@@ -80,7 +80,7 @@ database or `.env` at that moment, so a restart changes nothing.
 | Somebody at the company replied, or another email there is open | one conversation per company |
 | "Who to email" leaves the company out | first emails |
 | Its mailbox isn't confirmed and only confirmed ones get emails | first emails |
-| Today's limit is used up, warm-up included | `DAILY_LIMIT`, or `PICKS_DAILY_LIMIT` for companies you added |
+| Today's limit is used up, warm-up included | `DAILY_LIMIT` for first emails (`PICKS_DAILY_LIMIT` to companies you added), `FOLLOWUP_DAILY_LIMIT` for follow-ups |
 | It's a follow-up and the inbox wasn't checked in the last 4 hours | they may have replied |
 | It was written for another Gmail account | you changed it on the Setup page |
 

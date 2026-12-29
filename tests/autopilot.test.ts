@@ -27,6 +27,9 @@ const READY: Facts = {
   awaitingReply: 2,
   sentToday: 0,
   dailyLimit: 10,
+  followupsSentToday: 0,
+  followupsDailyLimit: 20,
+  togetherLimit: 30,
   aiProblem: null,
   sendingPaused: false,
   picksWaiting: 0,
@@ -140,6 +143,24 @@ describe('Autopilot sending', () => {
     expect(await run({ sentToday: 10, picksWaiting: 3, picksSentToday: 5, picksDailyLimit: 5 })).toEqual([]);
     // Only your companies wait, and their limit is reached, while the others have room: nothing.
     expect(await run({ readyToSend: 3, picksWaiting: 3, picksSentToday: 5, picksDailyLimit: 5 })).toEqual([]);
+  });
+
+  it('gives follow-ups their own limit', async () => {
+    const at = (facts: Partial<Facts>) => harness(ist(19, 11), { ...READY, ...facts });
+    const note = async (facts: Partial<Facts>) => (await at(facts).pilot.status()).send.note;
+    // One is used up, the other has room and emails waiting: send.
+    expect(await at({ sentToday: 10, followupsDue: 5 }).tick()).toEqual(['send']);
+    expect(await at({ followupsDue: 5, followupsSentToday: 20 }).tick()).toEqual(['send']);
+    expect(await note({ followupsDue: 5, followupsSentToday: 20 })).toMatch(/^Today's 20 follow-ups are sent;/);
+    // Room only for the kind that nobody waits for: nothing.
+    expect(await at({ sentToday: 10, followupsDue: 0 }).tick()).toEqual([]);
+    expect(await at({ readyToSend: 0, followupsDue: 5, followupsSentToday: 20 }).tick()).toEqual([]);
+    // Both used up.
+    expect(await at({ sentToday: 10, followupsDue: 5, followupsSentToday: 20 }).tick()).toEqual([]);
+    expect(await note({ sentToday: 10, followupsDue: 5, followupsSentToday: 20 })).toMatch(/^Today's 10 first emails and 20 follow-ups are sent;/);
+    // The warm-up counts them together.
+    expect(await at({ sentToday: 6, followupsDue: 5, followupsSentToday: 4, togetherLimit: 10 }).tick()).toEqual([]);
+    expect(await note({ sentToday: 6, followupsDue: 5, followupsSentToday: 4, togetherLimit: 10 })).toMatch(/^Today's 10 emails are sent;/);
   });
 
   it('runs only the tasks of this computer', async () => {

@@ -81,7 +81,7 @@ for _ in $(seq 1 30); do
     echo "Running. Autopilot status:"
     echo "$STATUS" | "$NODE" -e '
       const { tasks, send } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-      console.log(`  tasks: ${tasks.join(", ")}\n  next emails: ${send.problem ?? send.nextLabel}\n  sent today: ${send.sentToday} / ${send.dailyLimit}`);'
+      console.log(`  tasks: ${tasks.join(", ")}\n  next emails: ${send.problem ?? send.nextLabel}\n  sent today: ${send.sentToday} / ${send.dailyLimit} first emails, ${send.followupsSentToday} / ${send.followupsDailyLimit} follow-ups`);'
     if grep -qi microsoft /proc/version; then
       echo
       echo "WSL: the Windows PC must stay on and awake, and WSL must keep running with no terminal open."

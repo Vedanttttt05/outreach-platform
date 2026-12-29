@@ -115,15 +115,20 @@ export interface Facts {
   readyToSend: number;
   followupsDue: number;
   awaitingReply: number;
+  /** First emails to the companies found for you. */
   sentToday: number;
   dailyLimit: number;
+  followupsSentToday: number;
+  followupsDailyLimit: number;
+  /** For those two together: their sum, or less in the warm-up. */
+  togetherLimit: number;
   /** Why the AI check can't run (Ollama), or null. */
   aiProblem: string | null;
   /** Paused on the Outreach page (kept in the database: it applies to every computer). */
   sendingPaused: boolean;
   /**
-   * Companies you added have their own daily limit: emails waiting for them (counted in readyToSend and
-   * followupsDue too), sent today, and the limit.
+   * Companies you added have their own daily limit for first emails: how many wait (counted in readyToSend too), were
+   * sent today, and the limit.
    */
   picksWaiting: number;
   picksSentToday: number;
@@ -131,13 +136,17 @@ export interface Facts {
 }
 
 const foundFull = (facts: Facts) => facts.sentToday >= facts.dailyLimit;
+const followupsFull = (facts: Facts) => facts.followupsSentToday >= facts.followupsDailyLimit;
 const picksFull = (facts: Facts) => facts.picksSentToday >= facts.picksDailyLimit;
+/** The warm-up's limit is used up, or both of the first two are. */
+const allFull = (facts: Facts) => facts.sentToday + facts.followupsSentToday >= facts.togetherLimit;
+const foundWaiting = (facts: Facts) => facts.readyToSend - facts.picksWaiting;
 
 /** Real emails can go out, and some are waiting within today's limit for them. */
 function canSend(facts: Facts): boolean {
   if (facts.sendingPaused || facts.dryRun || facts.blocked) return false;
-  const foundWaiting = facts.readyToSend + facts.followupsDue - facts.picksWaiting;
-  return (foundWaiting > 0 && !foundFull(facts)) || (facts.picksWaiting > 0 && !picksFull(facts));
+  const canGo = (foundWaiting(facts) > 0 && !foundFull(facts)) || (facts.followupsDue > 0 && !followupsFull(facts));
+  return (canGo && !allFull(facts)) || (facts.picksWaiting > 0 && !picksFull(facts));
 }
 
 async function loadFacts(): Promise<Facts> {
@@ -153,9 +162,12 @@ async function loadFacts(): Promise<Facts> {
     awaitingReply: AWAITING_REPLY.reduce((sum, s) => sum + (status.counts[s] ?? 0), 0),
     sentToday: status.sentToday,
     dailyLimit: status.dailyLimit,
+    followupsSentToday: status.followups.sentToday,
+    followupsDailyLimit: status.followups.dailyLimit,
+    togetherLimit: status.togetherLimit,
     aiProblem: ollama.problem,
     sendingPaused: paused,
-    picksWaiting: status.picks.readyToSend + status.picks.followupsDue,
+    picksWaiting: status.picks.readyToSend,
     picksSentToday: status.picks.sentToday,
     picksDailyLimit: status.picks.dailyLimit,
   };
@@ -185,7 +197,7 @@ export interface AutopilotOptions {
 /**
  * The daily routine without clicking, while the UI runs (`npm run autostart -- on` starts it with Windows).
  * Every sending day, a few minutes after SEND_HOURS open, it sends due follow-ups and approved emails
- * (DAILY_LIMIT, the warm-up and the bounce guard apply as always); every two hours it checks the inbox;
+ * (DAILY_LIMIT, FOLLOWUP_DAILY_LIMIT, the warm-up and the bounce guard apply as always); every two hours it checks the inbox;
  * once a day it brings AI checks, contacts and opening lines up to date, and reads the job boards of the companies
  * you watch; once a week it looks for new companies, which are then scored, checked and given opening lines. Each
  * step is an ordinary job on the Jobs page.
@@ -331,8 +343,8 @@ export class Autopilot {
         this.state.lastInboxAt = at;
         const yours = facts.picksWaiting || facts.picksSentToday ? `; ${facts.picksSentToday} of ${facts.picksDailyLimit} to companies you added` : '';
         this.event(
-          `Sending: ${facts.followupsDue} follow-ups due and ${facts.readyToSend} approved emails ` +
-            `(${facts.sentToday} of today's ${facts.dailyLimit} sent so far${yours}).`,
+          `Sending: ${facts.followupsDue} follow-ups due (${facts.followupsSentToday} of today's ${facts.followupsDailyLimit} sent so far) and ` +
+            `${facts.readyToSend} approved emails (${facts.sentToday} of today's ${facts.dailyLimit}${yours}).`,
         );
       } else {
         this.queueCheckedAt = now;
@@ -397,10 +409,14 @@ export class Autopilot {
     if (facts.readyToSend + facts.followupsDue === 0) {
       return 'Nothing approved to send: approve emails on the Review page and they go out on the next run.';
     }
-    if (!foundFull(facts)) return null;
-    return picksFull(facts) || facts.picksWaiting === 0
-      ? `Today's ${facts.dailyLimit} emails are sent; the rest go out on the next sending day.`
-      : `Today's ${facts.dailyLimit} emails are sent; emails to companies you added still go out (up to ${facts.picksDailyLimit} a day).`;
+    const full = [
+      ...(foundWaiting(facts) > 0 && foundFull(facts) ? [`${facts.dailyLimit} first emails`] : []),
+      ...(facts.followupsDue > 0 && followupsFull(facts) ? [`${facts.followupsDailyLimit} follow-ups`] : []),
+    ];
+    // The warm-up allows fewer than both limits together.
+    if (full.length === 0 && allFull(facts) && foundWaiting(facts) + facts.followupsDue > 0) full.push(`${facts.togetherLimit} emails`);
+    if (full.length === 0) return null;
+    return `Today's ${full.join(' and ')} are sent; the rest go out on the next sending day.`;
   }
 
   async status() {
@@ -422,6 +438,8 @@ export class Autopilot {
         followupsDue: facts.followupsDue,
         sentToday: facts.sentToday,
         dailyLimit: facts.dailyLimit,
+        followupsSentToday: facts.followupsSentToday,
+        followupsDailyLimit: facts.followupsDailyLimit,
         picksWaiting: facts.picksWaiting,
         picksSentToday: facts.picksSentToday,
         picksDailyLimit: facts.picksDailyLimit,

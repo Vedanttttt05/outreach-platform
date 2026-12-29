@@ -13,7 +13,7 @@ import {
 } from './outbox.js';
 import { inTouchAtDomain } from './sameDomain.js';
 import {
-  ANSWERED, bounceState, chosenByYou, confirmedOnlyNow, IN_TOUCH, laneOf, mayGetFirstEmail, NO_BOUNCE_PROBLEM, outsideSendWindow, sendWindow, sentToday,
+  ANSWERED, bounceState, chosenByYou, confirmedOnlyNow, IN_TOUCH, laneOf, LANES, mayGetFirstEmail, NO_BOUNCE_PROBLEM, outsideSendWindow, sendWindow, sentToday,
   todaysLimit, WITH_OPEN_EMAIL, type Lane,
 } from './sendRules.js';
 import { companyHoldNow } from './whoToEmail.js';
@@ -89,17 +89,35 @@ export async function whyNot({ id, type, lead, email }: OpenEmail): Promise<stri
     if (!checked || checked.getTime() < Date.now() - INBOX_FRESH_HOURS * 60 * MINUTE) return 'the inbox has to be checked first, they may have answered';
   }
 
-  const lane = laneOf(lead);
-  const limit = lane === 'yours' ? env.PICKS_DAILY_LIMIT : (await todaysLimit()).limit;
-  return (await emailsToday(lane, id)) >= limit ? `today's limit of ${limit} emails is used up` : null;
+  const lane = laneOf(type, lead);
+  const today = await limitsToday(id);
+  return today.left[lane] > 0 ? null : `today's limit of ${today.reached(lane)} is used up`;
 }
 
-/** Emails that went out today in this lane, or may have: both count towards its limit. `except`: this one aside. */
-export async function emailsToday(lane: Lane, except?: number): Promise<number> {
+export interface LimitsToday {
+  /** How many more emails may go out today in each lane. */
+  left: Record<Lane, number>;
+  /** How many of the first emails to companies found for you and the follow-ups, together: fewer than their sum in the warm-up. */
+  together: number;
+  /** The limit that a full lane ran into: "10 emails", "20 follow-ups". */
+  reached: (lane: Lane) => string;
+}
+
+/** What today's limits still allow. An email that went out counts, and so does one that may have. `except`: this one aside. */
+export async function limitsToday(except?: number): Promise<LimitsToday> {
   const today = startOfDay(new Date(), env.TIMEZONE);
-  const [sent, open] = await Promise.all([sentToday(lane), openEmails()]);
+  const [{ limit }, open, sent] = await Promise.all([todaysLimit(), openEmails(), Promise.all(LANES.map((lane) => sentToday(lane)))]);
   const mayHaveGone = ({ state, unknownSince }: OutboxEmail) => state === 'sending' || state === 'sent' || (state === 'unknown' && unknownSince! >= today);
-  return sent + open.filter(({ id, lead, email }) => id !== except && laneOf(lead) === lane && mayHaveGone(email)).length;
+  const gone = open.filter(({ id, email }) => id !== except && mayHaveGone(email)).map(({ type, lead }) => laneOf(type, lead));
+  const used = Object.fromEntries(LANES.map((lane, i) => [lane, sent[i]! + gone.filter((it) => it === lane).length])) as Record<Lane, number>;
+  const limits: Record<Lane, number> = { yours: env.PICKS_DAILY_LIMIT, found: env.DAILY_LIMIT, followups: env.FOLLOWUP_DAILY_LIMIT };
+  const left = (lane: Lane) => Math.max(0, limits[lane] - used[lane]);
+  const together = Math.max(0, limit - used.found - used.followups);
+  return {
+    left: { yours: left('yours'), found: Math.min(together, left('found')), followups: Math.min(together, left('followups')) },
+    together,
+    reached: (lane) => (left(lane) > 0 ? `${limit} emails` : `${limits[lane]} ${lane === 'followups' ? 'follow-ups' : 'emails'}`),
+  };
 }
 
 /** The outbox could take this email next: it waits in the queue, or is about to be tried again. */

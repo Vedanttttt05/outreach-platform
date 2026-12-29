@@ -34,7 +34,7 @@ export function describeOutreachEvent(event: OutreachEvent): { message: string; 
           `${event.dryRun ? 'DRY RUN (writing to logs/dry-run.log, nothing is sent). ' : ''}` +
           `${event.followups} follow-ups due${event.followupsHeld > 0 ? ` (${event.followupsHeld} more held: “Who to email” leaves out their company)` : ''}, ${event.initial} first emails ready` +
           `${waitingNote(event)}. ` +
-          `Sending ${event.total} now (${event.leftToday} of today's limit left).`,
+          `Sending ${event.total} now (today's limits leave ${event.left.followups} follow-ups, ${event.left.found} first emails and ${event.left.yours} to companies you added).`,
         level: 'info',
       };
     case 'email':
@@ -76,8 +76,8 @@ function outcomeLine(outcome: SendOutcome, done: number, total: number): { messa
 // ─── CLI ────────────────────────────────────────────────────────────────────
 
 const USAGE = `Usage:
-  npm run send                         check the inbox, send due follow-ups, then first emails to approved leads
-  npm run send -- --limit 5            at most 5 emails this run (DAILY_LIMIT=${env.DAILY_LIMIT} applies anyway)
+  npm run send                         check the inbox, send due follow-ups and first emails to approved leads
+  npm run send -- --limit 5            at most 5 emails this run (DAILY_LIMIT=${env.DAILY_LIMIT} and FOLLOWUP_DAILY_LIMIT=${env.FOLLOWUP_DAILY_LIMIT} apply anyway)
   npm run send -- --dry-run            write the emails to logs/dry-run.log instead (also when DRY_RUN=true)
   npm run followup                     only the inbox check and due follow-ups
   npm run send -- --ignore-bounce-rate send even though many recent emails bounced
@@ -148,6 +148,7 @@ if (isMainModule(import.meta.url)) {
           unknown: summary.unknown,
           waiting: summary.waiting,
           today: `${summary.sentToday}/${summary.dailyLimit}`,
+          'follow-ups today': `${summary.followupsSentToday}/${summary.followupsDailyLimit}`,
           yours: `${summary.picksSentToday}/${summary.picksDailyLimit}`,
           seconds: summary.durationSec,
         },

@@ -93,7 +93,7 @@ function today(data, pilot) {
             'send',
             'tone-accent',
             html`Next emails ${send.nextLabel} <span class="muted small">(${until(send.nextAt)})</span>`,
-            `Up to ${send.dailyLimit} that day${send.picksWaiting ? `, plus ${send.picksDailyLimit} to companies you added` : ''}: ${fmt.number(send.followupsDue)} follow-ups due and ${fmt.number(send.readyToSend)} approved${days > 1 ? `, about ${days} sending days’ worth` : ''}. ${send.note ?? ''}`,
+            `Up to ${send.dailyLimit} first emails${send.picksWaiting ? ` (plus ${send.picksDailyLimit} to companies you added)` : ''} and ${send.followupsDailyLimit} follow-ups that day: ${fmt.number(send.followupsDue)} follow-ups due and ${fmt.number(send.readyToSend)} approved${days > 1 ? `, about ${days} sending days’ worth` : ''}. ${send.note ?? ''}`,
           );
   return html`
     <div class="card today">
@@ -203,7 +203,7 @@ function pipeline(data, sent) {
     },
     {
       title: 'Send and follow up',
-      desc: `${fmt.number(review.ready)} approved. One at a time, at most ${config.dailyLimit} a day; a reply or bounce stops the follow-ups.${config.dryRun ? ' Dry run is on, so nothing is sent yet.' : ''}`,
+      desc: `${fmt.number(review.ready)} approved. One at a time, at most ${config.dailyLimit} new companies a day; a reply or bounce stops the follow-ups.${config.dryRun ? ' Dry run is on, so nothing is sent yet.' : ''}`,
       done: sent > 0 && review.ready === 0,
       actions: html`<a class="btn btn-sm ${review.ready > 0 ? 'btn-primary' : ''}" href="#/outreach">Outreach</a>`,
     },

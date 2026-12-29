@@ -24,7 +24,7 @@ describe('follow-up schedule (FOLLOWUP_1_DAYS=4, FOLLOWUP_2_DAYS=7)', () => {
   });
 });
 
-describe('planEmails (companies you added have their own limit, and go first)', () => {
+describe('planEmails (follow-ups, first emails and companies you added each have their own limit)', () => {
   const lead = (name: string, picked: boolean, status: 'READY' | 'SENT' | 'FOLLOWUP_1' = 'READY') => ({
     name,
     status,
@@ -33,22 +33,39 @@ describe('planEmails (companies you added have their own limit, and go first)', 
   });
   const names = (plan: ReturnType<typeof planEmails<ReturnType<typeof lead>>>) => plan.map(([l, type]) => `${l.name}:${type}`);
 
-  it('sends yours first, each within its own limit', () => {
+  it('sends first emails to yours first, then the rest by turns, each within its own limit', () => {
     const due = [lead('found-due', false, 'SENT'), lead('yours-due', true, 'FOLLOWUP_1')];
     const queue = [lead('found-1', false), lead('found-2', false), lead('yours-1', true), lead('yours-2', true)];
-    expect(names(planEmails(due, queue, { yours: 2, found: 2 }))).toEqual([
-      'yours-due:FOLLOWUP_2',
+    expect(names(planEmails(due, queue, { left: { yours: 1, found: 2, followups: 2 } }))).toEqual([
       'yours-1:INITIAL',
-      'found-due:FOLLOWUP_1',
+      'yours-due:FOLLOWUP_2',
       'found-1:INITIAL',
+      'found-due:FOLLOWUP_1',
+      'found-2:INITIAL',
     ]);
+  });
+
+  it('never lets follow-ups take the place of first emails, or the other way round', () => {
+    const due = Array.from({ length: 40 }, (_, i) => lead(`due-${i}`, false, 'SENT'));
+    const queue = Array.from({ length: 40 }, (_, i) => lead(`new-${i}`, false));
+    const count = (plan: ReturnType<typeof planEmails<ReturnType<typeof lead>>>) => {
+      const first = plan.filter(([, type]) => type === 'INITIAL').length;
+      return { first, followups: plan.length - first };
+    };
+    const today = { left: { yours: 1, found: 10, followups: 20 } };
+    expect(count(planEmails(due, queue, today))).toEqual({ first: 10, followups: 20 });
+    expect(count(planEmails(due, [], today))).toEqual({ first: 0, followups: 20 });
+    expect(count(planEmails([], queue, today))).toEqual({ first: 10, followups: 0 });
+    // Cut short, or in the warm-up, which counts them together: some of both.
+    expect(count(planEmails(due, queue, today, 6))).toEqual({ first: 3, followups: 3 });
+    expect(count(planEmails(due, queue, { ...today, together: 10 }))).toEqual({ first: 5, followups: 5 });
   });
 
   it('holds back only the emails whose limit is full, and caps the whole run', () => {
     const queue = [lead('found-1', false), lead('yours-1', true), lead('yours-2', true)];
-    expect(names(planEmails([], queue, { yours: 3, found: 0 }))).toEqual(['yours-1:INITIAL', 'yours-2:INITIAL']);
-    expect(names(planEmails([], queue, { yours: 0, found: 3 }))).toEqual(['found-1:INITIAL']);
-    expect(names(planEmails([], queue, { yours: 5, found: 5 }, 2))).toEqual(['yours-1:INITIAL', 'yours-2:INITIAL']);
+    expect(names(planEmails([], queue, { left: { yours: 3, found: 0, followups: 3 } }))).toEqual(['yours-1:INITIAL', 'yours-2:INITIAL']);
+    expect(names(planEmails([], queue, { left: { yours: 0, found: 3, followups: 3 } }))).toEqual(['found-1:INITIAL']);
+    expect(names(planEmails([], queue, { left: { yours: 5, found: 5, followups: 5 } }, 2))).toEqual(['yours-1:INITIAL', 'yours-2:INITIAL']);
   });
 });
 
@@ -73,7 +90,7 @@ describe('addresses you chose', () => {
   });
 });
 
-describe('dailyLimitFor (warm-up 10, then 18, then DAILY_LIMIT)', () => {
+describe('dailyLimitFor (first emails and follow-ups together: warm-up 10, then 18, then both limits)', () => {
   const first = day('2026-10-12T05:00:00Z');
 
   it('starts at 10 a day, before and during the first week of sending', () => {
@@ -82,7 +99,7 @@ describe('dailyLimitFor (warm-up 10, then 18, then DAILY_LIMIT)', () => {
     expect(dailyLimitFor(first, day('2026-10-18T05:00:00Z'), { dailyLimit: 25, warmup: true })).toMatchObject({ limit: 10 });
   });
 
-  it('allows 18 in the second week and DAILY_LIMIT after', () => {
+  it('allows 18 in the second week and both limits after', () => {
     const second = dailyLimitFor(first, day('2026-10-19T06:00:00Z'), { dailyLimit: 25, warmup: true });
     expect(second.limit).toBe(18);
     expect(second.warmup).toContain('week 2');
@@ -90,7 +107,7 @@ describe('dailyLimitFor (warm-up 10, then 18, then DAILY_LIMIT)', () => {
     expect(dailyLimitFor(first, day('2026-10-26T06:00:00Z'), { dailyLimit: 25, warmup: true })).toEqual({ limit: 25, warmup: null });
   });
 
-  it('never goes above DAILY_LIMIT, and can be switched off', () => {
+  it('never goes above the limits, and can be switched off', () => {
     expect(dailyLimitFor(null, first, { dailyLimit: 5, warmup: true })).toEqual({ limit: 5, warmup: null });
     expect(dailyLimitFor(first, day('2026-10-20T06:00:00Z'), { dailyLimit: 15, warmup: true })).toEqual({ limit: 15, warmup: null });
     expect(dailyLimitFor(null, first, { dailyLimit: 25, warmup: false })).toEqual({ limit: 25, warmup: null });
