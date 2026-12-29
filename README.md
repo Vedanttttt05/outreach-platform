@@ -636,7 +636,7 @@ that are approved automatically once their opening line is written.
 
 ### Who to email
 
-In software, the Setup page asks who gets a first email:
+In software, the Setup page asks who gets emailed:
 
 - **Every company that qualifies** (the default), or
 - **Product companies, and others that are hiring.** Agencies then never get one, even while they're hiring. An
@@ -644,7 +644,8 @@ In software, the Setup page asks who gets a first email:
   anyway** for that one company. A company in another line of business is written to only while it's hiring.
 
 It holds for auto-approve, the autopilot and Send now, and it's asked again just before each email goes out.
-Companies you add yourself always get theirs, and follow-ups to anyone you already wrote to go on. Big companies never
+Follow-ups obey it too: one to an agency you wrote to before you chose this stays on hold, and the Outreach page shows
+which ones and lets you follow up anyway. Companies you add yourself always get theirs. Big companies never
 get a cold email under either choice, unless you add the address of a person there yourself; a shared inbox isn't enough.
 Before you choose, the page says how many of the companies you approved would wait.
 

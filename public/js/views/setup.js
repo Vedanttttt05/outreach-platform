@@ -93,10 +93,10 @@ function targetingCard(t) {
   const chosen = t.whoToEmail === 'product';
   const radio = (value, label) => html`<label><input type="radio" name="whoToEmail" value="${value}" ${t.whoToEmail === value ? 'checked' : ''}> ${label}</label>`;
   return html`<section class="card pick-form settings" id="targeting">
-    <div class="card-head"><div><h2>Who to email</h2><p>Saved as you choose. It counts for auto-approve, the autopilot and every first email.</p></div></div>
-    <fieldset class="field"><legend class="field-label">First emails go to</legend>
+    <div class="card-head"><div><h2>Who to email</h2><p>Saved as you choose. It counts for auto-approve, the autopilot and every email, follow-ups too.</p></div></div>
+    <fieldset class="field"><legend class="field-label">Emails go to</legend>
       <div class="choice">${radio('product', 'Product companies, and others that are hiring')}${radio('everyone', 'Every company that qualifies')}</div>
-      <small>With the first choice, agencies never get one, even while they’re hiring, and a company that isn’t clear waits in Review until you say what it is. Companies you add yourself, and follow-ups to anyone you already wrote to, go out either way.</small>
+      <small>With the first choice, agencies never get one, even while they’re hiring, and a company that isn’t clear waits until you say what it is. The same goes for follow-ups to companies you already wrote to: the Outreach page shows which are on hold. Companies you add yourself get theirs either way.</small>
       ${total
         ? html`<small>Of the ${fmt.number(total)} companies you’ve approved, ${fmt.number(emailed)} ${chosen ? 'are of that kind' : 'would still get their email'}.${waiting.length ? ` ${chosen ? 'These wait' : 'These would wait'}: ${waiting.join(', ')}.` : ''}</small>`
         : ''}

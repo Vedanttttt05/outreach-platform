@@ -65,6 +65,21 @@ describe('who to email', () => {
     expect(await get('/api/outreach/status')).toMatchObject({ readyToSend: 1, waiting: 5, unconfirmed: 2, wrongType: 3 });
   });
 
+  it('shows on the Outreach page which follow-ups are on hold, and why', async () => {
+    const waiting = { status: 'SENT', lastContactedAt: new Date(Date.now() - 30 * 86_400_000) } as const;
+    await contact(await company('Product'), waiting);
+    const agency = await contact(await company('Agency', { companyType: 'AGENCY', productName: null }), waiting);
+    await contact(await company('Agency, all sent', { companyType: 'AGENCY', productName: null }), { ...waiting, status: 'FOLLOWUP_2' });
+    const holds = async () => Object.fromEntries((await get('/api/outreach/leads')).items.map((lead: { company: { name: string }; followupHold: string | null }) => [lead.company.name, lead.followupHold]));
+    expect(await holds()).toEqual({ Product: null, Agency: null, 'Agency, all sent': null });
+    await ask('PATCH', '/api/targeting', { whoToEmail: 'product' });
+    expect(await holds()).toEqual({ Product: null, Agency: 'agency', 'Agency, all sent': null });
+    expect(await get('/api/outreach/status')).toMatchObject({ followupsDue: 1, followupsHeld: 1 });
+    await ask('PATCH', `/api/companies/${agency.companyId}/email-anyway`, { anyway: true });
+    expect(await holds()).toEqual({ Product: null, Agency: null, 'Agency, all sent': null });
+    expect(await get('/api/outreach/status')).toMatchObject({ followupsDue: 2, followupsHeld: 0 });
+  });
+
   it('takes your word on what a company is, and takes it back', async () => {
     const { id } = await company('Acme', { companyType: 'UNCLEAR', productName: null, score: 5, scoreBreakdown: [] });
     await ask('PATCH', `/api/companies/${id}/type`, { type: 'PRODUCT' });

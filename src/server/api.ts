@@ -74,7 +74,7 @@ import { FIRST_EMAILS, loadTemplate } from '../services/template.js';
 import { askToResend, unsettledEmails } from '../services/unsettled.js';
 import { checkWatchlist, newOpenings, watchesOpenings } from '../services/watchlist.js';
 import { sayStillOpen } from '../services/closedCompany.js';
-import { whoToEmail } from '../services/whoToEmail.js';
+import { TYPE_HOLD_SELECT, typeHold, whoToEmail } from '../services/whoToEmail.js';
 import { errorMessage, UserError } from '../utils/errors.js';
 import { parseBoundary } from '../utils/geo.js';
 import { homeCountry } from '../utils/jobPlace.js';
@@ -760,7 +760,8 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         { company: { name: { contains: q.q, mode: 'insensitive' } } },
       ];
     }
-    const [total, rows] = await Promise.all([
+    const [who, total, rows] = await Promise.all([
+      whoToEmail(),
       prisma.lead.count({ where }),
       prisma.lead.findMany({
         where,
@@ -768,7 +769,7 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
         include: {
-          company: { select: { id: true, name: true, score: true, closedNotice: true, openByYouAt: true, city: { select: { name: true } } } },
+          company: { select: { id: true, name: true, score: true, ...TYPE_HOLD_SELECT.company.select, city: { select: { name: true } } } },
           emailLogs: { where: { sentAt: { not: null } }, select: { type: true, sentAt: true, subject: true }, orderBy: { sentAt: 'asc' } },
           inboxEvents: { orderBy: { receivedAt: 'desc' }, take: 1 },
         },
@@ -786,8 +787,12 @@ export function registerApi(app: FastifyInstance, jobs: JobRunner, { autopilot, 
         status: lead.status,
         lastContactedAt: lead.lastContactedAt,
         nextFollowupAt: nextFollowupAt(lead),
+        // Why its next follow-up stays put: "Who to email" leaves the company out.
+        followupHold: nextFollowupAt(lead) && typeHold({ ...lead, company }, who),
         emails: lead.emailLogs,
-        company: company && { ...company, city: company.city?.name ?? null },
+        company: company && {
+          id: company.id, name: company.name, score: company.score, closedNotice: company.closedNotice, openByYouAt: company.openByYouAt, city: company.city?.name ?? null,
+        },
         latestEvent: inboxEvents[0] ?? null,
       })),
     };

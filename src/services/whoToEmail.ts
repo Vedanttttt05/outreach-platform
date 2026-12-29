@@ -1,4 +1,4 @@
-import { Prisma, prisma, type EmailSource, type EmailType } from '../db/client.js';
+import { Prisma, prisma, type EmailSource } from '../db/client.js';
 import { UserError } from '../utils/errors.js';
 import type { CompanyType } from '../generated/prisma/enums.js';
 import { activeField, isBigCompany } from './activeProfile.js';
@@ -8,9 +8,10 @@ import { isHiringNow } from './openings.js';
 import { rescoreCompany } from './rescore.js';
 
 // "Who to email" (Setup): every company that qualifies, or only product companies and other companies that
-// are hiring. It holds for auto-approve, the autopilot and each first email as it goes out. An agency is never
+// are hiring. It holds for auto-approve, the autopilot and each email as it goes out, follow-ups too. An agency is never
 // written to under "product", even one that's hiring, and an unclear company waits until you say what it is;
-// approving either by hand isn't enough ("Email anyway" is). Follow-ups to a company you already wrote to go on.
+// approving either by hand isn't enough ("Email anyway" is). A company you wrote to before you narrowed it down gets no
+// further follow-ups, until its answer or the setting changes.
 //
 // Only in fields that tell their companies apart (Field.targeting): the others email everyone.
 
@@ -30,7 +31,7 @@ export async function setWhoToEmail(who: WhoToEmail): Promise<void> {
   await prisma.appSetting.upsert({ where: { key: SETTING }, create: { key: SETTING, value: who }, update: { value: who } });
 }
 
-/** Why a company's type keeps its contacts from getting a first email. */
+/** Why a company's type keeps its contacts from getting an email. */
 export type TypeHold = 'large' | 'agency' | 'unclear' | 'not_fit';
 
 /** What decides it, about a contact and its company. */
@@ -59,7 +60,7 @@ export interface TypeHoldFacts {
 const personYouTyped = ({ email, emailSource }: TypeHoldFacts): boolean => emailSource === 'MANUAL' && (email === undefined || !isSharedInbox(email));
 
 /**
- * Why this contact gets no first email because of what its company is, or null. A company too big for a cold
+ * Why this contact gets no email, first or follow-up, because of what its company is, or null. A company too big for a cold
  * email never gets one, whatever the setting, except at the address of a person there that you typed in.
  */
 export function typeHold(lead: TypeHoldFacts, who: WhoToEmail): TypeHold | null {
@@ -89,7 +90,7 @@ const PRODUCT_OR_HIRING: Prisma.CompanyWhereInput = {
   ],
 };
 
-/** typeHold for companies in the database: the ones whose type lets them get a first email. */
+/** typeHold for companies in the database: the ones whose type lets them get an email. */
 export function rightTypeWhere(who: WhoToEmail): Prisma.CompanyWhereInput {
   if (!activeField().targeting) return {};
   const notLarge: Prisma.CompanyWhereInput = { OR: [{ companyType: null }, { companyType: { not: 'LARGE' } }] };
@@ -106,13 +107,13 @@ export function rightTypeLeadWhere(who: WhoToEmail): Prisma.LeadWhereInput {
 
 /**
  * Why this contact's company gets no email as things are now, in words: you may have switched the setting, said what it is,
- * or its website was read again since the email was queued. Follow-ups go on whatever its type is, until it has shut down.
+ * or its website was read again since the email was queued. The same for a first email and a follow-up.
  */
-export async function companyHoldNow(leadId: number, type: EmailType): Promise<string | null> {
+export async function companyHoldNow(leadId: number): Promise<string | null> {
   const [lead, who] = await Promise.all([prisma.lead.findUnique({ where: { id: leadId }, select: TYPE_HOLD_SELECT }), whoToEmail()]);
   if (!lead) return null;
   if (hasShutDown(lead.company)) return `its website says it has shut down: “${lead.company!.closedNotice}”`;
-  const hold = type === 'INITIAL' ? typeHold(lead, who) : null;
+  const hold = typeHold(lead, who);
   return hold && TYPE_HOLD_REASONS[hold];
 }
 
@@ -154,6 +155,6 @@ export async function emailAnyway(companyId: number, anyway: boolean): Promise<v
 export const TYPE_HOLD_REASONS: Readonly<Record<TypeHold, string>> = {
   large: 'it’s too big for a cold email; apply on its site instead',
   agency: 'it works for clients, and you email product companies only',
-  unclear: 'it isn’t clear yet whether it’s a product company; say so on the Review page',
+  unclear: 'it isn’t clear yet whether it’s a product company; click its name and say so',
   not_fit: 'it’s another line of business and isn’t hiring',
 };

@@ -105,7 +105,7 @@ function stats(status) {
     <div class="kpis">
       ${kpi('send', 'tone-accent', 'Sent today', html`${status.sentToday}<span class="of">/ ${status.dailyLimit}</span>`, html`${progressBar(status.sentToday, status.dailyLimit)}<div class="sub" title="Companies you added have their own daily limit (PICKS_DAILY_LIMIT), on top">+${status.picks.sentToday} / ${status.picks.dailyLimit} to companies you added</div>`)}
       ${kpi('checkSquare', '', 'Ready to send', fmt.number(status.readyToSend), status.waiting ? html`<div class="sub" title="${waitingTitle(status)}">+${status.waiting} waiting</div>` : '')}
-      ${kpi('clock', '', 'Follow-ups due', fmt.number(status.followupsDue))}
+      ${kpi('clock', '', 'Follow-ups due', fmt.number(status.followupsDue), status.followupsHeld ? html`<div class="sub" title="Their companies are agencies, unclear or too big (“Who to email” on the Setup page). Nothing goes to them.">+${fmt.number(status.followupsHeld)} on hold</div>` : '')}
       ${kpi('mail', '', 'Waiting for a reply', fmt.number(count(status, TABS[0].statuses)))}
       ${kpi('reply', 'tone-good', 'Replied', fmt.number(count(status, TABS[1].statuses)))}
       ${kpi('alert', 'tone-bad', 'Bounced', fmt.number(count(status, TABS[2].statuses)))}
@@ -187,11 +187,22 @@ function eventLine(event) {
   return html`<div class="event-line"><span class="pill ${cls}">${label}</span> <span class="muted">${fmt.ago(event.receivedAt)}</span> ${event.snippet ?? ''}</div>`;
 }
 
+/** Why the next follow-up stays put ("Who to email" on the Setup page). */
+const FOLLOWUP_HOLDS = {
+  agency: 'It works for clients, and you email product companies only.',
+  unclear: 'It isn’t clear whether it’s a product company. Click its name to say what it is.',
+  not_fit: 'It’s in another line of business and isn’t hiring.',
+  large: 'It’s too big to answer a cold email.',
+};
+const FOLLOWUP_HOLD_LABELS = { agency: 'agency', unclear: 'unclear', not_fit: 'other business', large: 'too big' };
+
 function row(lead, view, minScore) {
   const c = lead.company;
   const sent = lead.emails.map((e) => `${STEP[e.type]}: ${new Date(e.sentAt).toLocaleDateString()}`).join(' · ');
   const next = c && lead.nextFollowupAt && hasShutDown(c)
     ? html`<span class="muted">none</span> ${closedBadge(c)}`
+    : lead.followupHold
+    ? html`<span class="muted" title="${FOLLOWUP_HOLDS[lead.followupHold]}">on hold: ${FOLLOWUP_HOLD_LABELS[lead.followupHold]}</span>`
     : lead.nextFollowupAt
     ? new Date(lead.nextFollowupAt) <= new Date()
       ? html`<span class="pill conf-medium">due now</span>`
@@ -206,7 +217,7 @@ function row(lead, view, minScore) {
     </td>
     <td>${statusPill(lead.status)}</td>
     <td class="small">${sent || '—'}</td>
-    ${view === 'active' ? html`<td class="small">${next}<div><button class="btn btn-sm" data-replied="${lead.id}" title="They got back to you another way (a call, LinkedIn): no more follow-ups to this company">${icon('reply')}They replied</button></div></td>` : ''}
+    ${view === 'active' ? html`<td class="small">${next}<div><button class="btn btn-sm" data-replied="${lead.id}" title="They got back to you another way (a call, LinkedIn): no more follow-ups to this company">${icon('reply')}They replied</button>${c && lead.followupHold && lead.followupHold !== 'large' && !hasShutDown(c) ? html`<button class="btn btn-sm btn-ghost" data-anyway="${c.id}" title="This company only: its follow-ups go on, whatever it is">Follow up anyway</button>` : ''}</div></td>` : ''}
   </tr>`;
 }
 
@@ -367,6 +378,15 @@ export async function render(root, params) {
       withBusy(replied, async () => {
         await api.markReplied(replied.dataset.replied);
         toast('Marked as replied: no more follow-ups to this company', 'success');
+        await render(root, params);
+      });
+      return;
+    }
+    const anyway = event.target.closest('button[data-anyway]');
+    if (anyway) {
+      withBusy(anyway, async () => {
+        await api.setEmailAnyway(anyway.dataset.anyway, true);
+        toast('Its follow-ups go on', 'success');
         await render(root, params);
       });
       return;

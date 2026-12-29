@@ -60,20 +60,26 @@ export function followupDue(lead: Pick<Lead, 'status' | 'lastContactedAt'>, now 
 
 // ─── Queues ─────────────────────────────────────────────────────────────────
 
-/** Leads whose next follow-up is due, the longest-waiting first. Nobody at a company where someone answered, or that has shut down. */
-export async function dueFollowups(now = new Date()): Promise<OutreachLead[]> {
-  return prisma.lead.findMany({
-    where: {
-      OR: [
-        { status: 'SENT', lastContactedAt: { lte: addDays(now, -env.FOLLOWUP_1_DAYS) } },
-        { status: 'FOLLOWUP_1', lastContactedAt: { lte: addDays(now, -env.FOLLOWUP_2_DAYS) } },
-      ],
-      AND: [{ NOT: WITH_OPEN_EMAIL }, { OR: [{ companyId: null }, { company: { NOT: [NO_FOLLOWUPS_THERE, SHUT_DOWN] } }] }],
-    },
-    orderBy: { lastContactedAt: 'asc' },
-    include: OUTREACH_LEAD_INCLUDE,
-  });
+/** Leads whose next follow-up is due. Nobody at a company where someone answered, or that has shut down. */
+const followupDueWhere = (now: Date): Prisma.LeadWhereInput => ({
+  OR: [
+    { status: 'SENT', lastContactedAt: { lte: addDays(now, -env.FOLLOWUP_1_DAYS) } },
+    { status: 'FOLLOWUP_1', lastContactedAt: { lte: addDays(now, -env.FOLLOWUP_2_DAYS) } },
+  ],
+  AND: [{ NOT: WITH_OPEN_EMAIL }, { OR: [{ companyId: null }, { company: { NOT: [NO_FOLLOWUPS_THERE, SHUT_DOWN] } }] }],
+});
+
+/** The follow-ups to send now, the longest-waiting first, and how many more are due at companies "Who to email" leaves out. */
+export async function followupQueue(now = new Date()): Promise<{ due: OutreachLead[]; held: number }> {
+  const where = followupDueWhere(now);
+  const [due, all] = await Promise.all([
+    prisma.lead.findMany({ where: { AND: [where, rightTypeLeadWhere(await whoToEmail())] }, orderBy: { lastContactedAt: 'asc' }, include: OUTREACH_LEAD_INCLUDE }),
+    prisma.lead.count({ where }),
+  ]);
+  return { due, held: Math.max(0, all - due.length) };
 }
+
+export const dueFollowups = async (now = new Date()): Promise<OutreachLead[]> => (await followupQueue(now)).due;
 
 /**
  * They answered some other way (a call, LinkedIn): end the company's sequence. Every contact there we're
@@ -284,14 +290,14 @@ async function mailboxGone(lead: OutreachLead): Promise<string | null> {
  * Sends one step of a lead's sequence through the outbox, which finds out what became of it whatever happens
  * (outbox.ts). `dryRun` writes it there instead and changes nothing.
  * With `confirmedOnly`, a first email whose mailbox its server no longer confirms waits (stays READY), as does
- * one to a company that "Who to email" leaves out by now. Nothing goes to a company that has shut down.
+ * any email to a company that "Who to email" leaves out by now. Nothing goes to a company that has shut down.
  */
 export async function sendStep(
   lead: OutreachLead,
   type: EmailType,
   { dryRun = null, confirmedOnly = false, signal }: { dryRun?: Mailer | null; confirmedOnly?: boolean; signal?: AbortSignal } = {},
 ): Promise<SendOutcome> {
-  const hold = await companyHoldNow(lead.id, type);
+  const hold = await companyHoldNow(lead.id);
   if (hold) return { status: 'skipped', lead, type, reason: type === 'INITIAL' ? `${hold} (it stays approved)` : hold };
 
   let rendered;
@@ -357,7 +363,7 @@ export type OutreachEvent =
   | { type: 'inbox'; summary: InboxSummary }
   | { type: 'inbox-failed'; reason: string }
   | {
-      type: 'plan'; dryRun: boolean; followups: number; initial: number;
+      type: 'plan'; dryRun: boolean; followups: number; followupsHeld: number; initial: number;
       waiting: number; unconfirmed: number; closed: number; wrongType: number; sameDomain: number; leftToday: number; total: number;
     }
   | { type: 'email'; done: number; total: number; outcome: SendOutcome }
@@ -467,12 +473,12 @@ async function sendingRun(options: OutreachOptions): Promise<OutreachSummary> {
   };
   const leftIn = async (lane: Lane) => Math.max(0, limits[lane] - (await emailsToday(lane)));
   const left: Record<Lane, number> = { yours: await leftIn('yours'), found: await leftIn('found') };
-  const followups = options.followups !== false && (inboxChecked || dryRun) ? await dueFollowups() : [];
+  const { due: followups, held: followupsHeld } = options.followups !== false && (inboxChecked || dryRun) ? await followupQueue() : { due: [], held: 0 };
   const { queue, ...waits }: InitialQueue =
     options.initial !== false ? await initialQueue(confirmedOnly) : { queue: [], waiting: 0, unconfirmed: 0, closed: 0, wrongType: 0, sameDomain: 0 };
   summary.waiting = waits.waiting;
   const plan = planEmails(followups, queue, left, options.limit);
-  emit({ type: 'plan', dryRun, followups: followups.length, initial: queue.length, ...waits, leftToday: left.yours + left.found, total: plan.length });
+  emit({ type: 'plan', dryRun, followups: followups.length, followupsHeld, initial: queue.length, ...waits, leftToday: left.yours + left.found, total: plan.length });
   // Limits that hold emails back today: said when the run ends.
   const held = new Set<Lane>((['yours', 'found'] as const).filter((lane) => left[lane] === 0 && [...followups, ...queue].some((lead) => laneOf(lead) === lane)));
   const stopForLimits = () => stop([...held].map((lane) => limitReached[lane]).join(' '));
@@ -546,7 +552,7 @@ export async function outreachStatus() {
     todaysLimit(),
     sendingSetupIssues(),
     initialQueue(confirmedOnly),
-    dueFollowups(),
+    followupQueue(),
     prisma.lead.groupBy({ by: ['status'], _count: true, where: { status: { notIn: ['NEW', 'REJECTED'] } } }),
     prisma.conversation.count(),
     unsettledEmails(),
@@ -571,7 +577,7 @@ export async function outreachStatus() {
       dailyLimit: env.PICKS_DAILY_LIMIT,
       sentToday: picksToday,
       readyToSend: queue.queue.filter(addedByYou).length,
-      followupsDue: followups.filter(addedByYou).length,
+      followupsDue: followups.due.filter(addedByYou).length,
     },
     delaySec: [env.MIN_DELAY_SEC, env.MAX_DELAY_SEC],
     sendWindow: { label: describeSendWindow(sendWindow()), closed: outsideSendWindow() },
@@ -587,7 +593,9 @@ export async function outreachStatus() {
     // ...or another one with the same email domain comes first.
     sameDomain: queue.sameDomain,
     confirmedOnly,
-    followupsDue: followups.length,
+    followupsDue: followups.due.length,
+    // Due too, but "Who to email" leaves their company out.
+    followupsHeld: followups.held,
     counts: Object.fromEntries(byStatus.map((row) => [row.status, row._count])) as Partial<Record<LeadStatus, number>>,
     setupIssues,
     bounceProblem: bounces.problem,

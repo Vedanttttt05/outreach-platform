@@ -80,7 +80,7 @@ export async function whyNot({ id, type, lead, email }: OpenEmail): Promise<stri
     if (same) return `you are already in touch with ${same.name}, which has the same email domain (${same.domain})`;
   }
 
-  const hold = await companyHoldNow(lead.id, type);
+  const hold = await companyHoldNow(lead.id);
   if (hold) return hold;
   if (type === 'INITIAL') {
     if (!mayGetFirstEmail(lead.mailboxCheck, confirmedOnlyNow(await bouncesNow()), chosenByYou(lead))) return `the mail server didn't confirm ${lead.email}`;

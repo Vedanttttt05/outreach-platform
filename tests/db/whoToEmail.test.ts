@@ -4,7 +4,7 @@ import { prisma, type CompanyType, type Prisma } from '../../src/db/client.js';
 import { profileSchema, setActiveProfile } from '../../src/services/activeProfile.js';
 import { markInboxChecked } from '../../src/services/appSettings.js';
 import { linkedinToday } from '../../src/services/linkedinToday.js';
-import { initialQueue, OUTREACH_LEAD_INCLUDE, sendableWhere, sendStep } from '../../src/services/outreach.js';
+import { dueFollowups, followupQueue, initialQueue, OUTREACH_LEAD_INCLUDE, planEmails, sendableWhere, sendStep } from '../../src/services/outreach.js';
 import { RANKED_LEAD_SELECT } from '../../src/services/priority.js';
 import { addPick } from '../../src/services/picks.js';
 import { rescoreCompany } from '../../src/services/rescore.js';
@@ -98,6 +98,30 @@ describe('the queue of first emails', () => {
       const counts = await reviewCounts();
       expect(counts.readyCompanies - counts.held, who).toBe(expected.length);
     }
+  });
+});
+
+describe('the queue of follow-ups', () => {
+  it('goes by the same rule as first emails, whatever the setting, and counts the ones it holds', async () => {
+    const leads = await oneOfEach('READY');
+    await prisma.lead.updateMany({ data: { status: 'SENT', lastContactedAt: new Date(Date.now() - 6 * 86_400_000) } });
+    const queue = async () => {
+      const { due, held } = await followupQueue();
+      return { names: due.map((lead) => lead.company!.name).sort(), held };
+    };
+    expect(await queue()).toEqual({ names: [...leads.keys()].filter((name) => name !== 'Large').sort(), held: 1 });
+    await setWhoToEmail('product');
+    expect(await queue()).toEqual({ names: PRODUCT_AND_HIRING, held: 7 });
+    // They stay where they are: nothing is lost when you switch back.
+    expect(await prisma.lead.count({ where: { status: 'SENT' } })).toBe(13);
+  });
+
+  it('leaves room in the day for first emails', async () => {
+    await contact(await company('Agency', { companyType: 'AGENCY', productName: null }), { status: 'SENT', lastContactedAt: new Date(Date.now() - 6 * 86_400_000) });
+    const product = await contact(await company('Product'), { status: 'READY' });
+    await setWhoToEmail('product');
+    const plan = planEmails(await dueFollowups(), (await initialQueue(true)).queue, { yours: 0, found: 1 });
+    expect(plan.map(([lead, type]) => [lead.id, type])).toEqual([[product.id, 'INITIAL']]);
   });
 });
 
@@ -212,13 +236,21 @@ describe('each first email as it goes out', async () => {
     expect(server.accepted).toEqual([]);
   });
 
-  it('lets follow-ups to an agency you already wrote to finish', async () => {
-    const lead = await contact(await company('Agency', { companyType: 'AGENCY', productName: null }), {
+  it('holds back follow-ups to an agency you wrote to before, until you say otherwise', async () => {
+    const at = await company('Agency', { companyType: 'AGENCY', productName: null });
+    const lead = await contact(at, {
       status: 'SENT', lastContactedAt: new Date(Date.now() - 6 * 86_400_000), subject: 'Backend internship', messageId: '<a@gmail.com>', lastMessageId: '<a@gmail.com>',
     });
     await prisma.emailLog.create({ data: { leadId: lead.id, type: 'INITIAL', subject: 'Backend internship', body: 'Hi', messageId: '<a@gmail.com>', sentAt: lead.lastContactedAt } });
     await setWhoToEmail('product');
     await markInboxChecked(); // they haven't answered
+    // Also when a run had planned it before you chose.
+    expect(await sendStep(await load(lead.id), 'FOLLOWUP_1', { confirmedOnly: true })).toMatchObject({ status: 'skipped', reason: expect.stringContaining('works for clients') });
+    expect(server.accepted).toEqual([]);
+    expect((await load(lead.id)).status).toBe('SENT');
+
+    await emailAnyway(at.id, true);
+    expect((await dueFollowups()).map((due) => due.id)).toEqual([lead.id]);
     expect(await sendStep(await load(lead.id), 'FOLLOWUP_1', { confirmedOnly: true })).toMatchObject({ status: 'sent' });
     expect(server.accepted).toHaveLength(1);
   });

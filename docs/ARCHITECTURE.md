@@ -172,9 +172,11 @@ show it. What you say (`typeByYou`) beats both. The type comes before the score 
 (`src/services/priority.ts`), so an agency never passes a product company.
 
 **Who to email** (`src/services/whoToEmail.ts`, `whoToEmail` in `AppSetting`) is `everyone` or `product`. One function,
-`typeHold`, says why a company's type keeps a contact from a first email, and `rightTypeLeadWhere` is the same rule for
+`typeHold`, says why a company's type keeps a contact from an email, and `rightTypeLeadWhere` is the same rule for
 the database. Auto-approve, "Approve all", the queue, the LinkedIn list and the Review page use them, and `sendStep` asks
 once more (`companyHoldNow`) right before an email goes out, so a changed setting counts even for one already queued.
+Follow-ups obey the same rule: `followupQueue` leaves those companies out and counts them as held. Their status doesn't change,
+so they go on when the setting or the company's type does.
 
 ### Companies that have shut down
 

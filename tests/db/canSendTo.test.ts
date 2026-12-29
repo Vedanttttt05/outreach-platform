@@ -79,6 +79,7 @@ describe('an email doesn’t go out', async () => {
     holds('to someone who answered', { type: 'FOLLOWUP_1', hold: setStatus('REPLIED'), because: 'answered', lift: setStatus('SENT') }, 'is taken back');
     holds('to a company where someone else answered', { type: 'FOLLOWUP_1', hold: colleagues('REPLIED'), because: 'already in touch', lift: noColleagues }, 'is taken back');
     holds('to a company that has shut down', { ...SHUTS_DOWN, type: 'FOLLOWUP_1' }, 'is taken back');
+    holds('to an agency, with “Who to email” on product companies', { ...turnsOut('AGENCY', 'works for clients'), type: 'FOLLOWUP_1' }, 'is taken back');
     holds('while the inbox wasn’t checked for hours', {
       type: 'FOLLOWUP_1',
       hold: () => markInboxChecked(new Date(Date.now() - (INBOX_FRESH_HOURS + 1) * 3_600_000)),
